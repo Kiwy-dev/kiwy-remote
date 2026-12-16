@@ -5,9 +5,8 @@ $root=Split-Path $PSScriptRoot -Parent
 $build=Join-Path $Cache 'native'
 $out=Join-Path $root 'dist/KiwyRemote-Windows-x64'
 if(Test-Path $out){throw 'Mueve la compilación anterior de dist/KiwyRemote-Windows-x64 antes de continuar.'}
-function Invoke-Checked {
-    param([string]$Command,[Parameter(ValueFromRemainingArguments)] [string[]]$Arguments)
-    & $Command @Arguments
+function Invoke-Checked($Command) {
+    & $Command @args
     if($LASTEXITCODE -ne 0){ throw "Falló $Command" }
 }
 & "$root/tailrtc/scripts/build_mbedtls_min.ps1" -Architecture x64
@@ -19,6 +18,9 @@ Invoke-Checked dotnet restore "$PSScriptRoot/KiwyRemote" --locked-mode -r win-x6
 Invoke-Checked dotnet publish "$PSScriptRoot/KiwyRemote" -c Release -r win-x64 --no-restore --self-contained true -o $out
 Copy-Item "$build/Release/KiwyHost.exe" $out
 Copy-Item "$root/LICENSE","$root/THIRD_PARTY_LICENSES.md","$PSScriptRoot/README.md" $out
+$packages=(dotnet nuget locals global-packages --list) -replace '^.*?:\s+', ''
+$webviewLicense=Join-Path $packages 'microsoft.web.webview2/1.0.3650.58/LICENSE.txt'
+Copy-Item $webviewLicense "$out/WebView2-LICENSE.txt"
 New-Item -ItemType Directory "$out/Web" | Out-Null
 Get-ChildItem "$root/web" -File | Where-Object Extension -in '.css','.js','.html','.svg','.png','.webmanifest' | Copy-Item -Destination "$out/Web"
 foreach($file in 'Web/index.html','Web/equipos.html','Web/app.js','KiwyHost.exe','KiwyRemote.exe','WebView2Loader.dll'){

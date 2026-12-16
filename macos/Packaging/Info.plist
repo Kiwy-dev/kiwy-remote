@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.kiwy.remote</string>
+    <key>CFBundleExecutable</key>
+    <string>Kiwy Remote</string>
+    <key>CFBundleName</key>
+    <string>Kiwy Remote</string>
+    <key>CFBundleDisplayName</key>
+    <string>Kiwy Remote</string>
+    <key>CFBundleIconFile</key>
+    <string>Kiwy Remote.icns</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.2.0</string>
+    <key>CFBundleVersion</key>
+    <string>0.2.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Kiwy Remote connects your browser to this Mac over your Tailscale network.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Stream this Mac’s system audio when the viewer turns sound on.</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Kiwy Remote · Based on TailRemote by LewisOrton · AGPL-3.0</string>
+</dict>
+</plist>

@@ -1,0 +1,15 @@
+using KiwyRemote;
+
+var origin=AddressPolicy.Parse("desktop.example.ts.net");
+if(origin.AbsoluteUri!="https://desktop.example.ts.net:7443/")throw new Exception();
+foreach(var path in new[]{"","/","/equipos","/conectar"}){
+    if(AddressPolicy.Parse("https://desktop.example.ts.net:7443"+path)!=origin)throw new Exception();
+}
+foreach(var invalid in new[]{"desktop","http://desktop.example.ts.net","file:///example","https://name@desktop.example.ts.net",
+    "desktop.example.ts.net:443","desktop.example.ts.net?test=1","desktop.example.ts.net#x","desktop.example.ts.net.example.org","localhost"}){
+    try{AddressPolicy.Parse(invalid);throw new Exception("Untrusted address accepted");}catch(FormatException){}
+}
+if(AddressPolicy.SameHost(origin,"https://other.example.ts.net:7443/") ||
+   AddressPolicy.SameHost(origin,"http://desktop.example.ts.net:7443/") ||
+   !AddressPolicy.SameHost(origin,origin+"conectar")) throw new Exception("Navigation policy");
+Console.WriteLine("Windows private address checks passed");

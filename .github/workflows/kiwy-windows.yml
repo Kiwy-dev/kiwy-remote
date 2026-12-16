@@ -1,0 +1,28 @@
+name: Kiwy Remote Windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['windows/**', 'web/**', 'tailrtc/**', 'shared/**', '.github/workflows/kiwy-windows.yml']
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build and smoke test
+        shell: pwsh
+        run: ./windows/build-kiwy.ps1 -Cache "$env:RUNNER_TEMP/KiwyBuild"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KiwyRemote-Windows-x64-preview
+          path: dist/KiwyRemote-Windows-x64/
+          retention-days: 7
+          if-no-files-found: error

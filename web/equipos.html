@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#102934">
+<title>Mis equipos · Kiwy Remote</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/equipos.css">
+<script defer src="/equipos.js"></script>
+</head>
+<body>
+<nav><div class="wrap bar"><div class="brand"><img src="/icon.svg" alt="" width="36" height="36">Kiwy Remote</div>
+<button id="logout" hidden>Cerrar sesión</button></div></nav>
+<main class="wrap">
+<div role="status" id="notice">Verificando la conexión con Tailscale…</div>
+<section id="welcome" hidden>
+<div class="intro"><img src="/icon.svg" width="66" height="66" alt=""><p class="eyebrow">Acceso privado</p>
+<h1>Tu escritorio, donde estés</h1>
+<p>Usa la cuenta que tienes conectada en Tailscale para ver tus equipos y favoritos.</p>
+<label><input type="checkbox" id="remember">Recordar este navegador durante 30 días</label>
+<button class="primary" id="login">Continuar con Tailscale <span aria-hidden="true">→</span></button>
+<small>Actívalo solo en tus dispositivos personales.</small></div>
+</section>
+<section id="dashboard" hidden>
+<header><div><p class="eyebrow" id="network"></p><h1>Mis equipos</h1><p id="identity"></p></div>
+<button id="refresh">↻ Actualizar</button></header>
+<div class="share" id="share" hidden><div><b id="hostname"></b><p id="accessHint"></p></div>
+<button id="copy">Copiar enlace</button></div>
+<div class="filters"><div id="tabs"><button data-tab="all" aria-pressed="true">Todos</button><button data-tab="star" aria-pressed="false">★ Favoritos</button><button data-tab="shared" aria-pressed="false">Compartidos</button></div>
+<input type="search" id="search" placeholder="Buscar equipo o IP" aria-label="Buscar equipo o IP"></div>
+<div id="devices"></div>
+<p class="tip">En línea indica conexión a la VPN. Para controlar otra computadora también debe estar ejecutando un anfitrión compatible y permitir tu acceso.</p>
+<h2>Sesiones de navegador</h2><div id="sessions"></div>
+<p class="tip" id="revocation"></p>
+</section>
+<dialog id="confirm"><h2 id="actionTitle"></h2><p id="actionText"></p><div class="bar"><button id="cancel">Cancelar</button><button class="primary" id="accept">Confirmar</button></div></dialog>
+</main>
+</body></html>

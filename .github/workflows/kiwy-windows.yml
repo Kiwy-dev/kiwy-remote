@@ -11,16 +11,16 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: '10.0.x'
       - name: Build and smoke test
         shell: pwsh
         run: ./windows/build-kiwy.ps1 -Cache "$env:RUNNER_TEMP/KiwyBuild"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: KiwyRemote-Windows-x64-preview
           path: dist/KiwyRemote-Windows-x64/

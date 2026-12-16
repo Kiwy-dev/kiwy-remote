@@ -1,0 +1,25 @@
+Kiwy Remote para Windows x64 · 0.1.0 preliminar
+
+Extrae el ZIP completo. Elige una de las dos opciones.
+
+1. Abre Instalar.exe para instalar Kiwy Remote en tu usuario de Windows.
+   Puedes abrirlo desde Inicio y quitarlo con Desinstalar.cmd o desde
+   Configuración > Aplicaciones > Aplicaciones instaladas > Kiwy Remote.
+2. Para probar sin instalar, abre Portatil\KiwyRemote.exe.
+   Para quitar la versión portátil, cierra la app y elimina la carpeta extraída.
+
+Necesitas Tailscale y Microsoft Edge WebView2 Runtime. La app no instala
+ningún servicio, no agrega un inicio automático y no comparte la PC al abrirse.
+Esta vista previa no está firmada. Comprueba SHA256SUMS.txt antes de instalar.
+
+Para compartir, verifica el nombre y la IP del equipo que quieres autorizar.
+Pulsa Compartir y mostrar QR. La otra persona podrá controlar tu escritorio,
+recibir audio y transferir archivos mientras compartes. Usa Dejar de compartir
+antes de salir. Cierra las sesiones y quita tus enlaces si ya no los necesitas.
+
+La desinstalación conserva los datos del perfil local y no desinstala Tailscale.
+Si activaste el anfitrión, la configuración de Tailscale Serve en el puerto
+7443 puede permanecer después de cerrar la app. Consulta Portatil\README.md.
+
+Código y licencia AGPL-3.0
+https://github.com/Kiwy-dev/kiwy-remote

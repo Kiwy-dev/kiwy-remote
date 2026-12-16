@@ -1,0 +1,55 @@
+name: Kiwy Windows installer
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Successful Kiwy Remote Windows run on main
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  setup:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify the source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+        shell: pwsh
+        run: |
+          if ($env:BUILD -notmatch '^[0-9]+$'){throw 'Invalid run ID'}
+          $info=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD" | ConvertFrom-Json
+          if ($info.conclusion -ne 'success' -or $info.path -ne '.github/workflows/kiwy-windows.yml' -or
+              $info.head_branch -ne 'main' -or $info.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+              $info.event -notin 'push','workflow_dispatch'){throw 'Unexpected build origin'}
+          Write-Host "Portable build $($info.head_sha)"
+      - uses: actions/download-artifact@v6
+        with:
+          name: KiwyRemote-Windows-x64-preview
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build }}
+          path: dist/portable
+      - name: Build installer, compare installed files, open and uninstall
+        env:
+          KIWY_RUNNER: ${{ runner.environment }}
+        shell: pwsh
+        run: |
+          $setup="$env:RUNNER_TEMP/inno.exe"
+          $tools="$env:RUNNER_TEMP/Inno"
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_6_1/innosetup-6.6.1.exe' -OutFile $setup
+          if((Get-FileHash $setup).Hash -ne 'd243ce440c02705530699554fb9612b9b2bd7a2a90629cdb7f41e66f5faeb91f'){throw 'Inno Setup checksum failed'}
+          $p=Start-Process -FilePath $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=$tools" -Wait -PassThru
+          if($p.ExitCode -ne 0){throw 'Compiler install failed'}
+          ./scripts/windows-setup/build.ps1 -Compiler "$tools/ISCC.exe" -Payload dist/portable -Output dist/installer -TestOnCleanRunner
+      - uses: actions/upload-artifact@v6
+        with:
+          name: KiwyRemote-Installer-x64
+          path: dist/installer/KiwyRemote-Setup-x64.exe
+          if-no-files-found: error
+          retention-days: 7

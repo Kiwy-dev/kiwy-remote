@@ -11,6 +11,12 @@ Escritorio remoto sobre Tailscale. Abre una computadora desde tu teléfono o des
 | Windows x64 | Vista previa del visor de escritorio y del anfitrión con autorización temporal | [Compilar y probar](windows/README.md) |
 | Navegador | Visor para Safari, Edge y Chrome | Abre el enlace privado del anfitrión |
 
+## Windows x64
+
+En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) elige **KiwyRemote-Setup-x64.exe** para instalar en tu usuario. El ZIP completo incluye el mismo asistente como **Instalar.exe**, el acceso **Desinstalar.cmd** y una copia portátil en **Portatil**. Extrae el ZIP antes de abrirlo. Tailscale y Microsoft Edge WebView2 Runtime se instalan por separado.
+
+Para quitar la aplicación usa **Configuración → Aplicaciones → Aplicaciones instaladas → Kiwy Remote**. Se conservan tus datos locales. Cierra las sesiones y deja de compartir antes de quitarla. El paquete de prueba no tiene firma comercial.
+
 ## Primera conexión
 
 1. Conecta ambos equipos a Tailscale. Configura MagicDNS y HTTPS. La emisión de un certificado puede registrar el nombre DNS en los registros públicos de transparencia.

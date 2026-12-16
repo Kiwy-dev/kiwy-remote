@@ -376,13 +376,22 @@ bool syncInputDesktop() {
     return syncThreadInputDesktop();
 }
 
+// KiwyHost runs in the logged-in Windows profile. Never route commands to an unrelated installation.
+static bool kiwyUserHost() {
+    wchar_t path[MAX_PATH+1]{};
+    DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);
+    return n==0 || n>=MAX_PATH || _wcsicmp(fs::filename(path).c_str(),L"KiwyHost.exe")==0;
+}
+
 bool triggerRemoteSas() {
+    if(kiwyUserHost()) return false;
     WinHandle evt{OpenEventW(EVENT_MODIFY_STATE, FALSE, kSasEventName)};
     if (!evt) return false;
     return SetEvent(evt) != FALSE;
 }
 
 bool serviceInstalled() {
+    if(kiwyUserHost()) return false;
     ScHandle scm{OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)};
     if (!scm) return false;
     ScHandle svc{OpenServiceW(scm, kServiceName, SERVICE_QUERY_STATUS)};

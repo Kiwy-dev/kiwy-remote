@@ -43,6 +43,9 @@ final class Glyph extends Drawable {
                 lines(c,12,3,12,15,7,8,12,3,12,3,17,8,4,14,4,20,4,20,20,20,20,20,20,14);break;
             case "connect":
                 lines(c,5,19,19,5,7,5,19,5,19,5,19,17);break;
+            case "lock":
+                c.drawRoundRect(4,10,20,21,3,3,p);c.drawArc(7,2,17,12,180,180,false,p);
+                lines(c,7,7,7,10,17,7,17,10,12,14,12,17);break;
             case "keyboard":
                 c.drawRoundRect(1,5,23,19,3,3,p);lines(c,8,16,16,16);
                 for(int i=5;i<21;i+=3){c.drawPoint(i,9,p);c.drawPoint(i,12,p);}break;

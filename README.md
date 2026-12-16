@@ -8,14 +8,14 @@ Escritorio remoto sobre Tailscale. Abre una computadora desde tu teléfono o des
 |---|---|---|
 | macOS Apple Silicon | Anfitrión y visor en aplicaciones separadas | [Compilar en Mac](#macos) |
 | Android ARM64 | Visor nativo con gestos, audio, QR y tres cursores animados | [Instalación y gestos](android/README.md) |
-| Windows x64 | Vista previa del visor de escritorio y del anfitrión con autorización temporal | [Compilar y probar](windows/README.md) |
+| Windows x64 | Visor y anfitrión con equipos de confianza, QR e inicio opcional | [Compilar y probar](windows/README.md) |
 | Navegador | Visor para Safari, Edge y Chrome | Abre el enlace privado del anfitrión |
 
 ## Windows x64
 
 En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) elige **KiwyRemote-Setup-x64.exe** para instalar en tu usuario. El ZIP completo incluye el mismo asistente como **Instalar.exe**, el acceso **Desinstalar.cmd** y una copia portátil en **Portatil**. Extrae el ZIP antes de abrirlo. Tailscale y Microsoft Edge WebView2 Runtime se instalan por separado.
 
-Para quitar la aplicación usa **Configuración → Aplicaciones → Aplicaciones instaladas → Kiwy Remote**. Se conservan tus datos locales. Cierra las sesiones y deja de compartir antes de quitarla. El paquete de prueba no tiene firma comercial.
+Para quitar la aplicación usa **Configuración → Aplicaciones → Aplicaciones instaladas → Kiwy Remote**. Se conservan los favoritos locales y el perfil del visor. Se eliminan los permisos de entrada y el inicio automático. Cierra las sesiones y deja de compartir antes de quitarla. El paquete de prueba no tiene firma comercial.
 
 ## Primera conexión
 

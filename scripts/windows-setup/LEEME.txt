@@ -1,25 +1,16 @@
-Kiwy Remote para Windows x64 · 0.1.0 preliminar
+Kiwy Remote para Windows x64 · 0.4.3 preliminar
 
-Extrae el ZIP completo. Elige una de las dos opciones.
+Extrae todo el ZIP y abre Instalar.exe o Portatil\KiwyRemote.exe.
+Usa Tailscale y Microsoft Edge WebView2 Runtime. Comprueba SHA256SUMS.txt.
+El instalador no tiene firma comercial.
 
-1. Abre Instalar.exe para instalar Kiwy Remote en tu usuario de Windows.
-   Puedes abrirlo desde Inicio y quitarlo con Desinstalar.cmd o desde
-   Configuración > Aplicaciones > Aplicaciones instaladas > Kiwy Remote.
-2. Para probar sin instalar, abre Portatil\KiwyRemote.exe.
-   Para quitar la versión portátil, cierra la app y elimina la carpeta extraída.
+En Compartir esta PC elige un dispositivo, revisa nombre e IP y confírmalo.
+Puedes recordarlo durante 30 días. El acceso permite control, audio y archivos.
+En Ajustes puedes activar el arranque al iniciar sesión de Windows.
+Dejar de compartir detiene el acceso y desactiva el inicio automático.
+La entrada a Windows bloqueado usa Escritorio remoto de Microsoft por separado.
+Lee Portatil\README.md antes de habilitarlo.
 
-Necesitas Tailscale y Microsoft Edge WebView2 Runtime. La app no instala
-ningún servicio, no agrega un inicio automático y no comparte la PC al abrirse.
-Esta vista previa no está firmada. Comprueba SHA256SUMS.txt antes de instalar.
-
-Para compartir, verifica el nombre y la IP del equipo que quieres autorizar.
-Pulsa Compartir y mostrar QR. La otra persona podrá controlar tu escritorio,
-recibir audio y transferir archivos mientras compartes. Usa Dejar de compartir
-antes de salir. Cierra las sesiones y quita tus enlaces si ya no los necesitas.
-
-La desinstalación conserva los datos del perfil local y no desinstala Tailscale.
-Si activaste el anfitrión, la configuración de Tailscale Serve en el puerto
-7443 puede permanecer después de cerrar la app. Consulta Portatil\README.md.
-
-Código y licencia AGPL-3.0
-https://github.com/Kiwy-dev/kiwy-remote
+Cierra la app y usa Desinstalar.cmd o Configuración > Aplicaciones.
+La copia portátil se quita eliminando su carpeta. Tailscale se conserva.
+Código y licencia AGPL-3.0 en https://github.com/Kiwy-dev/kiwy-remote

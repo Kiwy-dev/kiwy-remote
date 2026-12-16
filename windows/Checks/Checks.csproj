@@ -5,5 +5,5 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../KiwyRemote/AddressPolicy.cs" Link="AddressPolicy.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../KiwyRemote/AddressPolicy.cs" Link="AddressPolicy.cs"/><Compile Include="../KiwyRemote/Grant.cs" Link="Grant.cs"/></ItemGroup>
 </Project>

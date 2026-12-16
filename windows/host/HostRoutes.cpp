@@ -238,7 +238,9 @@ void registerCommonRoutes(http::Server& srv, bool isDirect, const bool& test,
                .set("virtualDisplays", physicalModes)
                .set("virtualDisplayDriverInstalled", vdd::isDriverInstalled());
         auto sessArr = payload.addArr("sessions");
+        auto caller=isDirect ? directPeerIP(r) : peerIP(r);
         for (const auto& [sid, active] : sessions) {
+            if(!hostLocal && (active.owner!=caller || active.direct!=isDirect)) continue;
             auto d = active.session->diagnostics();
             if (!d.error.empty()) {
                 lastSessionError = d.error;

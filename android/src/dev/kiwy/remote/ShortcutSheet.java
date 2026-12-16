@@ -10,6 +10,7 @@ import java.util.List;
 final class ShortcutSheet extends FrameLayout {
     private final MainActivity app;
     private final Viewer viewer;
+    private final boolean supportsSas;
     private final View shade,handle;
     private final ScrollView drawer;
     private final TextView info;
@@ -18,9 +19,9 @@ final class ShortcutSheet extends FrameLayout {
     private final Runnable dim;
     private static final int MINT=0xff84f2c9, PANEL=0xf910252c, TILE=0xff203a42;
 
-    ShortcutSheet(MainActivity app,Viewer viewer){
+    ShortcutSheet(MainActivity app,Viewer viewer,boolean remoteUnlock){
         super(app);
-        this.app=app;this.viewer=viewer;
+        this.app=app;this.viewer=viewer;this.supportsSas=remoteUnlock;
         setMotionEventSplittingEnabled(false);
         shade=new View(app);shade.setBackgroundColor(0x33000000);
         shade.setOnClickListener(v->collapse());addView(shade,-1,-1);
@@ -40,6 +41,15 @@ final class ShortcutSheet extends FrameLayout {
         sound=action("audio","Silenciar",this::toggleAudio);
         app.fill(actions,keyboard);actions.addView(new Space(app),dp(6),1);app.fill(actions,sound);
         app.add(panel,actions,0);
+        if(viewer.mac){
+            Button unlock=action("lock","Desbloquear Mac",()->{
+                collapse();
+                viewer.unlockKeyboard(remoteUnlock);
+            });
+            app.add(panel,unlock,6);
+        }else if(!remoteUnlock && app.selected(false).stream().noneMatch(key->key.secure)){
+            app.add(panel,action("lock","Entrar con Windows App",()->{collapse();app.openWindows();}),6);
+        }
         List<Shortcut> items=app.selected(viewer.mac);
         for(int i=0;i<items.size();i+=2){
             LinearLayout line=app.stack(true);app.fill(line,tile(items.get(i)));
@@ -77,12 +87,16 @@ final class ShortcutSheet extends FrameLayout {
     private View tile(Shortcut key){
         LinearLayout card=app.stack(false);card.setGravity(Gravity.CENTER);card.setMinimumHeight(dp(53));
         card.setBackground(app.ripple(TILE,12));card.setPadding(dp(4),dp(5),dp(4),dp(5));
-        TextView title=app.text(key.title,13,Color.WHITE,true);title.setGravity(Gravity.CENTER);card.addView(title);
+        boolean rdp=!viewer.mac && !supportsSas && key.secure;
+        TextView title=app.text(rdp?"Seguridad":key.title,13,Color.WHITE,true);title.setGravity(Gravity.CENTER);card.addView(title);
         if(!key.combo.isEmpty()){
-            TextView label=app.text(key.combo,11,0xffb7ced0,false);label.setGravity(Gravity.CENTER);card.addView(label);
+            TextView label=app.text(rdp?"Windows App":key.combo,11,0xffb7ced0,false);label.setGravity(Gravity.CENTER);card.addView(label);
         }
-        card.setContentDescription(key.title+" "+key.combo);
-        card.setOnClickListener(v->{collapse();viewer.shortcut(key);});
+        card.setContentDescription(rdp?"Abrir Windows App":key.title+" "+key.combo);
+        card.setOnClickListener(v->{collapse();
+            if(rdp)app.openWindows();
+            else viewer.shortcut(key);
+        });
         return card;
     }
     private void expand(){

@@ -1,6 +1,8 @@
 #include <winsock2.h>
 #include "HostInternal.h"
 #include "WinFs.h"
+#include "KiwyStore.h"
+#include <map>
 #include <iphlpapi.h>
 #include <tlhelp32.h>
 #include <winsvc.h>
@@ -168,7 +170,7 @@ bool checkBodyLimit(const Req& r, Res& res) {
 }
 } // namespace
 
-// Only the desktop application can start a pairing. All state dies with its child process.
+// One independent login per authorized node. Browser cookies never confer a device grant.
 struct KiwySession {
     std::string token, login;
     bool favorite=false,remember=false;
@@ -176,6 +178,26 @@ struct KiwySession {
     static int64_t now(){
         return std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
+    }
+    void load(const KiwyPair& pair,const KiwyGrant& grant) {
+        if(!grant.persistent()) return;
+        auto doc=JsonDoc::parse(KiwyStore::read(grant.generation));
+        if(!doc || doc["host"].str()!=pair.self || doc["peer"].str()!=grant.peer ||
+           doc["generation"].str()!=grant.generation) return;
+        favorite=doc["favorite"].boolean();
+        expires=doc["expires"].i64();
+        if(expires<=now() || expires>grant.until || doc["token"].str().size()!=32) return;
+        token=doc["token"].str();
+        login=doc["login"].str();
+        remember=true;
+    }
+    bool save(const KiwyPair& pair,const KiwyGrant& grant) const {
+        if(!grant.persistent()) return true;
+        auto doc=MutJsonDoc::object();
+        doc.root().set("host",pair.self).set("peer",grant.peer).set("generation",grant.generation)
+            .set("favorite",favorite).set("expires",remember?expires:int64_t{0})
+            .set("token",remember?token:std::string{}).set("login",remember?login:std::string{});
+        return KiwyStore::write(grant.generation,doc.dump());
     }
     bool authenticated(const Req& r) const {
         if(token.empty() || now()>=expires || login!=r.get_header_value("Tailscale-User-Login")) return false;
@@ -193,15 +215,35 @@ struct KiwySession {
     }
 };
 
-void registerTailnetAuth(http::Server& server, const bool& test, const int& port,
+std::function<bool(const std::string&)> registerTailnetAuth(http::Server& server, const bool& test, const int& port,
                          const std::function<bool(const Req&)>& local, std::mutex& mutex, const Tailnet& net,
                          const KiwyPair* pair, const std::wstring& web, SessionMap& sessions) {
-    auto account=std::make_shared<KiwySession>();
+    auto accounts=std::make_shared<std::map<std::string,KiwySession>>();
+    // Always called under the same mutex as the Tailscale snapshot.
+    auto grantFor=[&net,pair](const Req& r)->const KiwyGrant* {
+        auto ip=peerIP(r);
+        for(const auto& peer:net.peers)
+            if(std::find(peer.ips.begin(),peer.ips.end(),ip)!=peer.ips.end())
+                return pair->lookup(net.selfID,peer.id);
+        return nullptr;
+    };
     if(pair){
-        auto directory=[&,account](const Req& r, Res& res){
+        for(const auto& g:pair->grants) (*accounts)[g.peer].load(*pair,g);
+        auto directory=[&,pair,accounts,grantFor](const Req& r, Res& res){
             std::vector<std::shared_ptr<Session>> ended;
             std::lock_guard lock(mutex);
-            auto& state=*account;
+            auto grant=grantFor(r);
+            if(!grant) return replyError(res,"Permiso vencido",403);
+            auto& state=accounts->at(grant->peer);
+            auto previous=state;
+            auto endPeer=[&]{
+                for(auto it=sessions.begin();it!=sessions.end();){
+                    if(it->second.owner==peerIP(r)){
+                        ended.push_back(std::move(it->second.session));
+                        it=sessions.erase(it);
+                    }else ++it;
+                }
+            };
             auto body=parseBody(r.body.empty()?"{}":r.body);
             if(!body || !body.root().isObject()) return replyError(res,"Datos incorrectos",400);
             if(r.path=="/kiwy/login"){
@@ -209,25 +251,35 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
                 if(token.empty()) return replyError(res,"No se pudo iniciar sesión",503);
                 state.token=token;
                 state.login=r.get_header_value("Tailscale-User-Login");
-                state.remember=body.root().boolean("remember",false);
-                state.expires=KiwySession::now()+(state.remember?2592000:28800);
+                state.remember=grant->persistent() && body.root().boolean("remember",false);
+                auto now=KiwySession::now();
+                auto lifetime=std::min<int64_t>(grant->until-now,state.remember?2592000:28800);
+                state.expires=now+lifetime;
+                if(!state.save(*pair,*grant)){
+                    state=previous;
+                    return replyError(res,"No se pudo proteger la sesión",503);
+                }
+                endPeer();
                 res.set_header("Set-Cookie","__Host-kiwy="+token+"; Secure; HttpOnly; SameSite=Strict; Path=/"+
-                    (state.remember?"; Max-Age=2592000":""));
+                    (state.remember?"; Max-Age="+std::to_string(lifetime):""));
             }
             bool valid=state.authenticated(r) || r.path=="/kiwy/login";
             if(r.path=="/kiwy/logout" && valid){
                 state.token.clear();valid=false;
-                for(auto& item:sessions) ended.push_back(std::move(item.second.session));
-                sessions.clear();
+                state.remember=false;
+                endPeer();
+                if(!state.save(*pair,*grant) && !DeleteFileW(KiwyStore::path(grant->generation).c_str()))
+                    return replyError(res,"Retira el acceso desde Windows",503);
                 res.set_header("Set-Cookie","__Host-kiwy=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0");
             }
             if(r.path=="/kiwy/favorite"){
                 if(!valid || body.root().str("id")!=net.selfID) return replyError(res,"Acceso denegado",403);
                 state.favorite=body.root().boolean("enabled",false);
+                if(!state.save(*pair,*grant)){ state=previous; return replyError(res,"No se guardó el favorito",503); }
             }
             auto doc=MutJsonDoc::object();
             auto root=doc.root();
-            root.set("authenticated",valid).set("local",false).set("temporaryHost",true);
+            root.set("authenticated",valid).set("local",false).set("temporaryHost",!grant->persistent());
             if(valid){
                 auto url="https://"+net.authority;
                 root.set("login",state.login).set("name",state.login).set("tailnet",net.network).set("url",url);
@@ -248,7 +300,7 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
         };
         server.Get("/equipos",portal);server.Get("/",portal);
     }
-    server.set_pre_routing_handler([&,pair,account](const Req& r, Res& res) {
+    server.set_pre_routing_handler([&,pair,accounts,grantFor](const Req& r, Res& res) {
         bool hostLocal = local(r);
         auto host = r.get_header_value("Host");
         bool allowed = hostLocal && !pair;
@@ -290,7 +342,9 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
                 replyError(res,"Función desactivada",403);return http::Server::HandlerResponse::Handled;
             }
             std::lock_guard lock(mutex);
-            if(!publicPage && !login && !account->authenticated(r)){
+            auto grant=grantFor(r);
+            if(!grant){replyError(res,"Permiso vencido",403);return http::Server::HandlerResponse::Handled;}
+            if(!publicPage && !login && !accounts->at(grant->peer).authenticated(r)){
                 if(r.method=="GET" && (r.path=="/conectar" || r.path.starts_with("/display/"))){
                     res.status=302;res.set_header("Location","/equipos");
                 }else{
@@ -303,6 +357,17 @@ void registerTailnetAuth(http::Server& server, const bool& test, const int& port
         }
         return http::Server::HandlerResponse::Unhandled;
     });
+    // Called by the maintenance thread with the session mutex held.
+    return [pair,accounts,&net](const std::string& owner) {
+        if(!pair) return true;
+        for(const auto& peer:net.peers) {
+            if(std::find(peer.ips.begin(),peer.ips.end(),owner)==peer.ips.end()) continue;
+            if(!pair->accepts(net.selfID,peer.id)) return false;
+            auto& state=accounts->at(peer.id);
+            return !state.token.empty() && state.expires>KiwySession::now();
+        }
+        return false;
+    };
 }
 
 void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig& directCfg,

@@ -2,12 +2,12 @@
 [Setup]
 AppId=KiwyRemote.Windows
 AppName={#AppName}
-AppVersion=0.1.0
-AppVerName={#AppName} 0.1.0 (preview)
+AppVersion=0.4.3
+AppVerName={#AppName} 0.4.3 (preview)
 AppPublisher=Kiwy-dev
 AppPublisherURL=https://github.com/Kiwy-dev/kiwy-remote
 AppSupportURL=https://github.com/Kiwy-dev/kiwy-remote/issues
-VersionInfoVersion=0.1.0.0
+VersionInfoVersion=0.4.3.0
 DefaultDirName={localappdata}\Programs\Kiwy Remote
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -45,3 +45,11 @@ Name: "{userdesktop}\Kiwy Remote"; Filename: "{app}\KiwyRemote.exe"; WorkingDir:
 
 [Run]
 Filename: "{app}\KiwyRemote.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Kiwy Remote}"; Flags: nowait postinstall skipifsilent unchecked
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Kiwy Remote"; Flags: uninsdeletevalue
+
+[UninstallDelete]
+Type: files; Name: "{localappdata}\KiwyRemote\devices.dat"
+Type: files; Name: "{localappdata}\KiwyRemote\devices.dat.tmp"
+Type: files; Name: "{localappdata}\KiwyRemote\session-*.bin"

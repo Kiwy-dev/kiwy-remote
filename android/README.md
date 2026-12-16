@@ -5,10 +5,25 @@ Visor nativo para teléfonos ARM64 con Android 9 o posterior. La APK de prueba u
 ## Conectar
 
 1. En la Mac inicia Kiwy Remote, con Tailscale conectado. Activa Grabación de pantalla y Accesibilidad para el anfitrión instalado. Una firma local nueva puede requerir volver a autorizar la app.
-2. En **Kiwy Remote Visor → Dispositivos vinculados → Vincular dispositivo**, comprueba el nombre y la IP del teléfono de tu cuenta y autorízalo. El QR muestra la dirección privada de la Mac sin credenciales. Retira el acceso desde la misma sección.
-3. En el teléfono activa Tailscale con la misma cuenta. En Kiwy Remote toca **Escanear QR** y comprueba el equipo. También puedes pegar su URL HTTPS o escribir su nombre completo MagicDNS. Toca **Continuar con Tailscale**. Si marcas **Recordarme**, la app cifra la cookie con una clave de Android Keystore. El anfitrión la valida durante un máximo de 30 días.
+2. En **Kiwy Remote → Compartir esta Mac → Vincular dispositivo**, comprueba el nombre y la IP del teléfono de tu cuenta y autorízalo. El QR muestra la dirección privada de la Mac sin credenciales. Retira el acceso desde la misma sección.
+3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En Kiwy Remote toca **Escanear QR** y confirma la computadora. Puedes elegir **Usar enlace en lugar del QR** si no tienes la cámara disponible. Marca **Recordarme durante 30 días** si es tu teléfono y toca **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. El QR evita escribir el nombre de red y no contiene credenciales.
 4. **Mis equipos** solo muestra los anfitriones que agregaste desde este teléfono y que siguen visibles para tu cuenta y red. El primer inicio de sesión agrega la Mac. Para agregar otro anfitrión, toca **Agregar** y escanea el QR o introduce su nombre corto en la misma red, su nombre MagicDNS completo o el enlace HTTPS. La app verifica el acceso antes de registrarlo. Usa **★** para ordenarlo como favorito. Un nombre DNS no autoriza el acceso. **⋯ → Quitar de mis equipos** borra la ficha y la cookie local. Puedes revocar una sesión o un dispositivo desde la Mac.
 5. **Conectar** abre video H.264 con un objetivo de 30 fps y recibe el audio del sistema por WebRTC cuando el anfitrión lo proporciona. La velocidad real varía con el equipo, el movimiento y la red. Al salir se desconecta el video. La Mac debe permanecer despierta. **Cerrar sesión** invalida el acceso guardado para ese inicio de sesión.
+
+## Windows
+
+En Windows abre **Compartir esta PC** y autoriza el teléfono. Escanea el QR y activa el guardado en ambos dispositivos para conservar la sesión hasta el fin del permiso.
+
+Si la PC está bloqueada, pulsa **Entrar a Windows bloqueado** en la ficha o junto al campo de enlace. Kiwy pide confirmación antes de abrir [Windows App de Microsoft](https://play.google.com/store/apps/details?id=com.microsoft.rdc.androidx). El botón **Copiar nombre** permite agregar la PC manualmente. Requiere Android 11 o posterior para Windows App, una edición de Windows compatible con Escritorio remoto, autorización de Windows y conexión a Tailscale. Consulta la [guía de Windows](../windows/README.md).
+
+## Desbloquear la Mac desde Android
+
+1. Revisa qué dispositivos tienen acceso. En la Mac abre **Kiwy Remote → Ajustes** y activa **Desbloqueo remoto**. Si macOS pide autorización, pulsa **Abrir Ajustes** y permite el servicio de Kiwy Remote en segundo plano. Espera a que Kiwy Remote muestre **Servicio de desbloqueo listo**.
+2. Deja tu sesión de macOS iniciada, la Mac despierta, Tailscale conectado y Kiwy Remote abierto. Si acabas de activar el servicio, vuelve a conectar el teléfono.
+3. En el POCO abre el escritorio de la Mac y selecciona el campo de contraseña de la pantalla de bloqueo. Usa la pestaña izquierda → **Desbloquear Mac** → **Abrir teclado**. Escribe tu contraseña de macOS y pulsa Intro. Kiwy Remote envía las pulsaciones durante la sesión sin guardar la contraseña.
+4. Si la pantalla no se ve o el campo no está seleccionado, cancela antes de escribir. Puedes desactivar la función en **Ajustes**.
+
+El desbloqueo requiere una sesión de escritorio activa. No funciona durante el arranque con FileVault ni mientras la Mac está suspendida.
 
 ## Calidad de imagen
 
@@ -47,7 +62,7 @@ Desde la ficha del anfitrión, **Enviar archivo** abre el selector de Android y 
 
 ## Tarjetas de atajos
 
-En **Configuración → Atajos de la pestaña** elige de uno a seis comandos por sistema. **Guardar** aplica tu selección y **Restablecer** recupera las cuatro tarjetas iniciales de ese sistema. Las tarjetas muestran la combinación del equipo remoto. **Forzar salida** en Mac abre el cuadro de selección de aplicaciones. **Seguridad** en Windows solicita Ctrl + Alt + Supr por el canal de control y requiere el servicio del anfitrión y [compatibilidad con la política de Windows](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas). La confirmación del servicio indica que recibió la solicitud. Para abrir el Administrador de tareas directamente usa Ctrl + Mayús + Esc.
+En **Configuración → Atajos de la pestaña** elige de uno a seis comandos por sistema. **Guardar** aplica tu selección y **Restablecer** recupera las cuatro tarjetas iniciales de ese sistema. Las tarjetas muestran la combinación del equipo remoto. **Forzar salida** en Mac abre el cuadro de selección de aplicaciones. **Seguridad** abre Windows App cuando el anfitrión carece de servicio de desbloqueo propio. En anfitriones compatibles solicita Ctrl + Alt + Supr por el canal de control y requiere el servicio del anfitrión y [compatibilidad con la política de Windows](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas). La confirmación del servicio indica que recibió la solicitud. Para abrir el Administrador de tareas directamente usa Ctrl + Mayús + Esc.
 
 [MagicDNS de Tailscale](https://tailscale.com/docs/features/magicdns) permite ubicar un equipo por su nombre dentro de la red. El acceso a Kiwy Remote sigue requiriendo una cuenta y un equipo autorizados.
 

@@ -52,7 +52,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
         if(results.length==0 || results[0]!=PackageManager.PERMISSION_GRANTED){
-            Toast.makeText(this,"Puedes escribir el nombre MagicDNS o pegar el enlace.",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,"También puedes pegar el enlace privado del equipo.",Toast.LENGTH_LONG).show();
             finish();
         }else start();
     }

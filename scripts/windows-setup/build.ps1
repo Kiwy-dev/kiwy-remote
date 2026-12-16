@@ -40,7 +40,16 @@ try {
 } finally {
     if(!$app.HasExited){$null=$app.CloseMainWindow();if(!$app.WaitForExit(5000)){$app.Kill()}}
 }
+$runKey='HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if(!(Test-Path $runKey)){ New-Item $runKey -Force | Out-Null }
+if(Get-ItemProperty -LiteralPath $runKey -Name 'Kiwy Remote' -ErrorAction SilentlyContinue){throw 'Unexpected startup activation'}
+$profileDir=Join-Path $env:LOCALAPPDATA 'KiwyRemote'
+New-Item -ItemType Directory -Force $profileDir | Out-Null
+Set-Content "$profileDir/devices.dat" 'installer fixture'
+Set-Content "$profileDir/session-test.bin" 'installer fixture'
+Set-Content "$profileDir/equipment.txt" 'preserve'
 Invoke-Wizard "$folder/unins000.exe"
+if((Test-Path "$profileDir/devices.dat") -or (Test-Path "$profileDir/session-test.bin") -or !(Test-Path "$profileDir/equipment.txt")){throw 'Profile cleanup failed'}
 if((Test-Path $key) -or (Test-Path "$folder/KiwyRemote.exe") -or (Test-Path "$folder/KiwyHost.exe")){
     throw 'Quedaron componentes instalados'
 }

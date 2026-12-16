@@ -164,6 +164,22 @@ final class Viewer implements Trackpad.Output, PeerConnection.Observer, Renderer
     };
     private void feedback(String value){Toast.makeText(app,value,Toast.LENGTH_SHORT).show();}
     private boolean ready(){return !closed && input!=null && input.state()==DataChannel.State.OPEN;}
+    void unlockKeyboard(boolean enabled){
+        if(!mac || closed)return;
+        if(!enabled || !control){
+            new android.app.AlertDialog.Builder(app).setTitle("Configura tu Mac")
+                .setMessage("En la Mac abre Kiwy Remote → Ajustes y activa Desbloqueo remoto. En Compartir esta Mac revisa los permisos. Después vuelve a conectar.")
+                .setPositiveButton("Entendido",null).show();
+            return;
+        }
+        if(!ready() || !rendered){feedback("Espera a que aparezca el escritorio.");return;}
+        new android.app.AlertDialog.Builder(app).setTitle("Desbloquear Mac")
+            .setMessage("Confirma que ves la pantalla de bloqueo de tu Mac y que el campo de contraseña está seleccionado. Escribe tu contraseña con el teclado y pulsa Intro. Kiwy Remote no la guarda.")
+            .setNegativeButton("Cancelar",null)
+            .setPositiveButton("Abrir teclado",(dialog,which)->stage.post(()->{
+                if(ready() && rendered && stage.isAttachedToWindow())stage.passwordKeyboard();
+            })).show();
+    }
     void shortcut(Shortcut shortcut){
         if(!ready()){feedback("El control remoto todavía no está conectado.");return;}
         if(!shortcut.secure){key(shortcut.code,shortcut.mods);return;}

@@ -23,7 +23,7 @@ JsonDoc parseBody(const std::string& text);
 std::string peerIP(const Req& req);
 std::string directPeerIP(const Req& req);
 bool isDirectCookieValid(const Req& req, const std::string& token);
-void registerTailnetAuth(http::Server& server, const bool& test, const int& port,
+std::function<bool(const std::string&)> registerTailnetAuth(http::Server& server, const bool& test, const int& port,
                          const std::function<bool(const Req&)>& local, std::mutex& mutex, const Tailnet& net,
                          const KiwyPair* pair, const std::wstring& web, SessionMap& sessions);
 void registerDirectAuth(http::Server& srv, std::mutex& mutex, const DirectConfig& directCfg,

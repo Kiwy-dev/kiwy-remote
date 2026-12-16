@@ -80,8 +80,9 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             }
             r = readTailnet();
             if (!r.ok()) return r;
-            if (pair && (r.net.selfID != pair->self || std::none_of(r.net.peers.begin(),r.net.peers.end(),
-                    [&](const auto& p){return pair->accepts(r.net.selfID,p.id);}))) {
+            if (pair && (r.net.selfID != pair->self || std::any_of(pair->grants.begin(),pair->grants.end(),
+                    [&](const auto& p){return !pair->accepts(r.net.selfID,p.peer) ||
+                        std::none_of(r.net.peers.begin(),r.net.peers.end(),[&](const auto& n){return n.id==p.peer;});}))) {
                 quitting=true;
                 r.error="Pairing ended";
                 return r;
@@ -138,7 +139,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     std::optional<Clock::time_point> idleSince;
     bool restorePending=physicalModes;
     const std::function<bool(const Req&)> local = [&](const Req& r){ return r.get_header_value("Host") == localHost && !r.has_header("X-Forwarded-For"); };
-    registerTailnetAuth(server, test, port, local, mutex, net, pair, web, sessions);
+    auto authorized=registerTailnetAuth(server, test, port, local, mutex, net, pair, web, sessions);
     updater::RemoteManager updaterMgr;
     updaterMgr.setOnStateChanged([&](const updater::RemoteSnapshot& snap) {
         if (quitting) return;
@@ -436,7 +437,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
                         }
                     }
                     for (auto it = sessions.begin(); it != sessions.end(); ) {
-                        if (it->second.session->expired()) {
+                        if (!authorized(it->second.owner) || it->second.session->expired()) {
                             expired.push_back(std::move(it->second.session));
                             it = sessions.erase(it);
                         } else {

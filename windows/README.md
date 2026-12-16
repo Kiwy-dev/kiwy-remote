@@ -1,25 +1,27 @@
-# Kiwy Remote para Windows x64
+# Kiwy Remote para Windows x64 · 0.4.3
 
-Vista previa portátil. La ventana usa WPF y el visor usa WebView2 con el cliente web de Kiwy Remote. El anfitrión usa C++, Media Foundation, WASAPI y TailRTC. La conexión real entre dos PC y el audio en hardware Windows siguen pendientes de validación.
+En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyRemote-Setup-x64.exe** y cierra la versión anterior. El instalador funciona por usuario. La alternativa portátil está dentro del ZIP. Instala Tailscale y Microsoft Edge WebView2 Runtime. Para compartir, habilita MagicDNS y HTTPS en tu red de Tailscale.
 
-## Uso
+## Conectar dos equipos
 
-1. Instala Tailscale y Microsoft Edge WebView2 Runtime. Descomprime la carpeta completa y abre **KiwyRemote.exe**.
-2. Para controlar otra computadora, pega su nombre MagicDNS completo o enlace HTTPS, pulsa **Conectar** y completa el inicio de sesión del anfitrión. **Guardar enlace** conserva la dirección en tu perfil local. Al quitarla, cierra también la sesión desde el portal si deseas revocarla.
-3. Para compartir Windows, comprueba nombre e IP de un único equipo en línea. Pulsa **Compartir y mostrar QR** y confirma. El usuario autorizado puede ver el escritorio, controlarlo, escuchar audio y transferir archivos. Debe contar con una identidad de usuario de Tailscale. Se requiere acceso permitido por la VPN, MagicDNS y certificados HTTPS.
-4. Desde Android, escanea el QR de la ventana con Kiwy Remote. Desde la Mac abre el anfitrión Windows en el visor o usa la dirección en el navegador. La dirección por sí sola no concede acceso.
-5. Pulsa **Dejar de compartir** o cierra la ventana para terminar. La autorización, las sesiones y la estrella del anfitrión Windows duran como máximo hasta que dejes de compartir. Al volver a compartir debes autorizar de nuevo. Solo hay una sesión de inicio de sesión vigente por vez para el dispositivo elegido.
+1. En la PC que vas a controlar abre **Compartir esta PC**. Confirma el nombre y la IP de la Mac o del teléfono. Si es tu dispositivo de confianza marca **Recordar este dispositivo durante 30 días**. Pulsa **Autorizar y mostrar QR**. Puedes agregar hasta 16 dispositivos. Cada cambio corta las conexiones en curso.
+2. En Android escanea el QR. En otra computadora pega la dirección privada y guárdala en **Mis equipos**. Inicia sesión con la identidad que Tailscale acredita en ese dispositivo. El permiso permite control, audio y transferencia de archivos. El enlace solo identifica al anfitrión.
+3. Para conservar la sesión, elige recordarla en ambos extremos. El anfitrión guarda una sesión por dispositivo y los favoritos mediante DPAPI del usuario de Windows. La fecha de autorización limita incluso las sesiones recordadas. Una sesión temporal dura hasta 8 horas y la autorización de una sola vez termina al dejar de compartir o a las 24 horas.
+4. Minimiza la ventana para seguir compartiendo. Al cerrar, el proceso auxiliar se detiene. En **Ajustes**, la copia instalada permite iniciar la app minimizada al entrar en Windows y compartir con los equipos recordados. Esta opción requiere confirmación y viene desactivada. Para reanudar manualmente pulsa **Compartir con autorizados**.
+5. **Dejar de compartir** termina la transmisión, descarta permisos temporales y desactiva el inicio automático. **Cerrar sesiones** invalida los inicios recordados. **Retirar acceso** elimina el permiso del dispositivo seleccionado. Tailscale Serve puede conservar la ruta privada del puerto 7443 hacia 127.0.0.1:17581. Reserva ese puerto para Kiwy.
 
-El proceso auxiliar KiwyHost se inicia al compartir. Usa Tailscale Serve en HTTPS 7443 hacia el puerto de bucle local 17581. El mapeo de Serve puede permanecer después de salir. No reutilices ese puerto local para otra app mientras esté configurado. No se instala un servicio de inicio automático. Ctrl + Alt + Supr, el escritorio seguro y el desbloqueo remoto no forman parte del paquete portátil.
+## PC bloqueada
 
-## Compilación desde el código
+Kiwy usa la sesión interactiva para compartir. Para entrar a una PC bloqueada usa el [Escritorio remoto de Microsoft](https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access). En Windows Pro, Enterprise o Education revisa **Ajustes → Abrir ajustes de Escritorio remoto** con el administrador. Mantén la autenticación de nivel de red y limita el acceso en el firewall y en Tailscale a las máquinas autorizadas. Evita publicar el puerto en Internet. Windows Home solo puede actuar como cliente de este modo.
 
-Usa Windows x64 con Visual Studio 2022 Build Tools para C++, un Windows SDK reciente, CMake 3.24+, .NET SDK 10 y PowerShell 7. Ejecuta desde la raíz
+- Desde Windows selecciona la dirección en **Mis equipos → Entrar a Windows bloqueado**. En el cliente de Microsoft pulsa **Ctrl + Alt + Fin** para la pantalla de seguridad.
+- En Mac o Android abre Windows App y agrega el nombre completo de Tailscale de la PC sin https ni puerto. La PC debe estar despierta y tener Tailscale conectado. Para acceso antes de entrar a Windows, el administrador debe configurar Tailscale para funcionar sin sesión.
+- Microsoft valida la cuenta de Windows por separado y puede desconectar al usuario local. Revocar un permiso en Kiwy solo afecta a Kiwy. La aplicación no habilita RDP ni cambia el firewall o las políticas del sistema.
 
-```powershell
-./windows/build-kiwy.ps1
-```
+## Instalación y desarrollo
 
-El paquete queda en `dist/KiwyRemote-Windows-x64`. Para distribuirlo conserva las licencias y ofrece el código fuente correspondiente. Los archivos de la vista previa no llevan firma comercial. El flujo **Kiwy Remote Windows** ejecuta la compilación, las comprobaciones de direcciones y autorización, y la apertura de la ventana en Windows. No valida una sesión remota real.
+Para desinstalar usa **Configuración → Aplicaciones → Aplicaciones instaladas → Kiwy Remote**. Se eliminan el inicio automático, los permisos y las sesiones del anfitrión. Se conservan los enlaces y el perfil del visor. Cierra las sesiones del visor antes de desinstalar.
 
-Los scripts `windows/build.ps1` y `windows/release.ps1` pertenecen a la implementación original de TailRemote. Usa exclusivamente `build-kiwy.ps1` para esta variante.
+Compila en Windows x64 con Visual Studio 2022 Build Tools para C++, Windows SDK, CMake 3.24+, .NET SDK 10 y PowerShell 7. Ejecuta `./windows/build-kiwy.ps1` desde la raíz. El resultado queda en `dist/KiwyRemote-Windows-x64`. Los scripts build.ps1 y release.ps1 de windows corresponden a TailRemote. Consulta el flujo Kiwy Windows installer para empaquetar mediante Inno Setup. Conserva las licencias y el código correspondiente al distribuir.
+
+El instalador preliminar carece de firma comercial. Las pruebas automatizadas no cubren una sesión completa de escritorio ni la reproducción de audio entre equipos físicos.

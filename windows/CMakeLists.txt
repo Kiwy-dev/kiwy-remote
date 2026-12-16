@@ -271,3 +271,4 @@ if(TAILREMOTE_BUILD_TESTS)
 endif()
 
 add_executable(kiwy-pair-test EXCLUDE_FROM_ALL tests/test_kiwy_pair.cpp)
+target_link_libraries(kiwy-pair-test PRIVATE crypt32)

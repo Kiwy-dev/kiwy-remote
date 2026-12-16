@@ -25,7 +25,7 @@ jobs:
         run: |
           if ($env:BUILD -notmatch '^[0-9]+$'){throw 'Invalid run ID'}
           $info=gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD" | ConvertFrom-Json
-          if ($info.conclusion -ne 'success' -or $info.path -ne '.github/workflows/kiwy-windows.yml' -or
+          if ($info.head_sha -ne $env:GITHUB_SHA -or $info.conclusion -ne 'success' -or $info.path -ne '.github/workflows/kiwy-windows.yml' -or
               $info.head_branch -ne 'main' -or $info.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
               $info.event -notin 'push','workflow_dispatch'){throw 'Unexpected build origin'}
           Write-Host "Portable build $($info.head_sha)"

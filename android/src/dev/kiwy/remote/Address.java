@@ -4,6 +4,9 @@ import java.net.URI;
 import java.util.Locale;
 
 final class Address {
+    static String windowsName(String address) {
+        return URI.create(normalize(address,null)).getHost();
+    }
     static String fromQR(String value){
         if(value==null || value.length()>300 || !value.startsWith("https://"))throw new IllegalArgumentException();
         return normalize(value,null);

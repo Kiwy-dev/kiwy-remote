@@ -7,15 +7,24 @@
 #include <memory>
 
 int main() {
-    // The parent sends two stable node IDs on a private pipe. EOF ends sharing.
-    char a[128]{},b[128]{};
-    if(!fgets(a,sizeof a,stdin) || !fgets(b,sizeof b,stdin)) return 2;
-    tv::KiwyPair pair{a,b};
-    for(auto* s:{&pair.self,&pair.peer}){
-        s->resize(s->find_first_of("\r\n") == std::string::npos ? s->size() : s->find_first_of("\r\n"));
-        if(s->empty() || s->find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")!=std::string::npos) return 2;
+    // A blank line ends the allowlist. EOF on the private pipe stops the host.
+    auto readLine=[](std::string& out) {
+        char line[192]{};
+        if (!fgets(line,sizeof line,stdin)) return false;
+        out=line;
+        if(!out.ends_with('\n')) return false;
+        out.resize(out.find_first_of("\r\n"));
+        return true;
+    };
+    tv::KiwyPair pair;
+    if(!readLine(pair.self)) return 2;
+    for (;;) {
+        std::string line;
+        if(!readLine(line)) return 2;
+        if(line.empty()) break;
+        if(!pair.add(line,std::time(nullptr))) return 2;
     }
-    if(!pair.accepts(pair.self,pair.peer)) return 2;
+    if(pair.grants.empty()) return 2;
     auto quit=std::make_shared<std::atomic_bool>(false);
     std::thread([quit]{std::getchar();quit->store(true);}).detach();
     if(FAILED(RoInitialize(RO_INIT_MULTITHREADED))) return 3;

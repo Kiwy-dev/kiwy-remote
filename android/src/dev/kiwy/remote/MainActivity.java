@@ -167,24 +167,37 @@ public final class MainActivity extends Activity {
         if(account!=null)previous=host;
         account=null;stars=false;layout(previous!=null?"Agregar equipo":"Acceso privado");
         LinearLayout intro=card();gradient(intro);
-        add(intro,text("Vincula tu computadora",20,Color.WHITE,true),2);
-        add(intro,text("Conecta Tailscale y abre Vincular dispositivo en Kiwy Remote Visor.",15,0xffd0e9e4,false),6);
+        add(intro,text("Entra con tu cuenta de Tailscale",20,Color.WHITE,true),2);
+        add(intro,text("1. Inicia sesión en la app Tailscale y activa la VPN.",15,0xffd0e9e4,false),8);
+        add(intro,text("2. En la computadora, abre Kiwy Remote y autoriza este teléfono. En Mac usa Compartir esta Mac → Vincular dispositivo.",15,0xffd0e9e4,false),8);
         add(intro,hero("Escanear QR","qr",()->startActivityForResult(new Intent(this,ScanActivity.class),8)),16);
-        LinearLayout box=card();add(box,text("MagicDNS o enlace de Kiwy Remote",16,ink,true),0);
+        LinearLayout box=card();
+        add(box,text("Enlace privado del equipo",16,ink,true),0);
         EditText url=addressField=new EditText(this);url.setSingleLine();url.setTextSize(15);url.setInputType(17);
-        url.setHint(prefs.contains("last")?"mi-equipo o mi-equipo.red.ts.net":"mi-equipo.red.ts.net");url.setText(address);add(box,url,8);
+        url.setHint("Pega el enlace de Kiwy Remote");url.setText(address);add(box,url,8);
+        if(address.trim().isEmpty()){
+            box.setVisibility(View.GONE);
+            LinearLayout manual=stack(false);
+            add(manual,button("Usar enlace en lugar del QR",false,()->{
+                manual.setVisibility(View.GONE);
+                box.setVisibility(View.VISIBLE);
+                url.requestFocus();
+            }),0);
+            add(body,manual,14);
+        }
         CheckBox remember=new CheckBox(this);remember.setText("Recordarme durante 30 días");remember.setTextColor(ink);
         add(box,remember,10);
         add(box,button("Continuar con Tailscale",true,()->{
             try{ host=new Host(this,url.getText().toString()); }
-            catch(IllegalArgumentException e){status("Usa el nombre completo equipo.red.ts.net o su enlace HTTPS.");return;}
+            catch(IllegalArgumentException e){status("Escanea el QR o pega el enlace privado que aparece en la computadora.");return;}
             boolean keep=remember.isChecked();
             run("Verificando tu equipo…",()->{
                 JSONObject me=host.get("/kiwy/me");
                 return me.optBoolean("authenticated")?me:host.post("/kiwy/login",new JSONObject().put("remember",keep));
             },this::dashboard);
         }),15);
-        add(body,text("El equipo debe autorizar tu teléfono. El QR solo contiene la dirección privada.",14,muted,false),18);
+        add(box,button("Entrar a Windows bloqueado",false,()->windowsDesktop(url.getText().toString())),8);
+        add(body,text("El QR identifica la computadora. Tu cuenta de Tailscale y el permiso del equipo te dan acceso.",14,muted,false),18);
     }
     private void backToHost(){
         if(previous!=null && !busy){
@@ -287,12 +300,42 @@ public final class MainActivity extends Activity {
                     b.setPadding(dp(6),dp(6),dp(6),dp(6));mark(b,j==0?"send":"clipboard",Color.WHITE);fill(transfers,b);
                 }
                 add(actions,transfers,8);
+                if("windows".equalsIgnoreCase(os))
+                    add(actions,button("Entrar a Windows bloqueado",false,()->windowsDesktop(host.origin)),8);
             }else if(online && !d.optBoolean("viewer") && !d.optString("url").isEmpty()){
                 add(actions,hero("Seleccionar","connect",()->selectHost(d)),0);
             }else actions.setVisibility(View.GONE);
         }
         if(count==0)add(body,text(stars?"Toca la estrella de un equipo para verlo aquí.":"Agrega un equipo con su código QR.",15,muted,false),24);
     }
+    void windowsDesktop(String address){
+        final String name;
+        try{name=Address.windowsName(address);}
+        catch(IllegalArgumentException bad){status("Pega el enlace privado completo de la PC con Windows.");return;}
+        new AlertDialog.Builder(this).setTitle("Escritorio remoto de Microsoft")
+            .setMessage("Destino: "+name+"\n\nRequiere Windows App y una cuenta de Windows autorizada. Puede interrumpir la sesión local. Si no se abre el equipo, agrega el nombre en Windows App.")
+            .setNegativeButton("Cancelar",null)
+            .setNeutralButton("Copiar nombre",(dialog,which)->{
+                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("PC",name));
+                status("Nombre de la PC copiado.");
+            })
+            .setPositiveButton("Abrir",(dialog,which)->{
+                String pkg="com.microsoft.rdc.androidx";
+                Intent intent=new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("rdp://full%20address=s:"+name)).setPackage(pkg);
+                try{startActivity(intent);}
+                catch(ActivityNotFoundException ex){
+                    Intent app=getPackageManager().getLaunchIntentForPackage(pkg);
+                    if(app!=null)startActivity(app);
+                    else new AlertDialog.Builder(this).setTitle("Instala Windows App")
+                        .setMessage("La aplicación de Microsoft se instala por separado desde Google Play.")
+                        .setNegativeButton("Cancelar",null).setPositiveButton("Google Play",(d,w)->{
+                            try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://play.google.com/store/apps/details?id="+pkg)));}
+                            catch(ActivityNotFoundException unavailable){status("Busca Windows App de Microsoft en Google Play.");}
+                        }).show();
+                }
+            }).show();
+    }
+    void openWindows(){windowsDesktop(host.origin);}
     private void file(){
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
         startActivityForResult(picker,7);
@@ -456,7 +499,7 @@ public final class MainActivity extends Activity {
         notice.setPadding(dp(12),dp(6),dp(12),dp(6));notice.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.TOP);
         params.topMargin=dp(8);canvas.addView(notice,params);status("Conectando…");
-        sheet=new ShortcutSheet(this,viewer);canvas.addView(sheet,-1,-1);
+        sheet=new ShortcutSheet(this,viewer,info.optBoolean("remoteUnlock",false));canvas.addView(sheet,-1,-1);
         viewer.start();
     }
     void videoReady(boolean control){

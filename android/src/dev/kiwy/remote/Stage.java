@@ -23,6 +23,7 @@ final class Stage extends FrameLayout {
     private final PointerLayer cursor;
     private final Runnable hold=()->beginDrag();
     boolean keyboard;
+    private boolean passwordMode;
     Consumer<Boolean> changed;
     Stage(MainActivity context,Viewer owner){
         super(context);viewer=owner;
@@ -138,42 +139,59 @@ final class Stage extends FrameLayout {
     }
 
     void ime(boolean showing){
+        if(!showing && keyboard)passwordMode=false;
         if(keyboard==showing)return;
         keyboard=showing;if(changed!=null)changed.accept(showing);
     }
+    void passwordKeyboard(){
+        passwordMode=true;
+        requestFocus();
+        InputMethodManager manager=getContext().getSystemService(InputMethodManager.class);
+        manager.restartInput(this);
+        manager.showSoftInput(this,InputMethodManager.SHOW_IMPLICIT);
+    }
     void hideKeyboard(){
+        passwordMode=false;
         getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(getWindowToken(),0);
         ime(false);
     }
     void toggleKeyboard(){
         if(keyboard){hideKeyboard();return;}
+        passwordMode=false;
         requestFocus();
+        getContext().getSystemService(InputMethodManager.class).restartInput(this);
         post(()->getContext().getSystemService(InputMethodManager.class).showSoftInput(this,InputMethodManager.SHOW_IMPLICIT));
     }
     @Override public boolean onCheckIsTextEditor(){return true;}
     @Override public InputConnection onCreateInputConnection(EditorInfo info){
-        info.inputType=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
-        info.imeOptions=EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|EditorInfo.IME_ACTION_NONE;
+        final boolean secure=passwordMode;
+        info.inputType=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
+            (secure?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        info.imeOptions=EditorInfo.IME_FLAG_NO_EXTRACT_UI|EditorInfo.IME_FLAG_NO_FULLSCREEN|EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING|(secure?EditorInfo.IME_ACTION_DONE:EditorInfo.IME_ACTION_NONE);
         info.initialSelStart=info.initialSelEnd=0;
         return new BaseInputConnection(this,false){
             String composed="";
+            private void enter(){
+                viewer.key("Enter",0);
+                if(secure)hideKeyboard();
+            }
             @Override public boolean setComposingText(CharSequence value,int cursor){composed=value.toString();return true;}
             @Override public boolean finishComposingText(){
                 if(!composed.isEmpty()){viewer.text(composed);composed="";}
                 return true;
             }
-            @Override public boolean commitText(CharSequence value,int cursor){composed="";viewer.text(value.toString());return true;}
+            @Override public boolean commitText(CharSequence value,int cursor){composed="";if(secure && "\n".contentEquals(value))enter();else viewer.text(value.toString());return true;}
             @Override public boolean deleteSurroundingText(int before,int after){
                 for(int i=0;i<Math.min(before,64);i++)viewer.key("Backspace",0);
                 for(int i=0;i<Math.min(after,64);i++)viewer.key("Delete",0);
                 return true;
             }
             @Override public boolean deleteSurroundingTextInCodePoints(int b,int a){return deleteSurroundingText(b,a);}
-            @Override public boolean performEditorAction(int action){viewer.key("Enter",0);return true;}
+            @Override public boolean performEditorAction(int action){enter();return true;}
             @Override public boolean sendKeyEvent(KeyEvent e){
                 if(e.getAction()!=KeyEvent.ACTION_DOWN)return true;
                 switch(e.getKeyCode()){
-                    case KeyEvent.KEYCODE_ENTER:viewer.key("Enter",0);break;
+                    case KeyEvent.KEYCODE_ENTER:enter();break;
                     case KeyEvent.KEYCODE_DEL:viewer.key("Backspace",0);break;
                     case KeyEvent.KEYCODE_TAB:viewer.key("Tab",0);break;
                     case KeyEvent.KEYCODE_DPAD_LEFT:viewer.key("ArrowLeft",0);break;

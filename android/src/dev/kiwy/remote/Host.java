@@ -74,7 +74,7 @@ final class Host {
         conn.setConnectTimeout(10000); conn.setReadTimeout(25000);
         conn.setUseCaches(false); conn.setRequestMethod(method);
         conn.setRequestProperty("Origin",origin);
-        conn.setRequestProperty("User-Agent","KiwyAndroid/0.10");
+        conn.setRequestProperty("User-Agent","KiwyAndroid/0.12");
         if(cookie!=null) conn.setRequestProperty("Cookie",cookie);
         try {
             if (upload!=null) {

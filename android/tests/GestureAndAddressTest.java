@@ -10,6 +10,11 @@ final class GestureAndAddressTest {
             try{Address.normalize(bad,null);throw new AssertionError(bad);}
             catch(IllegalArgumentException expected){}
         }
+        assert Address.windowsName("https://pc.network.ts.net:7443/equipos").equals("pc.network.ts.net");
+        for(String bad:new String[]{"pc.network.ts.net&user=x","pc.network.ts.net:3389","https://user@pc.network.ts.net"}){
+            try{Address.windowsName(bad);throw new AssertionError(bad);}
+            catch(IllegalArgumentException expected){}
+        }
         assert Address.fromQR(previous+"/").equals(previous);
         for(String invalid:new String[]{null,"mac.network.ts.net","http://mac.network.ts.net",previous+"#bad",previous+"?key=1",previous+"/other"}){
             try{Address.fromQR(invalid);throw new AssertionError(invalid);}

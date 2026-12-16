@@ -84,3 +84,7 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+### Kiwy native Windows session client
+
+The macOS and Android clients use [IronRDP](https://github.com/Devolutions/IronRDP) under MIT or Apache-2.0, rustls, and their dependencies. The exact versions appear in native/rdp/Cargo.lock. The client builds include the collected Native-Licenses.txt file in Resources or assets.

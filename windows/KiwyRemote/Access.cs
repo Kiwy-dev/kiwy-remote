@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using Microsoft.Win32;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 
 namespace KiwyRemote;
 
@@ -10,6 +12,18 @@ public partial class MainWindow
     bool Confirm(string message)=>MessageBox.Show(this,message,"Kiwy Remote",MessageBoxButton.YesNo,
         MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
 
+    static string WindowsIdentity(){
+        try{
+            const string path=@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server";
+            if(Registry.GetValue(path,"fDenyTSConnections",null) is not 0 ||
+               Registry.GetValue(path+@"\WinStations\RDP-Tcp","UserAuthentication",null) is not 1)return "-";
+            using var store=new X509Store("Remote Desktop",StoreLocation.LocalMachine);
+            store.Open(OpenFlags.ReadOnly|OpenFlags.OpenExistingOnly);
+            var current=store.Certificates.Cast<X509Certificate2>().Where(c=>c.NotBefore<=DateTime.Now && DateTime.Now<c.NotAfter).ToArray();
+            return current.Length==1?current[0].GetCertHashString(HashAlgorithmName.SHA256):"-";
+        }catch(CryptographicException){return "-";}
+        catch(System.Security.SecurityException){return "-";}
+    }
     void ReadSettings(){
         try{
             Startup.IsEnabled=Profile.Installed;
@@ -18,6 +32,8 @@ public partial class MainWindow
             const string path=@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Terminal Server";
             bool enabled=Registry.GetValue(path,"fDenyTSConnections",null) is 0;
             bool nla=Registry.GetValue(path+@"\WinStations\RDP-Tcp","UserAuthentication",null) is 1;
+            var id=WindowsIdentity();
+            NativeIdentity.Text=id=="-"?"Identidad pendiente. Activa Escritorio remoto con NLA y vuelve a compartir.":"Código de esta PC para Kiwy   "+id[..12];
             RdpStatus.Text=!enabled?"Escritorio remoto desactivado":!nla?"Revisa la autenticación de nivel de red":
                 "Escritorio remoto habilitado con autenticación de nivel de red";
         }catch(Exception){RdpStatus.Text="Comprueba la configuración en Windows.";}

@@ -22,7 +22,7 @@ build_flags=(
 )
 if [[ "$configuration" == "release" ]]; then
     export TAILRTC_DTLS_SERVER_ONLY=1
-    build_flags+=(-Xswiftc -DTAILREMOTE_RELEASE_APP -Xswiftc -Osize -Xswiftc -whole-module-optimization -Xswiftc -Xfrontend -Xswiftc -enable-single-module-llvm-emission -Xswiftc -Xfrontend -Xswiftc -disable-reflection-metadata -Xswiftc -Xfrontend -Xswiftc -disable-async-frame-push-pop-metadata -Xswiftc -enforce-exclusivity=unchecked -Xcc -Oz -Xcc -flto=thin -Xcc -ffunction-sections -Xcc -fdata-sections -Xcc -fno-unwind-tables -Xcc -fno-asynchronous-unwind-tables -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xlinker -no_exported_symbols -Xlinker -no_function_starts -Xlinker -no_compact_unwind -Xlinker -merge_zero_fill_sections)
+    build_flags+=(-Xswiftc -DTAILREMOTE_RELEASE_APP -Xswiftc -Osize -Xswiftc -whole-module-optimization -Xswiftc -Xfrontend -Xswiftc -enable-single-module-llvm-emission -Xswiftc -Xfrontend -Xswiftc -disable-async-frame-push-pop-metadata -Xswiftc -enforce-exclusivity=unchecked -Xcc -Oz -Xcc -flto=thin -Xcc -ffunction-sections -Xcc -fdata-sections -Xcc -fno-unwind-tables -Xcc -fno-asynchronous-unwind-tables -Xlinker -dead_strip -Xlinker -dead_strip_dylibs -Xlinker -no_exported_symbols -Xlinker -no_function_starts -Xlinker -no_compact_unwind)
     if [[ "$ui_test" == "1" ]]; then
         build_flags+=(-Xswiftc -DTAILREMOTE_UI_TEST)
     fi
@@ -30,7 +30,6 @@ if [[ "$configuration" == "release" ]]; then
     for flag in \
         -internalize-at-link \
         -disable-concrete-type-metadata-mangled-name-accessors \
-        -disable-reflection-names \
         -disable-generic-metadata-prespecialization \
         -experimental-hermetic-seal-at-link \
         -disable-preallocated-instantiation-caches \
@@ -68,6 +67,8 @@ if [[ "$configuration" == "release" ]]; then
     fi
     rm -rf "$ld_probe_dir"
 fi
+cargo build -j 2 --manifest-path ../native/rdp/Cargo.toml --locked --release
+build_flags+=(-Xlinker "$PWD/../native/rdp/target/release/libkiwy_desktop.a")
 swift build --disable-keychain -c "$configuration" --arch "$arch" --product TailRemote "${build_flags[@]}"
 products=$(swift build --disable-keychain -c "$configuration" --arch "$arch" --show-bin-path)
 app="$PWD/.build/Kiwy Remote.app"
@@ -77,9 +78,22 @@ mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 rm -f "$app/Contents/Resources/Assets.car"
 cp "Packaging/Kiwy Remote.icns" "$app/Contents/Resources/"
-cp Packaging/dev.kiwy.remote.daemon.plist "$app/Contents/Library/LaunchDaemons/"
+# Build a standalone Apple Service Management helper with only the input dependencies.
+helper="$app/Contents/MacOS/dev.kiwy.remote.input"
+legacy="$app/Contents/Library/LaunchDaemons/dev.kiwy.remote.daemon.plist"
+if [[ -f "$legacy" ]]; then unlink "$legacy"; fi
+cp Packaging/dev.kiwy.remote.input.plist "$app/Contents/Library/LaunchDaemons/"
+swiftc -swift-version 5 -Osize -target "$arch-apple-macos13.0" -module-name KiwyInputService \
+    InputService/{main,Service,Trust}.swift \
+    Sources/TailRemote/Platform/{PlatformInput,PlatformPower,PrivilegedInputDaemon}.swift \
+    -o "$helper"
 cp "$products/TailRemote" "$app/Contents/MacOS/Kiwy Remote"
+rtc="${TAILREMOTE_WEBRTC_LOCAL_PATH:-$PWD/.build/artifacts/webrtc/WebRTC/WebRTC.xcframework}"
+mkdir -p "$app/Contents/Frameworks"
+ditto "$rtc/macos-x86_64_arm64/WebRTC.framework" "$app/Contents/Frameworks/WebRTC.framework"
+cp "$rtc/LICENSE" "$app/Contents/Resources/WebRTC-LICENSE"
 cp ../LICENSE ../THIRD_PARTY_LICENSES.md "$app/Contents/Resources/"
+python3 ../native/rdp/notices.py aarch64-apple-darwin > "$app/Contents/Resources/Native-Licenses.txt"
 rsync -a --delete ../web/ "$app/Contents/Resources/Web/"
 
 if [[ "$configuration" == "release" ]]; then
@@ -89,38 +103,54 @@ if [[ "$configuration" == "release" ]]; then
     strip -N "$app/Contents/MacOS/Kiwy Remote"
 fi
 
-if [[ -n "${SIGN_IDENTITY:-}" ]]; then
-    identity=$SIGN_IDENTITY
+local_identity="$HOME/.credentials/kiwy-remote-signing.env"
+if [[ -f "$local_identity" && ( -z "${SIGN_IDENTITY:-}" || "${SIGN_IDENTITY:-}" == "-" ) ]]; then
+    python3 ./sign-local.py "$app"
 else
-    identities=$(security find-identity -v -p codesigning)
-    identity=""
-    for installed in "$HOME/Applications/Kiwy Remote.app" "/Applications/Kiwy Remote.app"; do
-        if [[ -d "$installed" ]]; then
-            installed_auth=$(codesign -dvv "$installed" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
-            if [[ -n "$installed_auth" ]] && grep -Fq "\"$installed_auth\"" <<< "$identities"; then
-                identity=$installed_auth
-                break
+    if [[ -n "${SIGN_IDENTITY:-}" ]]; then
+        identity=$SIGN_IDENTITY
+    else
+        identities=$(security find-identity -v -p codesigning)
+        identity=""
+        for installed in "$HOME/Applications/Kiwy Remote.app" "/Applications/Kiwy Remote.app"; do
+            if [[ -d "$installed" ]]; then
+                installed_auth=$(codesign -dvv "$installed" 2>&1 | awk -F= '/^Authority=/{print $2; exit}')
+                if [[ -n "$installed_auth" ]] && grep -Fq "\"$installed_auth\"" <<< "$identities"; then
+                    identity=$installed_auth
+                    break
+                fi
             fi
+        done
+        if [[ -z "$identity" ]]; then
+            identity=$(awk -F'"' '/"Developer ID Application:/ {print $2; exit}' <<< "$identities")
         fi
-    done
-    if [[ -z "$identity" ]]; then
-        identity=$(awk -F'"' '/"Developer ID Application:/ {print $2; exit}' <<< "$identities")
+        if [[ -z "$identity" ]]; then
+            identity=$(awk -F'"' '/"Apple Development:/ {print $2; exit}' <<< "$identities")
+        fi
+        identity=${identity:--}
     fi
-    if [[ -z "$identity" ]]; then
-        identity=$(awk -F'"' '/"Apple Development:/ {print $2; exit}' <<< "$identities")
+    sign_flags=(--force --sign "$identity")
+    if [[ "${HARDENED_RUNTIME:-0}" == "1" ]]; then
+        sign_flags+=(--options runtime --timestamp)
+    elif [[ "$identity" == "Developer ID Application:"* ]]; then
+        sign_flags+=(--options runtime --timestamp=none)
+    else
+        sign_flags+=(--timestamp=none)
     fi
-    identity=${identity:--}
+    codesign "${sign_flags[@]}" --identifier dev.kiwy.remote.input "$helper"
+    codesign "${sign_flags[@]}" "$app/Contents/Frameworks/WebRTC.framework"
+    codesign "${sign_flags[@]}" "$app"
 fi
-sign_flags=(--force --sign "$identity")
-if [[ "${HARDENED_RUNTIME:-0}" == "1" ]]; then
-    sign_flags+=(--options runtime --timestamp)
-elif [[ "$identity" == "Developer ID Application:"* ]]; then
-    sign_flags+=(--options runtime --timestamp=none)
-else
-    sign_flags+=(--timestamp=none)
-fi
-codesign "${sign_flags[@]}" "$app"
+codesign --verify --strict -R='identifier "dev.kiwy.remote.input"' "$helper"
 codesign --verify --deep --strict "$app"
+if [[ "${identity:-}" != "-" ]]; then
+    swiftc InputService/Trust.swift Tests/InputServiceSigning.swift -o .build/test-input-signing
+    .build/test-input-signing "$app"
+fi
+# Validate dyld startup as well as the signature before replacing an installation.
+if [[ "$arch" == "$(uname -m)" ]]; then
+    "$app/Contents/MacOS/Kiwy Remote" --help >/dev/null
+fi
 # Finder tracks the bundle's modification time when refreshing its icon.
 touch "$app"
 printf '%s\n' "$app"

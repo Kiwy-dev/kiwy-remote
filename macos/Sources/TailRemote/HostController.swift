@@ -163,6 +163,9 @@ final class HostController {
                     "networkError": networkError as Any, "displayError": displayError as Any,
                     "screenRecording": permissions["screen"] ?? false,
                     "accessibility": permissions["control"] ?? false,
+                    "remoteUnlock": !req.direct && PrivilegedDaemonService.isReady,
+                    "unlockRegistered": req.local && PrivilegedDaemonService.isEnabled,
+                    "unlockPending": req.local && PrivilegedDaemonService.service.status == .requiresApproval,
                     "launchAtLogin": SMAppService.mainApp.status == .enabled,
                     "connections": media.sessionCount, "sessions": await media.sessionSummaries(),
                     "displays": displays.list(),
@@ -385,6 +388,9 @@ final class HostController {
                     transfer.registerProbedFolder(folderPath)
                 }
                 response = probed.jsonObject
+            case ("GET", "/api/clipboard-file"):
+                guard let file=transfer.copiedFile() else{throw PlatformError("Copia un archivo local en Finder.",status:404)}
+                response=file
             case ("GET", "/api/clipboard"):
                 response = ["text": transfer.clipboardText()]
             case ("POST", "/api/clipboard"):

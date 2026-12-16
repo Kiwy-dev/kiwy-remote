@@ -14,7 +14,9 @@ Visor nativo para teléfonos ARM64 con Android 9 o posterior. La APK de prueba u
 
 En Windows abre **Compartir esta PC** y autoriza el teléfono. Escanea el QR y activa el guardado en ambos dispositivos para conservar la sesión hasta el fin del permiso.
 
-Si la PC está bloqueada, pulsa **Entrar a Windows bloqueado** en la ficha o junto al campo de enlace. Kiwy pide confirmación antes de abrir [Windows App de Microsoft](https://play.google.com/store/apps/details?id=com.microsoft.rdc.androidx). El botón **Copiar nombre** permite agregar la PC manualmente. Requiere Android 11 o posterior para Windows App, una edición de Windows compatible con Escritorio remoto, autorización de Windows y conexión a Tailscale. Consulta la [guía de Windows](../windows/README.md).
+**Conectar** abre la pantalla compartida con audio. **Entrar a Windows** abre una sesión de Windows en la propia app mediante IronRDP. Esta opción puede bloquear el monitor físico. Requiere Windows Pro o compatible con RDP, NLA y Kiwy 0.5 activo. Compara el código de identidad con el que se ve en Ajustes en la PC antes de introducir la contraseña de una cuenta local autorizada. Revisa la [guía de Windows](../windows/README.md).
+
+En **Pasar datos** puedes enviar archivos, una carpeta como ZIP o texto y enlaces. Copia un archivo en la PC y pulsa **Recibir archivo** o **Guardar** para elegir su destino en Android. Para recibir carpetas o varios archivos, comprímelos primero en la computadora. El selector de Android mantiene la conexión durante un máximo de dos minutos. Se necesita espacio local para el ZIP temporal.
 
 ## Desbloquear la Mac desde Android
 
@@ -62,7 +64,7 @@ Desde la ficha del anfitrión, **Enviar archivo** abre el selector de Android y 
 
 ## Tarjetas de atajos
 
-En **Configuración → Atajos de la pestaña** elige de uno a seis comandos por sistema. **Guardar** aplica tu selección y **Restablecer** recupera las cuatro tarjetas iniciales de ese sistema. Las tarjetas muestran la combinación del equipo remoto. **Forzar salida** en Mac abre el cuadro de selección de aplicaciones. **Seguridad** abre Windows App cuando el anfitrión carece de servicio de desbloqueo propio. En anfitriones compatibles solicita Ctrl + Alt + Supr por el canal de control y requiere el servicio del anfitrión y [compatibilidad con la política de Windows](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas). La confirmación del servicio indica que recibió la solicitud. Para abrir el Administrador de tareas directamente usa Ctrl + Mayús + Esc.
+En **Configuración → Atajos de la pestaña** elige de uno a seis comandos por sistema. **Guardar** aplica tu selección y **Restablecer** recupera las cuatro tarjetas iniciales de ese sistema. Las tarjetas muestran la combinación del equipo remoto. **Forzar salida** en Mac abre el cuadro de selección de aplicaciones. **Seguridad** permite entrar al cliente nativo de Kiwy cuando el anfitrión carece de servicio de desbloqueo propio. En anfitriones compatibles solicita Ctrl + Alt + Supr por el canal de control y requiere el servicio del anfitrión y [compatibilidad con la política de Windows](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas). La confirmación del servicio indica que recibió la solicitud. Para abrir el Administrador de tareas directamente usa Ctrl + Mayús + Esc.
 
 [MagicDNS de Tailscale](https://tailscale.com/docs/features/magicdns) permite ubicar un equipo por su nombre dentro de la red. El acceso a Kiwy Remote sigue requiriendo una cuenta y un equipo autorizados.
 
@@ -77,3 +79,7 @@ adb -d install -r android/dist/Kiwy-Remote-Android-arm64.apk
 ```
 
 El script descarga WebRTC para Android de io.github.webrtc-sdk y [ZXing Core](https://github.com/zxing/zxing) 3.5.3 ([Apache 2.0](ZXing-LICENSE.txt)) para el QR, verifica sus hashes SHA-256 y firma la APK de desarrollo en la carpeta ignorada .build. Conserva el almacén de firma local para poder actualizar una instalación de prueba. No lo publiques. Para distribución se requiere una firma de producción, revisar las licencias y ofrecer el código fuente correspondiente.
+
+### Compilar el cliente de Windows integrado
+
+Además del SDK de Android necesitas Rust 1.94 o posterior, el destino `aarch64-linux-android`, Python 3 y el NDK r27d para Mac o Linux. Configura `ANDROID_NDK_HOME` con la ruta al NDK. El script `android/build.sh` compila la biblioteca y empaqueta sus avisos de licencia.

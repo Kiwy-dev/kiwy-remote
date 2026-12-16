@@ -1,4 +1,5 @@
 import AppKit
+import KiwyViewer
 import Carbon
 import Network
 import ServiceManagement
@@ -7,9 +8,6 @@ import ServiceManagement
 @MainActor
 enum TailRemoteApp {
     static func main() {
-        if CommandLine.arguments.contains("--daemon") {
-            PrivilegedInputDaemon.run()
-        }
         if TailRemoteCLI.shouldHandle(CommandLine.arguments) {
             TailRemoteCLI.run(CommandLine.arguments)
         }
@@ -37,9 +35,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var server: HostHTTPServer!
     private var startupError: String?
     private var peers: [DesktopPeer] = []
-    private var discoveryMessage: String = AppLanguage.t("menu.looking")
-    private var discoveryTask: Task<Void, Never>?
     var mainWindow: MainWindowController?
+    private var home: KiwyHomeController?
+    private func showHome(sharing: Bool? = nil, destination: URL? = nil, settings: Bool = false, activate: Bool = true) {
+        if startupError != nil { showStartupFailure(); return }
+        if home == nil {
+            home = KiwyHomeController(permission: { _ = PlatformPermissions.request($0) },
+                                      unlock: { try PrivilegedDaemonService.setEnabled($0) })
+        }
+        home?.show(sharing: sharing, destination: destination, settings: settings, activate: activate)
+    }
     private var recent: [String: String] {
         get { UserDefaults.standard.dictionary(forKey: "RecentDesktopNames") as? [String: String] ?? [:] }
         set { UserDefaults.standard.set(newValue, forKey: "RecentDesktopNames") }
@@ -56,10 +61,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         appMenu.addItem(root)
         let actions = NSMenu(title: "Kiwy Remote")
         root.submenu = actions
-        actions.addItem(withTitle: "Mis equipos", action: #selector(openDirectory), keyEquivalent: "e").target = self
+        actions.addItem(withTitle: "Conectarme", action: #selector(openDirectory), keyEquivalent: "e").target = self
+        actions.addItem(withTitle: "Compartir esta Mac", action: #selector(openSharing), keyEquivalent: "2").target = self
+        actions.addItem(withTitle: "Ajustes…", action: #selector(openMainWindow), keyEquivalent: ",").target = self
         actions.addItem(withTitle: "Cerrar ventana", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         actions.addItem(.separator())
         actions.addItem(withTitle: "Salir de Kiwy Remote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
+        let edit = NSMenu(title: "Edición")
+        appMenu.addItem(withTitle: "Edición", action: nil, keyEquivalent: "").submenu = edit
+        edit.addItem(withTitle: "Cortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         NSApp.mainMenu = appMenu
         let headlessLaunch = CommandLine.arguments.contains("--headless")
         let loginLaunch = headlessLaunch || NSAppleEventManager.shared().currentAppleEvent?
@@ -112,9 +125,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NSLog("Kiwy Remote HTTP: %@", error.localizedDescription)
             }
         }
-        if !loginLaunch { showMainWindow(refreshPeers: false) }
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         if uiTestMode {
+            if !loginLaunch { showMainWindow(refreshPeers: false) }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 do { try await self.server.waitUntilListening() }
@@ -130,6 +143,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Task {
             do {
                 try await server.waitUntilListening()
+                if !loginLaunch {
+                    let restoring = CommandLine.arguments.contains("--restore-settings")
+                    showHome(settings: restoring, activate: !restoring)
+                }
                 if host.directConfig.enabled {
                     do {
                         _ = try await host.updateDirect(enabled: true)
@@ -148,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 await connectTailnet()
             } catch {
                 startupError = error.localizedDescription
+                if !loginLaunch { showStartupFailure() }
             }
         }
     }
@@ -195,9 +213,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        home?.shutdown()
         tailnetRecovery.stop()
-        discoveryTask?.cancel()
-        discoveryTask = nil
         pathMonitor?.cancel()
         pathMonitor = nil
         if let wakeObserver {
@@ -244,57 +261,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return host.access != nil
     }
 
-    private static let peerItemTag = 100
-
-    @objc private func openDirectory() {
-        NSWorkspace.shared.open(TSAccess.localURL.appendingPathComponent("equipos"))
+    private func showStartupFailure() {
+        let alert = NSAlert()
+        alert.messageText = "Kiwy Remote no pudo iniciar"
+        alert.informativeText = startupError ?? "Cierra otras instancias y vuelve a abrir la app."
+        alert.runModal()
     }
 
-    private func makePeerItems() -> [NSMenuItem] {
-        if peers.isEmpty {
-            let item = NSMenuItem(title: discoveryMessage, action: nil, keyEquivalent: "")
-            item.tag = Self.peerItemTag
-            return [item]
-        }
-        return peers.map { peer in
-            let incoming = host.media.isControlled(by: peer.id)
-            let title: String
-            if incoming { title = AppLanguage.t("menu.controlling", ["name": peer.name]) }
-            else if peer.available { title = peer.name }
-            else { title = AppLanguage.t("menu.unavailable", ["name": peer.name]) }
-            let item = NSMenuItem(title: title,
-                                  action: peer.available ? #selector(openDesktop(_:)) : nil,
-                                  keyEquivalent: "")
-            item.target = self
-            item.representedObject = peer.id
-            item.tag = Self.peerItemTag
-            return item
-        }
-    }
-
-    private func updatePeerItemsInPlace(in menu: NSMenu) {
-        let desired = makePeerItems()
-        let existingIndices = menu.items.indices.filter { menu.items[$0].tag == Self.peerItemTag }
-        guard let firstIndex = existingIndices.first else { return }
-
-        if existingIndices.count == desired.count {
-            for (idx, next) in zip(existingIndices, desired) {
-                let current = menu.items[idx]
-                if current.title != next.title { current.title = next.title }
-                if current.action != next.action { current.action = next.action }
-                current.target = next.target
-                current.representedObject = next.representedObject
-            }
-            return
-        }
-
-        for idx in existingIndices.reversed() {
-            menu.removeItem(at: idx)
-        }
-        for (offset, item) in desired.enumerated() {
-            menu.insertItem(item, at: firstIndex + offset)
-        }
-    }
+    @objc func openDirectory() { showHome(sharing: false) }
+    @objc private func openSharing() { showHome(sharing: true) }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -303,12 +278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             : AppLanguage.t("menu.connected", ["count": "\(host.media.sessionCount)"]))
         menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
-        for item in makePeerItems() {
-            menu.addItem(item)
-        }
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Mis equipos", action: #selector(openDirectory), keyEquivalent: "e").target = self
-        menu.addItem(withTitle: AppLanguage.t("menu.open"), action: #selector(openMainWindow), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: "Conectarme", action: #selector(openDirectory), keyEquivalent: "e").target = self
+        menu.addItem(withTitle: "Compartir esta Mac", action: #selector(openSharing), keyEquivalent: "2").target = self
+        menu.addItem(withTitle: "Ajustes…", action: #selector(openMainWindow), keyEquivalent: ",").target = self
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
@@ -341,198 +313,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         case .checking, .downloading, .verifying, .installing:
             break
         }
-        showMainWindow(refreshPeers: false)
+        showHome(settings: true)
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
-        discoveryTask?.cancel()
-        discoveryTask = Task {
-            do {
-                let found = try await PeerDiscovery.discover(recent: recent)
-                guard !Task.isCancelled else { return }
-                peers = found
-                discoveryMessage = AppLanguage.t("menu.noPeers")
-            } catch {
-                guard !Task.isCancelled else { return }
-                peers = []
-                discoveryMessage = error.localizedDescription
-            }
-            updatePeerItemsInPlace(in: menu)
-        }
-    }
+    @objc func openMainWindow() { showHome(settings: true) }
 
-    func menuDidClose(_ menu: NSMenu) {
-        discoveryTask?.cancel()
-        discoveryTask = nil
-    }
-
-    @objc private func openDesktop(_ sender: NSMenuItem) {
-        guard let id = sender.representedObject as? String else { return }
-        let title = sender.title
-        Task { await openPeer(id: id, fallbackTitle: title) }
-    }
-
-    nonisolated static let preferredChromeBundleIDs: [String] = [
-        "com.google.Chrome",
-        "com.google.Chrome.beta",
-        "com.google.Chrome.canary"
-    ]
-
-    nonisolated static let chromiumAppModeBundleIDs: [String] = [
-        "com.google.Chrome",
-        "com.google.Chrome.beta",
-        "com.google.Chrome.canary",
-        "com.microsoft.edgemac",
-        "com.brave.Browser"
-    ]
-
-    nonisolated static func resolveViewerAppModeTarget(
-        for url: URL,
-        appURLForBundleID: (String) -> URL? = { NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0) },
-        defaultAppURL: (URL) -> URL? = { NSWorkspace.shared.urlForApplication(toOpen: $0) },
-        bundleIDForAppURL: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
-    ) -> (appURL: URL, bundleID: String)? {
-        let defaultTarget: (appURL: URL, bundleID: String)? = {
-            guard let appURL = defaultAppURL(url),
-                  let bundleID = bundleIDForAppURL(appURL) else { return nil }
-            return (appURL, bundleID)
-        }()
-
-        // 1. If the user's default browser is already Google Chrome (any channel), use it.
-        if let defaultTarget, preferredChromeBundleIDs.contains(defaultTarget.bundleID) {
-            return defaultTarget
-        }
-        // 2. Otherwise prioritize Google Chrome (stable, then beta/canary) when installed.
-        for candidateID in preferredChromeBundleIDs {
-            if let chromeURL = appURLForBundleID(candidateID),
-               let resolvedID = bundleIDForAppURL(chromeURL),
-               chromiumAppModeBundleIDs.contains(resolvedID) {
-                return (chromeURL, resolvedID)
-            }
-        }
-        // 3. Fall back to the system default browser if it is Chromium-based.
-        if let defaultTarget, chromiumAppModeBundleIDs.contains(defaultTarget.bundleID) {
-            return defaultTarget
-        }
-        return nil
-    }
-
-    private static let windowMenuTitles = [
-        "Window", "窗口", "視窗", "ウィンドウ", "윈도우",
-        "Fenster", "Fenêtre", "Ventana", "Finestra", "Janela",
-        "Окно", "Okno", "Venster", "Fönster", "Vindue", "Ikkuna", "Pencere"
-    ]
-
-    private static func axString(_ el: AXUIElement, _ attr: String) -> String? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success else { return nil }
-        return ref as? String
-    }
-
-    private static func axElements(_ el: AXUIElement, _ attr: String) -> [AXUIElement]? {
-        var ref: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, attr as CFString, &ref) == .success else { return nil }
-        return ref as? [AXUIElement]
-    }
-
-    private static func matchesViewerTitle(_ title: String, prefixes: [String]) -> Bool {
-        let lower = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard lower.contains("kiwy remote") || lower.contains("tailremote") else { return false }
-        return prefixes.contains { lower.hasPrefix($0) }
-    }
-
-    private func focusViewerWindowViaWindowMenu(axApp: AXUIElement, app: NSRunningApplication, prefixes: [String]) -> Bool {
-        var menuBarRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(axApp, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
-              let menuBarRef,
-              let barItems = Self.axElements(menuBarRef as! AXUIElement, kAXChildrenAttribute),
-              !barItems.isEmpty else { return false }
-
-        let windowBarItem = barItems.first { item in
-            Self.axString(item, kAXTitleAttribute).map { Self.windowMenuTitles.contains($0) } ?? false
-        } ?? (barItems.count >= 2 ? barItems[barItems.count - 2] : nil)
-        guard let windowBarItem,
-              let windowMenu = Self.axElements(windowBarItem, kAXChildrenAttribute)?.first,
-              let menuItems = Self.axElements(windowMenu, kAXChildrenAttribute) else { return false }
-
-        for item in menuItems {
-            guard let title = Self.axString(item, kAXTitleAttribute),
-                  Self.matchesViewerTitle(title, prefixes: prefixes) else { continue }
-            if let children = Self.axElements(item, kAXChildrenAttribute), !children.isEmpty { continue }
-            if AXUIElementPerformAction(item, kAXPressAction as CFString) == .success {
-                app.activate(options: [.activateIgnoringOtherApps])
-                return true
-            }
-        }
-        return false
-    }
-
-    private func focusExistingViewerWindow(peerName: String, host: String?) -> Bool {
-        guard AXIsProcessTrusted() else { return false }
-        let prefixes = [peerName, host]
-            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-            .map { $0.lowercased() + " \u{00B7}" }
-        guard !prefixes.isEmpty else { return false }
-        let bundleIDs = Self.chromiumAppModeBundleIDs + ["com.apple.Safari"]
-        for app in NSWorkspace.shared.runningApplications {
-            guard let bid = app.bundleIdentifier, bundleIDs.contains(bid) else { continue }
-            let axApp = AXUIElementCreateApplication(app.processIdentifier)
-            if let windows = Self.axElements(axApp, kAXWindowsAttribute) {
-                for window in windows {
-                    guard let title = Self.axString(window, kAXTitleAttribute),
-                          Self.matchesViewerTitle(title, prefixes: prefixes) else { continue }
-                    var minRef: CFTypeRef?
-                    if AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &minRef) == .success,
-                       (minRef as? Bool) == true {
-                        _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
-                    }
-                    _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-                    app.activate(options: [.activateIgnoringOtherApps])
-                    return true
-                }
-            }
-            // Check the app's Window menu for windows in fullscreen Spaces.
-            if focusViewerWindowViaWindowMenu(axApp: axApp, app: app, prefixes: prefixes) {
-                return true
-            }
-        }
-        return false
-    }
-
+    #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
     private var openingPeerIDs: [String] = [] {
         didSet { hubModel?.connectingPeerIDs = openingPeerIDs }
     }
     private weak var hubModel: HubViewModel?
-
-    private func openViewerURL(_ url: URL, peerName: String) async -> (opened: Bool, focusedExisting: Bool) {
-        if focusExistingViewerWindow(peerName: peerName, host: url.host) {
-            return (true, true)
-        }
-        if let target = Self.resolveViewerAppModeTarget(for: url),
-           let bundle = Bundle(url: target.appURL) {
-            // Launch Chromium's executable directly when running; otherwise open via LaunchServices.
-            let isRunning = !NSRunningApplication.runningApplications(withBundleIdentifier: target.bundleID).isEmpty
-            if isRunning, let executable = bundle.executableURL {
-                let proc = Process()
-                proc.executableURL = executable
-                proc.arguments = ["--app=\(url.absoluteString)"]
-                proc.standardOutput = FileHandle.nullDevice
-                proc.standardError = FileHandle.nullDevice
-                if (try? proc.run()) != nil {
-                    return (true, false)
-                }
-            } else {
-                let config = NSWorkspace.OpenConfiguration()
-                config.arguments = ["--app=\(url.absoluteString)"]
-                config.activates = true
-                if (try? await NSWorkspace.shared.openApplication(at: target.appURL, configuration: config)) != nil {
-                    return (true, false)
-                }
-            }
-        }
-        return (NSWorkspace.shared.open(url), false)
-    }
 
     private func openPeer(id: String, fallbackTitle: String) async {
         guard !openingPeerIDs.contains(id) else { return }
@@ -543,16 +333,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let node = nodes.first(where: { $0.ID == id && $0.Online }),
                   let url = node.url else { throw CocoaError(.fileNoSuchFile) }
             let peerName = peers.first { $0.id == id }?.name ?? fallbackTitle
-            let result = await openViewerURL(url, peerName: peerName)
-            if result.opened {
-                recent[id] = peerName
-                hubModel?.setPeerViewing(id: id, viewing: true)
-                let cooldownNs: UInt64 = result.focusedExisting ? 500_000_000 : 3_000_000_000
-                try? await Task.sleep(nanoseconds: cooldownNs)
-                if let actual = await PeerDiscovery.probeViewing(url: url) {
-                    hubModel?.setPeerViewing(id: id, viewing: actual)
-                }
-            }
+            recent[id] = peerName
+            showHome(sharing: false, destination: url)
         } catch {
             NonModalAlert.presentError(
                 tag: "open-peer-failed",
@@ -565,10 +347,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc func openMainWindow() {
-        showMainWindow(refreshPeers: true)
-    }
-
     func showMainWindow(refreshPeers: Bool) {
         if mainWindow == nil {
             let model = HubViewModel(
@@ -578,7 +356,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 onOpenPeer: { [weak self] peer in await self?.openPeer(id: peer.id, fallbackTitle: peer.name) },
                 onPeersUpdated: { [weak self] found in
                     self?.peers = found
-                    self?.discoveryMessage = AppLanguage.t("menu.noPeers")
                 },
                 readRecent: { [weak self] in self?.recent ?? [:] }
             )
@@ -589,10 +366,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         mainWindow?.show(refreshPeers: refreshPeers)
     }
 
+    #endif
+
     @objc private func connectAgain() { Task { await connectTailnet() } }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        openMainWindow()
+        showHome()
         return false
     }
 

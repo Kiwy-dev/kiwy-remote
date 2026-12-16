@@ -22,6 +22,7 @@ public final class MainActivity extends Activity {
     private JSONObject account;
     private boolean busy,stars;
     private Viewer viewer;
+    private NativeDesktop windows;
     private boolean configuring;
     private EditText addressField;
     private LinearLayout heading;
@@ -196,7 +197,6 @@ public final class MainActivity extends Activity {
                 return me.optBoolean("authenticated")?me:host.post("/kiwy/login",new JSONObject().put("remember",keep));
             },this::dashboard);
         }),15);
-        add(box,button("Entrar a Windows bloqueado",false,()->windowsDesktop(url.getText().toString())),8);
         add(body,text("El QR identifica la computadora. Tu cuenta de Tailscale y el permiso del equipo te dan acceso.",14,muted,false),18);
     }
     private void backToHost(){
@@ -292,53 +292,88 @@ public final class MainActivity extends Activity {
             if(d.optBoolean("host")){
                 add(actions,hero("Conectar","connect",()->run("Preparando escritorio…",()->host.get("/api/status"),this::connect)),0);
                 LinearLayout transfers=stack(true);
-                String[] names={"Enviar archivo","Portapapeles"};
+                String[] names={"Pasar datos","Portapapeles"};
                 for(int j=0;j<2;j++){
                     if(j==1)transfers.addView(new Space(this),dp(7),1);
-                    Button b=button(names[j],false,j==0?this::file:this::clipboard);
+                    Button b=button(names[j],false,j==0?this::transferMenu:this::clipboard);
                     b.setTextSize(13);b.setTextColor(Color.WHITE);b.setBackground(ripple(0x1fffffff,13));
                     b.setPadding(dp(6),dp(6),dp(6),dp(6));mark(b,j==0?"send":"clipboard",Color.WHITE);fill(transfers,b);
                 }
                 add(actions,transfers,8);
                 if("windows".equalsIgnoreCase(os))
-                    add(actions,button("Entrar a Windows bloqueado",false,()->windowsDesktop(host.origin)),8);
+                    add(actions,button("Entrar a Windows bloqueado",false,this::openWindows),8);
             }else if(online && !d.optBoolean("viewer") && !d.optString("url").isEmpty()){
                 add(actions,hero("Seleccionar","connect",()->selectHost(d)),0);
             }else actions.setVisibility(View.GONE);
         }
         if(count==0)add(body,text(stars?"Toca la estrella de un equipo para verlo aquí.":"Agrega un equipo con su código QR.",15,muted,false),24);
     }
-    void windowsDesktop(String address){
-        final String name;
-        try{name=Address.windowsName(address);}
-        catch(IllegalArgumentException bad){status("Pega el enlace privado completo de la PC con Windows.");return;}
-        new AlertDialog.Builder(this).setTitle("Escritorio remoto de Microsoft")
-            .setMessage("Destino: "+name+"\n\nRequiere Windows App y una cuenta de Windows autorizada. Puede interrumpir la sesión local. Si no se abre el equipo, agrega el nombre en Windows App.")
-            .setNegativeButton("Cancelar",null)
-            .setNeutralButton("Copiar nombre",(dialog,which)->{
-                getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("PC",name));
-                status("Nombre de la PC copiado.");
-            })
-            .setPositiveButton("Abrir",(dialog,which)->{
-                String pkg="com.microsoft.rdc.androidx";
-                Intent intent=new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("rdp://full%20address=s:"+name)).setPackage(pkg);
-                try{startActivity(intent);}
-                catch(ActivityNotFoundException ex){
-                    Intent app=getPackageManager().getLaunchIntentForPackage(pkg);
-                    if(app!=null)startActivity(app);
-                    else new AlertDialog.Builder(this).setTitle("Instala Windows App")
-                        .setMessage("La aplicación de Microsoft se instala por separado desde Google Play.")
-                        .setNegativeButton("Cancelar",null).setPositiveButton("Google Play",(d,w)->{
-                            try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://play.google.com/store/apps/details?id="+pkg)));}
-                            catch(ActivityNotFoundException unavailable){status("Busca Windows App de Microsoft en Google Play.");}
-                        }).show();
-                }
+    void openWindows(){
+        if(viewer!=null)end("Escritorio compartido desconectado.");
+        if(account==null || host==null || windows!=null)return;
+        run("Verificando la PC…",()->host.get("/kiwy/me"),info->{
+            if(!info.optBoolean("authenticated")){login(host.origin);return;}
+            JSONObject pc=info.optJSONArray("devices").optJSONObject(0);
+            String pin=info.optString("windowsCertificate");
+            if(pc==null || !pc.optBoolean("host") || !"windows".equalsIgnoreCase(pc.optString("os")) ||
+                !pin.matches("[0-9A-F]{64}")){
+                status("Necesitas Kiwy 0.5 en la PC, Escritorio remoto y autenticación de nivel de red. Vuelve a compartir.");return;
+            }
+            NativeDesktop.prompt(this,pc.optString("ip"),pin,Address.windowsName(host.origin));
+        });
+    }
+    void showWindows(NativeDesktop desktop){
+        windows=desktop;root.removeAllViews();immersive(true);
+        root.addView(desktop,new LinearLayout.LayoutParams(-1,0,1));
+        notice=desktop.label;
+    }
+    void exitWindows(String message){
+        if(windows==null)return;
+        offer=null;NativeDesktop old=windows;windows=null;old.close();
+        immersive(false);dashboard(account);status(message);
+    }
+    private IncomingFile offer,saving;
+    private Host pickerHost;
+    private final Runnable pickerExpired=()->{
+        pickerHost=null;saving=null;
+        if(viewer!=null)end("Selector cerrado por tiempo de espera.");
+        if(windows!=null)exitWindows("Selector cerrado por tiempo de espera.");
+    };
+    void incoming(IncomingFile file){
+        offer=file;
+        Toast.makeText(this,"Archivo disponible en Atajos → Pasar datos",Toast.LENGTH_SHORT).show();
+    }
+    void transferMenu(){
+        IncomingFile file=offer;
+        String label=file==null?"Recibir archivo de la computadora":"Guardar "+file.name+" · "+android.text.format.Formatter.formatFileSize(this,file.bytes);
+        new AlertDialog.Builder(this).setTitle("Pasar datos")
+            .setItems(new String[]{"Enviar archivos a Descargas",label,"Texto y enlaces","Enviar carpeta como ZIP"},(d,i)->{
+                if(i==0){file();return;}
+                if(i==2){clipboard();return;}
+                if(i==3){chooseDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),10);return;}
+                if(file!=null){saveFile(file);return;}
+                Host target=host;
+                run("Consultando archivo copiado…",()->target.get("/api/clipboard-file"),item->{
+                    if(target!=host)return;
+                    try{saveFile(new IncomingFile(item.optString("token"),item.optString("name"),item.optLong("size")));}
+                    catch(IllegalArgumentException e){status("Copia un archivo local en Finder o el Explorador.");}
+                });
             }).show();
     }
-    void openWindows(){windowsDesktop(host.origin);}
+    private void saveFile(IncomingFile file){
+        saving=file;
+        chooseDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,file.name),9);
+    }
+    private void chooseDocument(Intent intent,int code){
+        pickerHost=host;root.removeCallbacks(pickerExpired);
+        root.postDelayed(pickerExpired,120000);
+        try{startActivityForResult(intent,code);}
+        catch(ActivityNotFoundException e){pickerHost=null;root.removeCallbacks(pickerExpired);status("No hay selector de archivos.");}
+    }
     private void file(){
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(picker,7);
+        chooseDocument(picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true),7);
     }
     protected void onActivityResult(int code,int result,Intent data){
         super.onActivityResult(code,result,data);
@@ -350,10 +385,34 @@ public final class MainActivity extends Activity {
             }catch(IllegalArgumentException invalid){status("QR no válido.");}
             return;
         }
-        if(code==7 && result==RESULT_OK && data!=null && data.getData()!=null)
-            run("Enviando a Descargas…",()->host.upload(data.getData()),r->status("Enviado a Descargas · "+r.optString("name")));
+        if(code!=7 && code!=9 && code!=10)return;
+        root.removeCallbacks(pickerExpired);
+        Host selected=pickerHost;pickerHost=null;
+        IncomingFile toSave=saving;saving=null;
+        if(result!=RESULT_OK || data==null || selected==null || selected!=host)return;
+        if(code!=7 && (data.getData()==null || !"content".equals(data.getData().getScheme())))return;
+        if(code==10){
+            run("Comprimiendo y enviando…",()->selected.uploadFolder(data.getData()),r->status("ZIP enviado a Descargas."));
+        }else if(code==9 && toSave!=null && data.getData()!=null){
+            run("Recibiendo archivo…",()->selected.download(toSave,data.getData()),r->{
+                if(offer==toSave)offer=null;
+                status("Guardado · "+toSave.name);
+            });
+        }else if(code==7){
+            java.util.LinkedHashSet<android.net.Uri> files=new java.util.LinkedHashSet<>();
+            if(data.getData()!=null)files.add(data.getData());
+            if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount();i++)files.add(data.getClipData().getItemAt(i).getUri());
+            if(files.isEmpty() || files.stream().anyMatch(uri->uri==null || !"content".equals(uri.getScheme()))){status("Elige archivos del teléfono.");return;}
+            run("Enviando a Descargas…",()->{
+                int sent=0;
+                for(android.net.Uri uri:files){
+                    selected.upload(uri);sent++;
+                }
+                return new JSONObject().put("count",sent);
+            },r->status("Enviados a Descargas · "+r.optInt("count")));
+        }
     }
-    private void clipboard(){
+    void clipboard(){
         EditText input=new EditText(this);input.setHint("Escribe o pega un enlace o texto");input.setMinLines(2);
         new AlertDialog.Builder(this).setTitle("Portapapeles remoto").setView(input)
           .setNegativeButton("Cancelar",null)
@@ -508,11 +567,13 @@ public final class MainActivity extends Activity {
     }
     void end(String message){
         if(viewer==null)return;
-        Viewer old=viewer;viewer=null;sheet=null;old.stage.hideKeyboard();old.close();
+        offer=null;Viewer old=viewer;viewer=null;sheet=null;old.stage.hideKeyboard();old.close();
         immersive(false);dashboard(account);status(message);
     }
     private void goBack(){
-        if(configuring){
+        if(windows!=null){
+            if(windows.stage.keyboard)windows.stage.hideKeyboard();else exitWindows("Sesión de Windows desconectada.");
+        }else if(configuring){
             configuring=false;
             if(account==null)login(addressField==null?"":addressField.getText().toString());
             else dashboard(account);
@@ -523,8 +584,8 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override public void onBackPressed(){goBack();}
-    @Override protected void onStop(){super.onStop();if(viewer!=null)end("Escritorio desconectado al salir de la app.");}
-    @Override protected void onDestroy(){generation++;if(viewer!=null)viewer.close();io.shutdown();super.onDestroy();}
+    @Override protected void onStop(){super.onStop();if(windows!=null && pickerHost==null)exitWindows("Se cerró la conexión de Windows al salir.");if(viewer!=null && pickerHost==null)end("Escritorio desconectado al salir de la app.");}
+    @Override protected void onDestroy(){root.removeCallbacks(pickerExpired);generation++;if(windows!=null)windows.close();if(viewer!=null)viewer.close();io.shutdown();super.onDestroy();}
     interface Request{JSONObject get() throws Exception;}
     interface Result{void accept(JSONObject result);}
     String message(Exception e){
@@ -537,7 +598,7 @@ public final class MainActivity extends Activity {
             try{
                 JSONObject result=work.get();
                 runOnUiThread(()->{if(check==generation){busy=false;status("");success.accept(result);}});
-            }catch(Exception e){runOnUiThread(()->{if(check==generation){busy=false;if(e instanceof Host.Expired)login(host.origin);status(message(e));}});}
+            }catch(Exception e){runOnUiThread(()->{if(check==generation){busy=false;if(e instanceof Host.Expired){if(viewer!=null)end("");if(windows!=null)exitWindows("");login(host.origin);}status(message(e));}});}
         });
     }
 }

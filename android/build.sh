@@ -8,6 +8,9 @@ platform="$sdk/platforms/android-35/android.jar"
 mkdir -p .build/{lib/arm64-v8a,resources/drawable,assets} dist
 cp ../web/icon-180.png .build/resources/drawable/kiwy.png
 cp ../LICENSE ../THIRD_PARTY_LICENSES.md .build/assets/
+bash ../native/rdp/android.sh
+python3 ../native/rdp/notices.py aarch64-linux-android > .build/assets/Native-Licenses.txt
+cp ../native/rdp/target/aarch64-linux-android/release/libkiwy_desktop.so .build/lib/arm64-v8a/
 cd .build
 v=150.7871.10
 if ! test -s rtc.aar; then

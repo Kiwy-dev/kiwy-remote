@@ -149,7 +149,7 @@ struct KiwyAccounts {
             return try .json(["ok": true], extraHeaders: ["Set-Cookie": Self.cookie(local: local, value: "", age: 0)])
         }
         guard authorized(device, in: net) else {
-            return .error("Autoriza este equipo desde Mis equipos en la Mac.", status: 403)
+            return .error("En la Mac abre Compartir esta Mac → Vincular dispositivo y autoriza este equipo.", status: 403)
         }
         var active = current
         if action == "login" {

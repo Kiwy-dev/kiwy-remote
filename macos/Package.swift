@@ -97,7 +97,10 @@ packageTargets.append(contentsOf: [
     ),
     .target(name: "RTCAudioDeviceSupport", dependencies: [webrtcDep]),
     .target(name: "VirtualDisplay", linkerSettings: [.linkedFramework("CoreGraphics"), .linkedFramework("Foundation")]),
-    .executableTarget(name: "TailRemote", dependencies: ["CTailRTC", "VirtualDisplay"]),
+    .target(name: "KiwyViewer", dependencies: [webrtcDep], path: "Viewer", exclude: ["build.sh"]),
+    .executableTarget(name: "TailRemote", dependencies: ["CTailRTC", "VirtualDisplay", "KiwyViewer"],
+                      linkerSettings: [.unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])]),
+    .testTarget(name: "KiwyViewerTests", dependencies: ["KiwyViewer"]),
     .testTarget(name: "HostHTTPServerTests", dependencies: ["TailRemote"]),
     .testTarget(name: "MediaTransportTests", dependencies: ["TailRemote", "RTCAudioDeviceSupport", webrtcDep])
 ])

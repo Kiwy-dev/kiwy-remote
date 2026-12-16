@@ -64,7 +64,7 @@ final class MainWindowController: NSObject {
                 self?.fitWindowHeight(to: desiredHeight)
             }
             let win = HubWindow(contentViewController: controller)
-            win.title = "Kiwy Remote"
+            win.title = "Kiwy Remote · Configuración avanzada"
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
             win.titlebarSeparatorStyle = .none

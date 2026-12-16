@@ -48,7 +48,7 @@ public:
                                int* httpStatus = nullptr,
                                const std::string& rawDestinationPath = {}) const;
     std::optional<DownloadEntry> lookupDownload(const std::string& token) const;
-    std::optional<std::string> pollClipboard();
+    std::optional<std::string> pollClipboard(bool copiedFileOnly=false);
 
 private:
     struct ProbedFolderEntry {

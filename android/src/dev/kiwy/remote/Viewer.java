@@ -9,7 +9,7 @@ import java.util.Collections;
 import org.json.*;
 import org.webrtc.*;
 
-final class Viewer implements Trackpad.Output, PeerConnection.Observer, RendererCommon.RendererEvents {
+final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererCommon.RendererEvents {
     private final MainActivity app;
     private final Host host;
     private final String display;
@@ -43,7 +43,7 @@ final class Viewer implements Trackpad.Output, PeerConnection.Observer, Renderer
         screen.init(egl.getEglBaseContext(),this);
         screen.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT);
         screen.setKeepScreenOn(true);
-        stage=new Stage(app,this);
+        stage=new Stage(app,this,screen);
         DisplayDecoder decoder=new DisplayDecoder(egl.getEglBaseContext(),quality,width,height);
         size=decoder.size;
         JavaAudioDeviceModule module=JavaAudioDeviceModule.builder(app)
@@ -62,22 +62,26 @@ final class Viewer implements Trackpad.Output, PeerConnection.Observer, Renderer
         pc=factory.createPeerConnection(config,this);
         if(pc==null){fail("No se pudo iniciar WebRTC.");return;}
         input=pc.createDataChannel("input",new DataChannel.Init());
-        if(!mac)input.registerObserver(new DataChannel.Observer(){
+        input.registerObserver(new DataChannel.Observer(){
             public void onBufferedAmountChange(long previous){}
             public void onStateChange(){}
             public void onMessage(DataChannel.Buffer buffer){
-                if(buffer.binary || buffer.data.remaining()>512)return;
+                if(buffer.binary || buffer.data.remaining()>4096)return;
                 byte[] bytes=new byte[buffer.data.remaining()];
                 buffer.data.get(bytes);
                 try{
                     JSONObject reply=new JSONObject(new String(bytes,StandardCharsets.UTF_8));
+                    if("clipboard-file".equals(reply.optString("type"))){
+                        IncomingFile file=new IncomingFile(reply.getString("token"),reply.getString("name"),reply.getLong("size"));
+                        ui(()->app.incoming(file));
+                    }
                     if("sas-result".equals(reply.optString("type")))ui(()->{
                         if(!awaitingSas)return;
                         awaitingSas=false;
                         stage.removeCallbacks(sasTimeout);
                         feedback(reply.optBoolean("ok")?"Solicitud recibida por Windows.":"El servicio de Windows no aceptó Ctrl + Alt + Supr.");
                     });
-                }catch(JSONException ignored){}
+                }catch(JSONException|IllegalArgumentException ignored){}
             }
         });
         pc.addTransceiver(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
@@ -123,7 +127,7 @@ final class Viewer implements Trackpad.Output, PeerConnection.Observer, Renderer
         if(track!=null)track.removeSink(screen);
         stage.removeCallbacks(sasTimeout);stage.removeCallbacks(audioStats);
         if(input!=null){
-            if(!mac)input.unregisterObserver();
+            input.unregisterObserver();
             input.dispose();
         }
         if(pc!=null)pc.dispose();
@@ -147,7 +151,7 @@ final class Viewer implements Trackpad.Output, PeerConnection.Observer, Renderer
     public void wheel(float dx,float dy,float x,float y){
         send(packet(15,4,0).put((byte)3).putShort(unit(x)).putShort(unit(y)).putFloat(dx).putFloat(dy));
     }
-    void text(String value){
+    public void text(String value){
         if(closed || input==null || input.state()!=DataChannel.State.OPEN)return;
         for(int start=0;start<value.length();){
             int end=Math.min(value.length(),start+512);
@@ -189,7 +193,7 @@ final class Viewer implements Trackpad.Output, PeerConnection.Observer, Renderer
         if(input.send(new DataChannel.Buffer(message,false)))stage.postDelayed(sasTimeout,4000);
         else {awaitingSas=false;feedback("No se pudo enviar Ctrl + Alt + Supr.");}
     }
-    void key(String code,int mods){
+    public void key(String code,int mods){
         if(!ready())return;
         boolean sent=true;
         for(ByteBuffer data:Shortcut.chord(code,mods)){

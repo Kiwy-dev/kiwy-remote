@@ -201,6 +201,7 @@ public partial class MainWindow : Window
             UpdateControls();
             Sharing.Text="Iniciando el anfitrión…";
             child.StandardInput.WriteLine(self);
+            child.StandardInput.WriteLine(WindowsIdentity());
             foreach(var grant in grants)child.StandardInput.WriteLine(grant.Line);
             child.StandardInput.WriteLine();child.StandardInput.Flush();
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(35));

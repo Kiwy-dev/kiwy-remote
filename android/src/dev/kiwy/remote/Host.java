@@ -65,8 +65,35 @@ final class Host {
     JSONObject get(String route)throws Exception { return call(route,"GET",null,null); }
     JSONObject post(String route,JSONObject body)throws Exception { return call(route,"POST",body,null); }
     JSONObject upload(Uri source)throws Exception { return call("/api/files/upload","POST",null,source); }
+    JSONObject uploadFolder(Uri tree)throws Exception{
+        File zip=File.createTempFile("Kiwy-",".zip",context.getCacheDir());
+        try{
+            new FolderZip(context.getContentResolver(),tree).create(zip);
+            return upload(Uri.fromFile(zip));
+        }finally{zip.delete();}
+    }
     void disconnect(String id)throws Exception {
         call("/api/sessions/"+URLEncoder.encode(id,"UTF-8"),"DELETE",null,null);
+    }
+    JSONObject download(IncomingFile file,Uri target)throws Exception{
+        HttpsURLConnection conn=(HttpsURLConnection)new URL(origin+"/api/files/download?token="+file.token).openConnection();
+        conn.setInstanceFollowRedirects(false);conn.setUseCaches(false);
+        conn.setConnectTimeout(10000);conn.setReadTimeout(30000);
+        conn.setRequestProperty("Origin",origin);
+        conn.setRequestProperty("Accept-Encoding","identity");
+        conn.setRequestProperty("User-Agent","KiwyAndroid/0.14");
+        if(cookie!=null)conn.setRequestProperty("Cookie",cookie);
+        try{
+            int code=conn.getResponseCode();
+            if(code==401){forget();throw new Expired();}
+            if(code!=200 || conn.getContentLengthLong()!=file.bytes)
+                throw new IOException("El archivo cambió o caducó. Vuelve a copiarlo en la computadora.");
+            try(InputStream in=conn.getInputStream();OutputStream out=context.getContentResolver().openOutputStream(target,"wt")){
+                if(out==null)throw new IOException("No se puede guardar aquí.");
+                file.copy(in,out);
+            }
+            return new JSONObject().put("name",file.name);
+        }finally{conn.disconnect();}
     }
     private JSONObject call(String route,String method,JSONObject body,Uri upload)throws Exception {
         HttpsURLConnection conn = (HttpsURLConnection)new URL(origin+route).openConnection();
@@ -74,13 +101,18 @@ final class Host {
         conn.setConnectTimeout(10000); conn.setReadTimeout(25000);
         conn.setUseCaches(false); conn.setRequestMethod(method);
         conn.setRequestProperty("Origin",origin);
-        conn.setRequestProperty("User-Agent","KiwyAndroid/0.12");
+        conn.setRequestProperty("User-Agent","KiwyAndroid/0.14");
         if(cookie!=null) conn.setRequestProperty("Cookie",cookie);
         try {
             if (upload!=null) {
                 ContentResolver resolver=context.getContentResolver();
                 String filename="archivo"; long size=-1;
-                try(Cursor row=resolver.query(upload,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
+                if("file".equals(upload.getScheme())){
+                    File zip=new File(upload.getPath()).getCanonicalFile();
+                    if(!zip.getParentFile().equals(context.getCacheDir().getCanonicalFile()) ||
+                        !zip.getName().matches("Kiwy-[0-9]+[.]zip"))throw new IOException("ZIP no válido.");
+                    filename="Carpeta.zip";size=zip.length();
+                }else try(Cursor row=resolver.query(upload,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
                     if(row!=null && row.moveToFirst()){
                         if(!row.isNull(0)) filename=row.getString(0);
                         if(!row.isNull(1)) size=row.getLong(1);

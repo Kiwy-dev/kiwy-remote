@@ -14,7 +14,7 @@ struct KiwyGrant {
 
 // The parent passes only the grants explicitly selected for this sharing run.
 struct KiwyPair {
-    std::string self;
+    std::string self, windowsCertificate;
     std::vector<KiwyGrant> grants;
     static bool valid(const std::string& id) {
         return !id.empty() && id.size() <= 96 &&

@@ -11,7 +11,7 @@ enum TailRemoteCLI {
     static func shouldHandle(_ args: [String]) -> Bool {
         guard args.count >= 2 else { return false }
         let first = args[1]
-        if first == "--daemon" || first == "--headless" || first.hasPrefix("-psn_") {
+        if first == "--headless" || first.hasPrefix("-psn_") {
             return false
         }
         return subcommands.contains(first)

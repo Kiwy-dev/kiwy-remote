@@ -5,9 +5,7 @@ import CoreImage.CIFilterBuiltins
 
 enum Pairing {
     static func code(_ address:String)->NSImage? {
-        guard let url=URL(string:address), url.scheme=="https",url.host?.hasSuffix(".ts.net")==true,
-              url.port==7443,url.user==nil,url.password==nil,url.query==nil,url.fragment==nil,
-              let host=url.host else{return nil}
+        guard let host=PrivateAddress.parse(address)?.host else{return nil}
         let filter=CIFilter.qrCodeGenerator()
         filter.message=Data("https://\(host):7443/".utf8)
         filter.correctionLevel="M"
@@ -18,49 +16,66 @@ enum Pairing {
         return NSImage(cgImage:bitmap,size:NSSize(width:bitmap.width,height:bitmap.height))
     }
 }
-struct LinkedDevices:View {
+struct LinkedDevices: View {
     @ObservedObject var store:Directory
     let info:Login
     var devices:[Device] { (info.devices ?? []).filter{$0.mine && !$0.host} }
+
     var body:some View {
-        VStack(alignment:.leading,spacing:12){
+        VStack(alignment:.leading,spacing:12) {
             HStack {
-                Text("Dispositivos vinculados").font(.title2.bold())
+                Text("Quién puede entrar").font(.title3.bold())
                 Spacer()
-                if let n=store.active { Text("Escritorios activos · \(n)").foregroundStyle(.secondary) }
-                Button(store.pairing ? "Listo":"Vincular dispositivo"){store.pairing.toggle()}.buttonStyle(.borderedProminent)
+                Button(store.pairing ? "Listo":"Vincular dispositivo") {
+                    store.pairing.toggle()
+                    store.copied=false
+                }.controlSize(.large)
             }
             if store.pairing {
-                HStack(spacing:18){
-                    if let qr=store.qr{
-                        Image(nsImage:qr).interpolation(.none).resizable().frame(width:202,height:202)
-                            .accessibilityLabel("QR privado de esta Mac")
-                    }else {Text("Esperando HTTPS de Tailscale").frame(width:190)}
-                    VStack(alignment:.leading,spacing:12){
-                        Text("Agregar esta Mac").font(.headline)
-                        Text("1. Activa Tailscale con tu cuenta en el otro equipo.")
-                        Text("2. Autoriza su nombre e IP abajo.")
-                        Text("3. En Kiwy Remote toca Agregar equipo → Escanear QR y confirma el enlace.")
-                        Text("El código contiene solo la dirección privada. Puedes retirar el acceso en cualquier momento.").font(.caption).foregroundStyle(.secondary)
-                    }.fixedSize(horizontal:false,vertical:true)
-                }.padding(14).background(.quaternary,in:RoundedRectangle(cornerRadius:15))
-                ForEach(devices.filter{!$0.allowed}){d in item(d)}
+                VStack(alignment:.leading,spacing:12) {
+                    Text("1. Autoriza tu dispositivo").font(.headline)
+                    if devices.allSatisfy(\.allowed) {
+                        Text("Si falta un equipo, conecta Tailscale con tu misma cuenta.").foregroundStyle(.secondary)
+                    }
+                    ForEach(devices.filter{!$0.allowed}){ d in item(d) }
+                    Divider()
+                    HStack(spacing:18) {
+                        if let qr=store.qr {
+                            Image(nsImage:qr).interpolation(.none).resizable().frame(width:150,height:150)
+                                .accessibilityLabel("QR privado de esta Mac")
+                        }
+                        VStack(alignment:.leading,spacing:10) {
+                            Text("2. Agrega esta Mac").font(.headline)
+                            Text("En tu celular toca Agregar equipo → Escanear QR. En una computadora, usa el enlace privado.")
+                                .fixedSize(horizontal:false,vertical:true)
+                            if let raw=info.url, let address=PrivateAddress.parse(raw) {
+                                Button(store.copied ? "Enlace copiado":"Copiar enlace") {
+                                    NSPasteboard.general.clearContents()
+                                    store.copied=NSPasteboard.general.setString(address.absoluteString+"/",forType:.string)
+                                }
+                            } else { Text("Esperando a Tailscale…").foregroundStyle(.secondary) }
+                        }
+                    }
+                }.card()
             }
-            if !devices.contains(where:{$0.allowed}) {Text("Todavía no hay dispositivos autorizados.").foregroundStyle(.secondary)}
-            ForEach(devices.filter{$0.allowed}){d in item(d)}
-            Divider()
+            if !devices.contains(where: \.allowed) {
+                Text("Todavía no hay dispositivos autorizados.").foregroundStyle(.secondary)
+            } else {
+                VStack(spacing:10) {
+                    ForEach(devices.filter(\.allowed)){ d in item(d) }
+                }.card()
+            }
         }
     }
     func item(_ d:Device)->some View {
-        HStack {
-            Image(systemName:d.os.lowercased()=="android" ? "iphone":"desktopcomputer").font(.title2)
-            VStack(alignment:.leading) {
-                Text(d.name).font(.headline)
-                Text(d.os+" · "+d.ip).foregroundStyle(.secondary)
-            }
+        HStack(spacing:12) {
+            Image(systemName:d.os.lowercased()=="android" ? "iphone":"desktopcomputer").font(.title3).frame(width:26)
+            VStack(alignment:.leading,spacing:3){
+                Text(d.name).font(.headline).lineLimit(1).truncationMode(.middle)
+                Text(d.allowed ? (d.online ? "En VPN":"Sin conexión") : d.os+" · "+d.ip).foregroundStyle(.secondary)
+            }.help(d.details)
             Spacer()
-            Text(d.online ? "En VPN":"Sin conexión").foregroundStyle(d.online ? Color.green:Color.secondary)
             Button(d.allowed ? "Retirar acceso":"Autorizar"){store.pending=d}
-        }.padding(10).background(.quaternary,in:RoundedRectangle(cornerRadius:12))
+        }
     }
 }

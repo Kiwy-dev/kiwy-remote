@@ -366,6 +366,12 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         const std::string displayId = body["display"].isString() ? body.str("display") : "";
         handleDropTarget(body.num("x"), body.num("y"), displayId, res);
     });
+    srv.Get("/api/clipboard-file", [&](const Req&, Res& res){
+        auto file=transfer.pollClipboard(true);
+        if(!file)return replyError(res,"Copia un archivo local en el Explorador de Windows.",404);
+        res.set_header("Cache-Control","no-store");
+        res.set_content(*file,"application/json");
+    });
     srv.Get("/api/clipboard", [&](const Req&, Res& res){
         auto doc = MutJsonDoc::object();
         doc.root().set("text", transfer.clipboardText());

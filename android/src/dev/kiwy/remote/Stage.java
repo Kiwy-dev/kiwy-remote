@@ -9,7 +9,9 @@ import android.widget.FrameLayout;
 import java.util.function.Consumer;
 
 final class Stage extends FrameLayout {
-    private final Viewer viewer;
+    interface Endpoint extends Trackpad.Output {void key(String code,int mods);void text(String value);}
+    private final Endpoint viewer;
+    private final View screen;
     private final Trackpad pad;
     private final float density;
     private int vw,vh;
@@ -25,16 +27,16 @@ final class Stage extends FrameLayout {
     boolean keyboard;
     private boolean passwordMode;
     Consumer<Boolean> changed;
-    Stage(MainActivity context,Viewer owner){
-        super(context);viewer=owner;
+    Stage(MainActivity context,Endpoint owner,View display){
+        super(context);viewer=owner;screen=display;
         density=getResources().getDisplayMetrics().density;
         slop=ViewConfiguration.get(context).getScaledTouchSlop();
         pad=new Trackpad(owner,slop);
         setBackgroundColor(0xff071519);setFocusableInTouchMode(true);
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-        viewer.screen.setClickable(false);
-        viewer.screen.setPivotX(0);viewer.screen.setPivotY(0);
-        addView(viewer.screen,new FrameLayout.LayoutParams(1,1,Gravity.TOP|Gravity.LEFT));
+        screen.setClickable(false);
+        screen.setPivotX(0);screen.setPivotY(0);
+        addView(screen,new FrameLayout.LayoutParams(1,1,Gravity.TOP|Gravity.LEFT));
         level=new TextView(context);
         level.setTextSize(15);level.setTextColor(Color.WHITE);level.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();
@@ -47,8 +49,8 @@ final class Stage extends FrameLayout {
         addView(cursor,new FrameLayout.LayoutParams(-1,-1));
     }
     private void locate(){
-        if(vw>0 && vh>0)cursor.locate(viewer.screen.getTranslationX()+pad.x*vw*fitScale*zoom,
-                viewer.screen.getTranslationY()+pad.y*vh*fitScale*zoom,pad.dragging());
+        if(vw>0 && vh>0)cursor.locate(screen.getTranslationX()+pad.x*vw*fitScale*zoom,
+                screen.getTranslationY()+pad.y*vh*fitScale*zoom,pad.dragging());
     }
     @Override protected void onConfigurationChanged(android.content.res.Configuration config){
         super.onConfigurationChanged(config);
@@ -60,12 +62,12 @@ final class Stage extends FrameLayout {
     private void scale(float target,float x,float y){
         float next=Pinch.clamp(target);
         float ratio=next/zoom;zoom=next;
-        viewer.screen.setScaleX(fitScale*next);viewer.screen.setScaleY(fitScale*next);
+        screen.setScaleX(fitScale*next);screen.setScaleY(fitScale*next);
         // Keep the same desktop point between the two fingertips.
-        float left=Pinch.anchor(lastFocusX,viewer.screen.getX(),ratio,x-lastFocusX,getWidth(),vw*fitScale*next);
-        float top=Pinch.anchor(lastFocusY,viewer.screen.getY(),ratio,y-lastFocusY,getHeight(),vh*fitScale*next);
-        viewer.screen.setTranslationX(left);
-        viewer.screen.setTranslationY(top);
+        float left=Pinch.anchor(lastFocusX,screen.getX(),ratio,x-lastFocusX,getWidth(),vw*fitScale*next);
+        float top=Pinch.anchor(lastFocusY,screen.getY(),ratio,y-lastFocusY,getHeight(),vh*fitScale*next);
+        screen.setTranslationX(left);
+        screen.setTranslationY(top);
         lastFocusX=x;lastFocusY=y;
         level.setText(Math.round(next*100)+" %");level.setVisibility(VISIBLE);
         level.removeCallbacks(hideLevel);level.postDelayed(hideLevel,750);
@@ -76,13 +78,13 @@ final class Stage extends FrameLayout {
         // Keep the surface at decoded resolution. A smaller surface would discard
         // Retina pixels before the compositor can show them during a pinch.
         fitScale=Math.min((float)getWidth()/vw,(float)getHeight()/vh);
-        LayoutParams p=(LayoutParams)viewer.screen.getLayoutParams();
+        LayoutParams p=(LayoutParams)screen.getLayoutParams();
         if(p.width!=vw || p.height!=vh){
-            p.width=vw;p.height=vh;viewer.screen.setLayoutParams(p);
+            p.width=vw;p.height=vh;screen.setLayoutParams(p);
         }
-        viewer.screen.setScaleX(fitScale*zoom);viewer.screen.setScaleY(fitScale*zoom);
-        viewer.screen.setTranslationX(Trackpad.offset(getWidth(),Math.round(vw*fitScale*zoom),pad.x));
-        viewer.screen.setTranslationY(Trackpad.offset(getHeight(),Math.round(vh*fitScale*zoom),pad.y));
+        screen.setScaleX(fitScale*zoom);screen.setScaleY(fitScale*zoom);
+        screen.setTranslationX(Trackpad.offset(getWidth(),Math.round(vw*fitScale*zoom),pad.x));
+        screen.setTranslationY(Trackpad.offset(getHeight(),Math.round(vh*fitScale*zoom),pad.y));
         locate();
     }
     void stop(){level.removeCallbacks(hideLevel);removeCallbacks(hold);pad.cancel();hideKeyboard();}
@@ -113,7 +115,7 @@ final class Stage extends FrameLayout {
                 float w=vw*fitScale*zoom,h=vh*fitScale*zoom;
                 // If the pinch moved the cursor outside the viewport, rebase it locally.
                 // Never send input to the host just because the user zoomed.
-                pad.rebase(viewer.screen.getTranslationX(),viewer.screen.getTranslationY(),w,h,getWidth(),getHeight());
+                pad.rebase(screen.getTranslationX(),screen.getTranslationY(),w,h,getWidth(),getHeight());
             }
         }else if(a==MotionEvent.ACTION_MOVE){
             if(count==2){
@@ -129,13 +131,13 @@ final class Stage extends FrameLayout {
     }
     private void follow(){
         float w=vw*fitScale*zoom,h=vh*fitScale*zoom;
-        float left=viewer.screen.getX(),top=viewer.screen.getY();
+        float left=screen.getX(),top=screen.getY();
         float dx=left+w*pad.x,dy=top+h*pad.y;
         float edge=Math.min(36*density,Math.min(getWidth(),getHeight())*.25f);
         left+=Math.max(edge,Math.min(getWidth()-edge,dx))-dx;
         top+=Math.max(edge,Math.min(getHeight()-edge,dy))-dy;
-        viewer.screen.setTranslationX(Pinch.anchor(0,left,1,getWidth(),w));
-        viewer.screen.setTranslationY(Pinch.anchor(0,top,1,getHeight(),h));
+        screen.setTranslationX(Pinch.anchor(0,left,1,getWidth(),w));
+        screen.setTranslationY(Pinch.anchor(0,top,1,getHeight(),h));
     }
 
     void ime(boolean showing){

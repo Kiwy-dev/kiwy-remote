@@ -1,4 +1,4 @@
-Kiwy Remote para Windows x64 · 0.4.3 preliminar
+Kiwy Remote para Windows x64 · 0.5.0 preliminar
 
 Extrae todo el ZIP y abre Instalar.exe o Portatil\KiwyRemote.exe.
 Usa Tailscale y Microsoft Edge WebView2 Runtime. Comprueba SHA256SUMS.txt.
@@ -8,7 +8,8 @@ En Compartir esta PC elige un dispositivo, revisa nombre e IP y confírmalo.
 Puedes recordarlo durante 30 días. El acceso permite control, audio y archivos.
 En Ajustes puedes activar el arranque al iniciar sesión de Windows.
 Dejar de compartir detiene el acceso y desactiva el inicio automático.
-La entrada a Windows bloqueado usa Escritorio remoto de Microsoft por separado.
+En Android 0.14 y Mac 0.5, Entrar a Windows usa RDP dentro de Kiwy.
+Compara el código de la PC en Ajustes y usa una cuenta de Windows autorizada.
 Lee Portatil\README.md antes de habilitarlo.
 
 Cierra la app y usa Desinstalar.cmd o Configuración > Aplicaciones.

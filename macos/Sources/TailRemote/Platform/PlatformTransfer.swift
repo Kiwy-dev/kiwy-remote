@@ -532,15 +532,13 @@ final class PlatformTransfer {
         ) != nil
     }
 
-    func pollPasteboard() {
-        let pb = pasteboard
-        let current = pb.changeCount
-        guard current != lastChangeCount else { return }
-        lastChangeCount = current
-
-        // Check for copied file URL first (Finder ⌘C).
+    func copiedFile()->[String:Any]?{
+        let pb=pasteboard
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
            let first = urls.first {
+            guard (try? first.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.volumeIsLocalKey])).map({
+                $0.isRegularFile==true && $0.isSymbolicLink != true && $0.volumeIsLocal==true
+            }) == true else{return nil}
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: first.path, isDirectory: &isDir), !isDir.boolValue,
                let attrs = try? FileManager.default.attributesOfItem(atPath: first.path),
@@ -554,10 +552,20 @@ final class PlatformTransfer {
                 }
                 downloads[token] = entry
                 downloadOrder.append(token)
-                emit(["type": "clipboard-file", "name": entry.name, "size": entry.size, "token": token])
-                return
+                return ["type": "clipboard-file", "name": entry.name, "size": entry.size, "token": token]
             }
         }
+        return nil
+    }
+
+    func pollPasteboard() {
+        let pb = pasteboard
+        let current = pb.changeCount
+        guard current != lastChangeCount else { return }
+        lastChangeCount = current
+
+        // Check for copied file URL first (Finder ⌘C).
+        if let file=copiedFile(){emit(file);return}
 
         // Preserve images, rich HTML containing media, and non-text clipboards without downgrading to plain text.
         let types = pb.types ?? []

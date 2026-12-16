@@ -95,6 +95,7 @@ final class Controls:NSView, RTCVideoViewDelegate {
     private var session:String?
     private var closed=false
     private var muted=false
+    private var transfers:Transfers?
     init(title:String,api:PrivateEndpoint){
         self.api=api
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:960,height:600),
@@ -114,6 +115,7 @@ final class Controls:NSView, RTCVideoViewDelegate {
         let accessory=NSTitlebarAccessoryViewController()
         accessory.view=audio;accessory.layoutAttribute = .right
         window.addTitlebarAccessoryViewController(accessory)
+        transfers=Transfers(api,window)
         window.center()
     }
     @objc private func toggleAudio(_ button:NSButton){
@@ -135,7 +137,7 @@ final class Controls:NSView, RTCVideoViewDelegate {
             else{throw AlertMessage("No se pudo preparar el visor.")}
         let audio=RTCRtpTransceiverInit();audio.direction = .recvOnly
         let receivesAudio=pc.addTransceiver(of:.audio,init:audio) != nil
-        controls.input=channel
+        controls.input=channel;channel.delegate=transfers
         let offer=try await pc.offer(for:constraints)
         try await pc.setLocalDescription(offer)
         let reply:Answer=try await api.request("api/offer",["sdp":offer.sdp,"displayID":display,
@@ -145,7 +147,7 @@ final class Controls:NSView, RTCVideoViewDelegate {
         try await pc.setRemoteDescription(RTCSessionDescription(type:.answer,sdp:reply.sdp))
         if !closed {window.makeKeyAndOrderFront(nil);window.makeFirstResponder(controls)}
     }
-    func windowWillClose(_ notification: Notification){stop()}
+    func windowWillClose(_ notification: Notification){stop();KiwyHomeController.hideDockWhenIdle()}
     func close(){stop();window.close()}
     private func releaseSession(){
         if let session {
@@ -154,6 +156,7 @@ final class Controls:NSView, RTCVideoViewDelegate {
         }
     }
     private func stop(){
+        transfers?.cancel();controls.input?.delegate=nil
         closed=true;controls.input?.close();controls.input=nil;peer?.close();peer=nil;receiver=nil
         releaseSession()
     }

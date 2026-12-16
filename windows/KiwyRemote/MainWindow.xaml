@@ -68,10 +68,11 @@
           <Separator Margin="0,22"/>
           <TextBlock Text="Windows bloqueado" FontSize="20" FontWeight="SemiBold"/>
           <TextBlock Name="RdpStatus" Margin="0,10" FontWeight="SemiBold"/>
+          <TextBlock Name="NativeIdentity" Margin="0,0,0,12" FontWeight="SemiBold" Foreground="#096658"/>
           <TextBlock Text="Escritorio remoto de Microsoft requiere Windows Pro, Enterprise o Education y una cuenta de Windows autorizada. Usa autenticación de nivel de red y limita el acceso a Tailscale. Los permisos de Kiwy no se aplican a Escritorio remoto."/>
           <Button Content="Abrir ajustes de Escritorio remoto" Click="RdpSettings" HorizontalAlignment="Left" Margin="0,14"/>
-          <TextBlock Text="Desde otra PC, selecciona el favorito y pulsa Entrar a Windows bloqueado. En la sesión de Microsoft usa Ctrl + Alt + Fin para abrir la pantalla de seguridad. En Android y Mac usa Windows App." Foreground="#526C70"/>
-          <TextBlock Text="Kiwy Remote 0.4.3  ·  Windows x64" Margin="0,22" Foreground="#526C70"/>
+          <TextBlock Text="Desde otra PC, selecciona el favorito y pulsa Entrar a Windows bloqueado. En la sesión de Microsoft usa Ctrl + Alt + Fin para abrir la pantalla de seguridad. En Android y Mac usa Entrar a Windows dentro de Kiwy y verifica el código de esta PC." Foreground="#526C70"/>
+          <TextBlock Text="Kiwy Remote 0.5.0  ·  Windows x64" Margin="0,22" Foreground="#526C70"/>
         </StackPanel></ScrollViewer>
       </TabItem>
     </TabControl>

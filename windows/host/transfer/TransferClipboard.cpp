@@ -463,14 +463,14 @@ bool Transfer::setClipboardFiles(const std::vector<std::string>& filenames, std:
     return true;
 }
 
-std::optional<std::string> Transfer::pollClipboard() {
+std::optional<std::string> Transfer::pollClipboard(bool copiedFileOnly) {
     std::lock_guard lock(mutex_);
     DWORD seq = GetClipboardSequenceNumber();
-    if (seq == lastSeq_) return std::nullopt;
+    if (!copiedFileOnly && seq == lastSeq_) return std::nullopt;
 
     if (!openClipboardRetry()) return std::nullopt;
     struct Close { ~Close() { CloseClipboard(); } } closeGuard;
-    lastSeq_ = seq;
+    if(!copiedFileOnly) lastSeq_ = seq;
 
     if (IsClipboardFormatAvailable(CF_HDROP)) {
         if (HANDLE h = GetClipboardData(CF_HDROP)) {
@@ -483,7 +483,8 @@ std::optional<std::string> Transfer::pollClipboard() {
                     if (DragQueryFileW(drop, 0, pathBuf.data(), len + 1)) {
                         pathBuf.resize(len);
                         uint64_t sz = 0;
-                        if (fs::isRegularFile(pathBuf) && fs::fileSize(pathBuf, sz) && sz > 0) {
+                        if (pathBuf.size()>3 && pathBuf[1]==L':' && GetDriveTypeW(pathBuf.substr(0,3).c_str())==DRIVE_FIXED &&
+                            !fs::isReparsePoint(pathBuf) && fs::isRegularFile(pathBuf) && fs::fileSize(pathBuf, sz) && sz > 0) {
                             std::string token = randomToken();
                             std::string name = i18n::toUtf8(fs::filename(pathBuf));
                             if (downloads_.size() >= 8) downloads_.erase(downloads_.begin());
@@ -501,6 +502,7 @@ std::optional<std::string> Transfer::pollClipboard() {
         }
     }
 
+    if(copiedFileOnly) return std::nullopt;
     static const UINT kFmtPng = RegisterClipboardFormatW(L"PNG");
     static const UINT kFmtJfif = RegisterClipboardFormatW(L"JFIF");
     static const UINT kFmtGif = RegisterClipboardFormatW(L"GIF");

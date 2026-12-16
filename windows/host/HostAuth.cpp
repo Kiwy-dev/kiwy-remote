@@ -282,6 +282,8 @@ std::function<bool(const std::string&)> registerTailnetAuth(http::Server& server
             root.set("authenticated",valid).set("local",false).set("temporaryHost",!grant->persistent());
             if(valid){
                 auto url="https://"+net.authority;
+                if(pair->windowsCertificate.size()==64)
+                    root.set("windowsCertificate",pair->windowsCertificate);
                 root.set("login",state.login).set("name",state.login).set("tailnet",net.network).set("url",url);
                 root.addArr("devices").pushObj().set("id",net.selfID).set("name",net.selfName)
                     .set("os","Windows").set("ip",net.ip).set("host",true).set("online",true)

@@ -17,7 +17,9 @@ int main() {
         return true;
     };
     tv::KiwyPair pair;
-    if(!readLine(pair.self)) return 2;
+    if(!readLine(pair.self) || !readLine(pair.windowsCertificate)) return 2;
+    if(pair.windowsCertificate!="-" && (pair.windowsCertificate.size()!=64 ||
+       pair.windowsCertificate.find_first_not_of("0123456789ABCDEF")!=std::string::npos)) return 2;
     for (;;) {
         std::string line;
         if(!readLine(line)) return 2;

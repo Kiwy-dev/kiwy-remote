@@ -6,7 +6,7 @@ Escritorio remoto sobre Tailscale. Abre una computadora desde tu teléfono o des
 
 | Plataforma | Uso | Guía |
 |---|---|---|
-| macOS Apple Silicon | Anfitrión y visor en aplicaciones separadas | [Compilar en Mac](#macos) |
+| macOS Apple Silicon | Anfitrión y visor integrados en Kiwy Remote | [Compilar en Mac](#macos) |
 | Android ARM64 | Visor nativo con gestos, audio, QR y tres cursores animados | [Instalación y gestos](android/README.md) |
 | Windows x64 | Visor y anfitrión con equipos de confianza, QR e inicio opcional | [Compilar y probar](windows/README.md) |
 | Navegador | Visor para Safari, Edge y Chrome | Abre el enlace privado del anfitrión |
@@ -17,24 +17,40 @@ En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) elige **KiwyRemo
 
 Para quitar la aplicación usa **Configuración → Aplicaciones → Aplicaciones instaladas → Kiwy Remote**. Se conservan los favoritos locales y el perfil del visor. Se eliminan los permisos de entrada y el inicio automático. Cierra las sesiones y deja de compartir antes de quitarla. El paquete de prueba no tiene firma comercial.
 
+## Windows bloqueado y transferencias
+
+Desde Android 0.14 y Mac 0.5 elige **Entrar a Windows** para usar el cliente RDP integrado. Requiere que el equipo tenga una sesión iniciada, que Kiwy siga compartiendo y que el administrador haya habilitado Escritorio remoto de Windows con autenticación de nivel de red. Consulta la [configuración y límites](windows/README.md#pc-bloqueada). Usa **Conectar** para asistencia sin interrumpir la pantalla local. **Pasar datos** permite intercambiar archivos y texto.
+
 ## Primera conexión
 
-1. Conecta ambos equipos a Tailscale. Configura MagicDNS y HTTPS. La emisión de un certificado puede registrar el nombre DNS en los registros públicos de transparencia.
+1. Conecta ambos equipos a Tailscale. La cuenta identifica a quien se conecta y el anfitrión valida el equipo autorizado. MagicDNS y HTTPS permiten usar el enlace privado de Tailscale Serve. El QR incluye la dirección necesaria. La emisión de un certificado puede registrar el nombre DNS en los registros públicos de transparencia.
 2. Abre el anfitrión y autoriza únicamente el dispositivo que va a entrar. Mantén la computadora despierta.
 3. En Android, escanea el QR con **Agregar → Escanear QR**. En el visor Windows o en el navegador usa el enlace HTTPS. Comprueba el nombre del anfitrión antes de iniciar sesión.
 4. Guarda el enlace si lo necesitas. Al terminar, revoca el acceso desde la computadora que compartiste.
 
 ## macOS
 
-Usa las herramientas de desarrollo de Apple y CMake. Ejecuta desde la raíz del repositorio
+Usa las herramientas de desarrollo de Apple, Rust, Python 3 y CMake. Ejecuta desde la raíz del repositorio
 
 ```sh
 ./tailrtc/scripts/build_mbedtls_min.sh
-SIGN_IDENTITY=- ./macos/build.sh
-./macos/Viewer/build.sh
+./macos/build.sh
 ```
 
-El anfitrión queda en `macos/.build/Kiwy Remote.app` y el visor en `macos/dist/Kiwy Remote Visor.app`. Autoriza Grabación de pantalla y Accesibilidad solo para la copia que vayas a usar. Una nueva firma local puede requerir volver a conceder permisos. En el visor abre **Dispositivos vinculados → Vincular dispositivo**. La Mac admite equipos de la misma cuenta autorizados individualmente.
+La compilación genera una aplicación en `macos/.build/Kiwy Remote.app`. Usa `./macos/install.sh` para instalarla y actualizarla. El instalador comprueba la firma antes de reemplazar la versión anterior, rechaza una firma temporal y evita interrumpir sesiones activas. Al pasar por primera vez de una firma temporal a una estable, macOS puede solicitar Grabación de pantalla, Accesibilidad y la aprobación del servicio de desbloqueo. Si aparece una entrada activada de la versión anterior, quítala en Ajustes y agrega la copia de Aplicaciones. Comprueba los permisos en **Compartir esta Mac**.
+
+La firma privada opcional se realiza con rcodesign 0.29.0 para Apple Silicon, instalado en `~/.local/libexec/kiwy-remote/rcodesign`. El archivo `~/.credentials/kiwy-remote-signing.env` usa permisos 600 dentro de un directorio 700. Contiene la variable `KIWY_REMOTE_SIGNING_PEM_B64` con la clave privada PKCS#8 y el certificado de firma en PEM, codificados juntos en base64. Mantén la misma identidad para cada actualización y protege el archivo como una contraseña. La firma local solo sirve para uso privado. Para distribuir a terceros utiliza Developer ID y notarización. Nunca incluyas la clave privada en un paquete, informe o repositorio.
+
+- **Conectarme** → elige una computadora → **Conectar**. El otro equipo debe autorizar a esta Mac. Si necesitas escribir una dirección, pulsa **Usar enlace**. Las estrellas colocan tus favoritos al principio.
+- **Compartir esta Mac** → revisa los permisos → **Vincular dispositivo**. Autoriza el equipo y escanea el QR o copia el enlace. Una vez vinculado, conecta desde el otro equipo.
+- **Ajustes** (⌘,) reúne desbloqueo remoto, inicio automático, cuenta, sesiones y opciones de red. Consulta [Desbloquear la Mac desde Android](android/README.md#desbloquear-la-mac-desde-android).
+- **⌘W** cierra la ventana y mantiene el anfitrión en la barra de menús. **⌘Q** cierra Kiwy Remote y termina el servicio de escritorio remoto.
+
+### Comprobar el desbloqueo sin bloquear la Mac
+
+En **Kiwy Remote → Ajustes**, activa **Desbloqueo remoto**. Desde la versión 0.4.3 la app incluye un componente independiente llamado `dev.kiwy.remote.input`. macOS puede pedirte que lo autorices en segundo plano aunque ya hubieras aprobado la versión anterior. Si aparece **Pendiente de aprobación en macOS**, pulsa **Abrir Ajustes** y autoriza el componente de Kiwy Remote.
+
+**Servicio de desbloqueo listo** indica que el servicio arrancó y aceptó la conexión local de la app firmada. Esta comprobación no envía pulsaciones ni bloquea la pantalla. Si el servicio tiene permiso pero no responde, espera a que aparezca la confirmación antes de probarlo desde el teléfono.
 
 ## Proyecto
 

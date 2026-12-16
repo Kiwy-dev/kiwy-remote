@@ -149,8 +149,8 @@ final class HubViewController: NSViewController {
         documentView.widthAnchor.constraint(equalTo: scrollView.contentView.widthAnchor).isActive = true
         bodyStack.pinEdges(to: documentView, top: 10, leading: 18, bottom: 18, trailing: 18)
 
-        let directory = ModernButton(variant: .primary, compact: false, title: "Mi cuenta y favoritos", leadingSymbol: "person.crop.circle")
-        directory.onClick = { NSWorkspace.shared.open(TSAccess.localURL.appendingPathComponent("equipos")) }
+        let directory = ModernButton(variant: .primary, compact: false, title: "Mis equipos", leadingSymbol: "person.crop.circle")
+        directory.onClick = { (NSApp.delegate as? AppDelegate)?.openDirectory() }
         bodyStack.addArrangedSubview(directory)
 
         // Share section

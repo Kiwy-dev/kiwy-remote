@@ -7,7 +7,7 @@ import ServiceManagement
 /// Manages the embedded SMAppService LaunchDaemon used to inject HID events on the macOS Lock Screen.
 @MainActor
 enum PrivilegedDaemonService {
-    static let plistName = "dev.kiwy.remote.daemon.plist"
+    static let plistName = "dev.kiwy.remote.input.plist"
     nonisolated static let socketDirectory = "/var/run/kiwy-remote"
     nonisolated static let socketPath = "/var/run/kiwy-remote/input.sock"
 
@@ -19,10 +19,15 @@ enum PrivilegedDaemonService {
         service.status == .enabled
     }
 
+    static var isReady: Bool {
+        isEnabled && PrivilegedInputClient.shared.isReady()
+    }
+
     static func setEnabled(_ enabled: Bool) throws {
         if enabled {
-            try service.register()
-            if service.status == .requiresApproval {
+            if service.status == .enabled { return }
+            if service.status != .requiresApproval { try service.register() }
+            if service.status == .requiresApproval && NSApp.isActive {
                 SMAppService.openSystemSettingsLoginItems()
             }
         } else {
@@ -245,9 +250,22 @@ final class PrivilegedInputClient: @unchecked Sendable {
 
     private var MSG_NOSIGNAL_COMPAT: Int32 { 0 }
 
+    // A stale socket file or an approved but failed launch is not a ready service.
+    func isReady() -> Bool {
+        guard let probe = Self.openVerifiedConnection() else { return false }
+        Darwin.close(probe)
+        return true
+    }
+
     private func connectLocked() -> Bool {
+        guard let sock = Self.openVerifiedConnection() else { return false }
+        fd = sock
+        return true
+    }
+
+    private static func openVerifiedConnection() -> Int32? {
         let sock = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard sock >= 0 else { return false }
+        guard sock >= 0 else { return nil }
         var nosigpipe: Int32 = 1
         setsockopt(sock, SOL_SOCKET, SO_NOSIGPIPE, &nosigpipe, socklen_t(MemoryLayout<Int32>.size))
         var addr = sockaddr_un()
@@ -256,7 +274,7 @@ final class PrivilegedInputClient: @unchecked Sendable {
         let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
         guard path.utf8.count < maxLen else {
             Darwin.close(sock)
-            return false
+            return nil
         }
         _ = withUnsafeMutablePointer(to: &addr.sun_path.0) { ptr in
             path.withCString { cstr in
@@ -270,10 +288,19 @@ final class PrivilegedInputClient: @unchecked Sendable {
         }
         if result != 0 {
             Darwin.close(sock)
-            return false
+            return nil
         }
-        fd = sock
-        return true
+        var uid = uid_t.max
+        var gid = gid_t.max
+        var pollFD = pollfd(fd:sock, events:Int16(POLLIN), revents:0)
+        var ready: UInt8 = 0
+        guard getpeereid(sock, &uid, &gid) == 0, uid == 0,
+              Darwin.poll(&pollFD, 1, 300) == 1,
+              Darwin.read(sock, &ready, 1) == 1, ready == 1 else {
+            Darwin.close(sock)
+            return nil
+        }
+        return sock
     }
 
     private func closeConnectionLocked() {
@@ -282,149 +309,5 @@ final class PrivilegedInputClient: @unchecked Sendable {
             fd = -1
         }
         sessionStates.removeAll()
-    }
-}
-
-/// Headless root daemon entry point (`Kiwy Remote --daemon`), registered via SMAppService.daemon.
-enum PrivilegedInputDaemon {
-    static func run() -> Never {
-        signal(SIGPIPE, SIG_IGN)
-        let dir = PrivilegedDaemonService.socketDirectory
-        mkdir(dir, 0o755)
-        chmod(dir, 0o755)
-        let path = PrivilegedDaemonService.socketPath
-        unlink(path)
-
-        let serverFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
-        guard serverFD >= 0 else {
-            NSLog("Kiwy Remote daemon: socket() failed (%d)", errno)
-            exit(1)
-        }
-
-        var addr = sockaddr_un()
-        addr.sun_family = sa_family_t(AF_UNIX)
-        let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
-        _ = withUnsafeMutablePointer(to: &addr.sun_path.0) { ptr in
-            path.withCString { cstr in
-                strncpy(ptr, cstr, maxLen - 1)
-            }
-        }
-        let bound = withUnsafePointer(to: &addr) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                Darwin.bind(serverFD, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard bound == 0, Darwin.listen(serverFD, 4) == 0 else {
-            NSLog("Kiwy Remote daemon: bind/listen failed (%d)", errno)
-            Darwin.close(serverFD)
-            exit(1)
-        }
-        chmod(path, 0o666)
-        NSLog("Kiwy Remote daemon: listening on %@", path)
-
-        let acceptQueue = DispatchQueue(label: "dev.kiwy.remote.daemon.accept", qos: .userInteractive)
-        let clientQueue = DispatchQueue(label: "dev.kiwy.remote.daemon.client", qos: .userInteractive, attributes: .concurrent)
-        acceptQueue.async {
-            while true {
-                let clientFD = Darwin.accept(serverFD, nil, nil)
-                guard clientFD >= 0 else { continue }
-                guard isTrustedTailRemotePeer(clientFD) else {
-                    Darwin.close(clientFD)
-                    continue
-                }
-                clientQueue.async {
-                    handleClient(clientFD)
-                }
-            }
-        }
-        RunLoop.main.run()
-        exit(0)
-    }
-
-    private static let trustedPeerRequirement: SecRequirement? = {
-        var selfCode: SecCode?
-        guard SecCodeCopySelf([], &selfCode) == errSecSuccess, let selfCode else { return nil }
-        var staticCode: SecStaticCode?
-        guard SecCodeCopyStaticCode(selfCode, [], &staticCode) == errSecSuccess, let staticCode else { return nil }
-        var requirement: SecRequirement?
-        guard SecCodeCopyDesignatedRequirement(staticCode, [], &requirement) == errSecSuccess else { return nil }
-        return requirement
-    }()
-
-    /// Ensures only a validly signed Kiwy Remote process matching our designated requirement can submit HID events.
-    private static func isTrustedTailRemotePeer(_ fd: Int32) -> Bool {
-        guard let requirement = trustedPeerRequirement else { return false }
-        var token = audit_token_t()
-        var len = socklen_t(MemoryLayout<audit_token_t>.size)
-        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &len) == 0,
-              len == socklen_t(MemoryLayout<audit_token_t>.size) else { return false }
-        let tokenData = withUnsafeBytes(of: &token) { Data($0) }
-        var peerCode: SecCode?
-        let attrs = [kSecGuestAttributeAudit: tokenData] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attrs, [], &peerCode) == errSecSuccess,
-              let peerCode else { return false }
-        return SecCodeCheckValidity(peerCode, [], requirement) == errSecSuccess
-    }
-
-    private static func handleClient(_ fd: Int32) {
-        defer { Darwin.close(fd) }
-        var buffer = Data()
-        let maxBufferBytes = 64 * 1024
-        var chunk = [UInt8](repeating: 0, count: 4096)
-        var sessions: [String: PlatformInputSession] = [:]
-
-        while true {
-            let n = Darwin.read(fd, &chunk, chunk.count)
-            if n <= 0 { break }
-            if buffer.count + n > maxBufferBytes {
-                NSLog("Kiwy Remote daemon: client exceeded max line buffer (%d bytes)", maxBufferBytes)
-                break
-            }
-            buffer.append(chunk, count: n)
-            while let newline = buffer.firstIndex(of: 0x0A) {
-                let line = buffer.prefix(upTo: newline)
-                buffer.removeSubrange(...newline)
-                guard !line.isEmpty,
-                      let obj = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
-                    continue
-                }
-                if (obj["action"] as? String) == "release",
-                   let sessionKey = obj["session"] as? String, !sessionKey.isEmpty {
-                    DispatchQueue.main.sync {
-                        if let session = sessions.removeValue(forKey: sessionKey) {
-                            session.releaseHeld()
-                        }
-                    }
-                    continue
-                }
-                guard let rawDisplay = obj["display"] as? NSNumber else {
-                    continue
-                }
-                let payloadData: Data
-                if let b64 = obj["payloadB64"] as? String, let decoded = Data(base64Encoded: b64) {
-                    payloadData = decoded
-                } else if let payloadObj = obj["payload"],
-                          let jsonData = try? JSONSerialization.data(withJSONObject: payloadObj) {
-                    payloadData = jsonData
-                } else {
-                    continue
-                }
-                let displayID = CGDirectDisplayID(rawDisplay.uint32Value)
-                let sessionKey = (obj["session"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "display-\(displayID)"
-                DispatchQueue.main.sync {
-                    PlatformPower.wakeDisplay()
-                    let session = sessions[sessionKey] ?? {
-                        let created = PlatformInputSession(display: displayID)
-                        sessions[sessionKey] = created
-                        return created
-                    }()
-                    session.handleDirect(payloadData)
-                }
-            }
-        }
-        DispatchQueue.main.sync {
-            for session in sessions.values { session.releaseHeld() }
-            sessions.removeAll()
-        }
     }
 }

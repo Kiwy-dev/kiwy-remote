@@ -41,6 +41,7 @@ final class ShortcutSheet extends FrameLayout {
         sound=action("audio","Silenciar",this::toggleAudio);
         app.fill(actions,keyboard);actions.addView(new Space(app),dp(6),1);app.fill(actions,sound);
         app.add(panel,actions,0);
+        app.add(panel,action("send","Pasar datos",()->{collapse();app.transferMenu();}),6);
         if(viewer.mac){
             Button unlock=action("lock","Desbloquear Mac",()->{
                 collapse();
@@ -48,7 +49,7 @@ final class ShortcutSheet extends FrameLayout {
             });
             app.add(panel,unlock,6);
         }else if(!remoteUnlock && app.selected(false).stream().noneMatch(key->key.secure)){
-            app.add(panel,action("lock","Entrar con Windows App",()->{collapse();app.openWindows();}),6);
+            app.add(panel,action("lock","Entrar a Windows",()->{collapse();app.openWindows();}),6);
         }
         List<Shortcut> items=app.selected(viewer.mac);
         for(int i=0;i<items.size();i+=2){
@@ -90,9 +91,9 @@ final class ShortcutSheet extends FrameLayout {
         boolean rdp=!viewer.mac && !supportsSas && key.secure;
         TextView title=app.text(rdp?"Seguridad":key.title,13,Color.WHITE,true);title.setGravity(Gravity.CENTER);card.addView(title);
         if(!key.combo.isEmpty()){
-            TextView label=app.text(rdp?"Windows App":key.combo,11,0xffb7ced0,false);label.setGravity(Gravity.CENTER);card.addView(label);
+            TextView label=app.text(rdp?"Kiwy · Windows":key.combo,11,0xffb7ced0,false);label.setGravity(Gravity.CENTER);card.addView(label);
         }
-        card.setContentDescription(rdp?"Abrir Windows App":key.title+" "+key.combo);
+        card.setContentDescription(rdp?"Abrir Kiwy · Windows":key.title+" "+key.combo);
         card.setOnClickListener(v->{collapse();
             if(rdp)app.openWindows();
             else viewer.shortcut(key);

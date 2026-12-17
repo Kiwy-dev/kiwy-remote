@@ -61,6 +61,8 @@ final class Host {
         return new String(box.doFinal(Base64.decode(parts[1],Base64.NO_WRAP)),StandardCharsets.UTF_8);
     }
 
+    void forgetSaved(){prefs.edit().remove(origin).apply();}
+    boolean savedSession(){return cookie!=null && prefs.contains(origin);}
     void forget() { cookie=null; prefs.edit().remove(origin).apply(); }
     JSONObject get(String route)throws Exception { return call(route,"GET",null,null); }
     JSONObject post(String route,JSONObject body)throws Exception { return call(route,"POST",body,null); }
@@ -81,7 +83,7 @@ final class Host {
         conn.setConnectTimeout(10000);conn.setReadTimeout(30000);
         conn.setRequestProperty("Origin",origin);
         conn.setRequestProperty("Accept-Encoding","identity");
-        conn.setRequestProperty("User-Agent","KiwyAndroid/0.14");
+        conn.setRequestProperty("User-Agent","KiwyAndroid/0.18");
         if(cookie!=null)conn.setRequestProperty("Cookie",cookie);
         try{
             int code=conn.getResponseCode();
@@ -98,10 +100,11 @@ final class Host {
     private JSONObject call(String route,String method,JSONObject body,Uri upload)throws Exception {
         HttpsURLConnection conn = (HttpsURLConnection)new URL(origin+route).openConnection();
         conn.setInstanceFollowRedirects(false);
-        conn.setConnectTimeout(10000); conn.setReadTimeout(25000);
+        boolean pairing=route.equals("/kiwy/me") || route.equals("/kiwy/login");
+        conn.setConnectTimeout(pairing?7000:10000); conn.setReadTimeout(pairing?10000:25000);
         conn.setUseCaches(false); conn.setRequestMethod(method);
         conn.setRequestProperty("Origin",origin);
-        conn.setRequestProperty("User-Agent","KiwyAndroid/0.14");
+        conn.setRequestProperty("User-Agent","KiwyAndroid/0.18");
         if(cookie!=null) conn.setRequestProperty("Cookie",cookie);
         try {
             if (upload!=null) {
@@ -148,7 +151,10 @@ final class Host {
                 }
             }
             if(status==401){forget();throw new Expired();}
-            if(status==403 && route.startsWith("/kiwy/"))forget();
+            if(status==403 && route.startsWith("/kiwy/")){
+                forget();
+                throw new IOException("Sin permiso. En la computadora abre Compartir y autoriza este teléfono. Después toca Reintentar.");
+            }
             if(status>=200 && status<300 && route.equals("/kiwy/logout"))forget();
             if(status<200 || status>=300) {
                 String error="No se pudo conectar. Revisa Tailscale y Kiwy Remote en el equipo.";
@@ -177,7 +183,15 @@ final class Host {
                     throw new IOException("El anfitrión no confirmó tu sesión.");
                 forget();
                 cookie=raw.split(";",2)[0];
-                if(body.optBoolean("remember"))prefs.edit().putString(origin,protect(cookie,true)).apply();
+                if(body.optBoolean("remember")){
+                    try{
+                        String encrypted=protect(cookie,true);
+                        if(!prefs.edit().putString(origin,encrypted).commit())prefs.edit().remove(origin).apply();
+                    }catch(Exception unavailable){
+                        // Keep this session in memory only if Android Keystore is unavailable.
+                        prefs.edit().remove(origin).apply();
+                    }
+                }
             }
             return result;
         }finally{conn.disconnect();}

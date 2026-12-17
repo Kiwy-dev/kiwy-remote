@@ -4,6 +4,20 @@ import java.net.URI;
 import java.util.Locale;
 
 final class Address {
+    static boolean tailIP(byte[] ip){
+        if(ip.length==4)return ip[0]==100 && (ip[1]&192)==64 &&
+            !(ip[1]==100 && ip[2]==100 && ip[3]==100);
+        return ip.length==16 && (ip[0]&255)==0xfd && ip[1]==0x7a && ip[2]==0x11 &&
+            ip[3]==0x5c && (ip[4]&255)==0xa1 && (ip[5]&255)==0xe0;
+    }
+    static String fromReverse(String name){
+        if(name.endsWith("."))name=name.substring(0,name.length()-1);
+        if(!name.matches("[a-zA-Z0-9.-]+"))throw new IllegalArgumentException();
+        return normalize(name,null);
+    }
+    static boolean kiwyPortal(String page){
+        return page.contains("Kiwy Remote</title>") && page.contains("/equipos.js") && page.contains("/equipos.css");
+    }
     static String windowsName(String address) {
         return URI.create(normalize(address,null)).getHost();
     }

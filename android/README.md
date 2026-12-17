@@ -2,11 +2,29 @@
 
 Visor nativo para teléfonos ARM64 con Android 9 o posterior. La APK de prueba usa una firma local de desarrollo. La app abre el escritorio con WebRTC sin WebView y solicita la cámara solo al escanear un QR. No requiere permiso de micrófono ni de almacenamiento general.
 
+## Actualizaciones de Kiwy Remote Prueba
+
+Desde la 0.18.0, la APK publicada usa el identificador de la versión de prueba 0.17.0 (`dev.kiwy.remote.trial`). Conserva esa instalación. En **Configuración → Buscar actualizaciones** elige **Descargar** y confirma **Actualizar** en Android. La aplicación verifica el SHA-256 publicado en GitHub antes de abrir el instalador. Si Android solicita permiso para instalar desde esta fuente, puedes retirarlo al terminar.
+
+La versión anterior 0.14.0 (`dev.kiwy.remote`) usa otro paquete y firma. Puede coexistir con la edición de prueba, pero no comparte sesiones. La compilación local necesita el mismo certificado para actualizar una instalación previa.
+
+## Encontrar computadoras automáticamente
+
+Con Tailscale conectado abre **Kiwy Remote**. En **En tu red Tailscale** aparecen las computadoras que responden con el portal HTTPS de Kiwy. Toca **Abrir** para verificar el permiso de este teléfono. La búsqueda no inicia sesiones por su cuenta.
+
+La app escucha los cambios de red y repite la búsqueda cada 30 segundos mientras la lista está visible. Usa las rutas individuales de la VPN, MagicDNS y las direcciones conocidas. Si Android solo expone una ruta general, usa un QR o enlace la primera vez. Cuando la computadora está apagada, Kiwy está cerrado o el anfitrión bloquea el acceso, no se puede comprobar la instalación.
+
+### ¿Dónde encuentro mi MagicDNS?
+
+1. Entra en [Machines de Tailscale](https://login.tailscale.com/admin/machines) con la cuenta de tu red privada. Busca la computadora que quieres controlar y abre su ficha.
+2. Copia el nombre DNS completo que termina en **.ts.net**, por ejemplo **mi-pc.ejemplo.ts.net**. Si no puedes acceder a Machines, en Kiwy Remote de la computadora abre **Compartir → Copiar enlace**.
+3. En Android toca **Usar enlace en lugar del QR** y pega el nombre o enlace. También puedes abrir la guía desde **¿Dónde encuentro mi MagicDNS?** en la propia app. Si la red no tiene MagicDNS habilitado, consulta al administrador de Tailscale.
+
 ## Conectar
 
 1. En la Mac inicia Kiwy Remote, con Tailscale conectado. Activa Grabación de pantalla y Accesibilidad para el anfitrión instalado. Una firma local nueva puede requerir volver a autorizar la app.
 2. En **Kiwy Remote → Compartir esta Mac → Vincular dispositivo**, comprueba el nombre y la IP del teléfono de tu cuenta y autorízalo. El QR muestra la dirección privada de la Mac sin credenciales. Retira el acceso desde la misma sección.
-3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En Kiwy Remote toca **Escanear QR** y confirma la computadora. Puedes elegir **Usar enlace en lugar del QR** si no tienes la cámara disponible. Marca **Recordarme durante 30 días** si es tu teléfono y toca **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. El QR evita escribir el nombre de red y no contiene credenciales.
+3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En Kiwy Remote toca **Escanear QR**. Al verificar el permiso, la computadora se agrega automáticamente. **Recordar mi sesión en este teléfono** viene activado y permite recuperar la sesión al abrir la app mientras siga vigente el permiso. Si no quieres conservarla, desmarca la opción antes de escanear. Puedes elegir **Usar enlace en lugar del QR** si no tienes la cámara disponible. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. El QR evita escribir el nombre de red y no contiene credenciales.
 4. **Mis equipos** solo muestra los anfitriones que agregaste desde este teléfono y que siguen visibles para tu cuenta y red. El primer inicio de sesión agrega la Mac. Para agregar otro anfitrión, toca **Agregar** y escanea el QR o introduce su nombre corto en la misma red, su nombre MagicDNS completo o el enlace HTTPS. La app verifica el acceso antes de registrarlo. Usa **★** para ordenarlo como favorito. Un nombre DNS no autoriza el acceso. **⋯ → Quitar de mis equipos** borra la ficha y la cookie local. Puedes revocar una sesión o un dispositivo desde la Mac.
 5. **Conectar** abre video H.264 con un objetivo de 30 fps y recibe el audio del sistema por WebRTC cuando el anfitrión lo proporciona. La velocidad real varía con el equipo, el movimiento y la red. Al salir se desconecta el video. La Mac debe permanecer despierta. **Cerrar sesión** invalida el acceso guardado para ese inicio de sesión.
 

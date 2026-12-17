@@ -12,9 +12,10 @@ function Invoke-Checked {
     if($LASTEXITCODE -ne 0){ throw "Falló $Command" }
 }
 & "$root/tailrtc/scripts/build_mbedtls_min.ps1" -Architecture x64
-Invoke-Checked cmake -S $PSScriptRoot -B $build -A x64 '-DTAILREMOTE_VERSION=0.5.0'
-Invoke-Checked cmake --build $build --config Release --target KiwyHost kiwy-pair-test --parallel 3
+Invoke-Checked cmake -S $PSScriptRoot -B $build -A x64 '-DTAILREMOTE_VERSION=0.6.0'
+Invoke-Checked cmake --build $build --config Release --target KiwyHost kiwy-pair-test kiwy-exchange-test --parallel 3
 Invoke-Checked "$build/Release/kiwy-pair-test.exe"
+Invoke-Checked "$build/Release/kiwy-exchange-test.exe"
 Invoke-Checked dotnet run --project "$PSScriptRoot/Checks" --configuration Release
 Invoke-Checked dotnet restore "$PSScriptRoot/KiwyRemote" --locked-mode -r win-x64
 Invoke-Checked dotnet publish "$PSScriptRoot/KiwyRemote" --configuration Release -r win-x64 --no-restore --self-contained true -o $out
@@ -28,7 +29,7 @@ Get-ChildItem "$root/web" -File | Where-Object Extension -in '.css','.js','.html
 foreach($file in 'Web/index.html','Web/equipos.html','Web/app.js','KiwyHost.exe','KiwyRemote.exe','WebView2Loader.dll'){
     if(!(Test-Path "$out/$file")){throw "Falta $file"}
 }
-$check=Start-Process "$out/KiwyRemote.exe" -PassThru
+$check=Start-Process "$out/KiwyRemote.exe" -WindowStyle Hidden -PassThru
 try {
     Start-Sleep -Seconds 5
     $check.Refresh()

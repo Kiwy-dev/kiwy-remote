@@ -536,7 +536,7 @@ export function installClipboard({ getCurrent, getHostName, showTransferToast, h
           document.body.append(link);
           link.click();
           link.remove();
-          hideTransferToast();
+          showTransferToast('Recibiendo archivo…', { autoHideMs: 2500 });
         },
         autoHideMs: 12000,
       });

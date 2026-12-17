@@ -11,6 +11,8 @@ int main(){
     if(!pair.accepts("desktop","phone") || !pair.accepts("desktop","mac") ||
        pair.accepts("desktop","other") || pair.accepts("other","phone")) return 2;
     if(pair.lookup("desktop","phone",now+800) || pair.lookup("desktop","mac")->persistent()) return 3;
+    if(!pair.add("laptop files"+expires,now) || !pair.lookup("desktop","laptop")->filesOnly() ||
+       pair.lookup("desktop","laptop")->persistent() || pair.lookup("desktop","mac")->filesOnly())return 15;
     for(auto bad:{"desktop -","phone -","other 12345678123456781234567812345678","p ../bad","bad id -","missing"})
         if(pair.add(bad+expires,now)) return 4;
     if(pair.add("expired - 1",now) || pair.add("forever - 9999999999",now)) return 5;

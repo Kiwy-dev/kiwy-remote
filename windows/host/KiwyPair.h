@@ -9,7 +9,8 @@ namespace tv {
 struct KiwyGrant {
     std::string peer, generation;
     int64_t until = 0;
-    bool persistent() const { return generation != "-"; }
+    bool filesOnly() const { return generation=="files"; }
+    bool persistent() const { return generation != "-" && !filesOnly(); }
 };
 
 // The parent passes only the grants explicitly selected for this sharing run.

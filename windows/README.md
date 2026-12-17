@@ -1,4 +1,4 @@
-# Kiwy Remote para Windows x64 · 0.5.0
+# Kiwy Remote para Windows x64 · 0.6.0
 
 En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyRemote-Setup-x64.exe** y cierra la versión anterior. El instalador funciona por usuario. La alternativa portátil está dentro del ZIP. Instala Tailscale y Microsoft Edge WebView2 Runtime. Para compartir, habilita MagicDNS y HTTPS en tu red de Tailscale.
 

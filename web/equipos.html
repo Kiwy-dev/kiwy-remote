@@ -27,6 +27,13 @@
 <button id="refresh">↻ Actualizar</button></header>
 <div class="share" id="share" hidden><div><b id="hostname"></b><p id="accessHint"></p></div>
 <button id="copy">Copiar enlace</button></div>
+<section id="exchange" hidden>
+<h2>Carpeta compartida</h2>
+<p>Solo puedes agregar y descargar archivos de esta carpeta. No tienes acceso al escritorio.</p>
+<input type="file" id="sendFile" multiple hidden>
+<button id="chooseFile">Enviar archivos</button> <button id="reloadFolder">Ver cambios</button>
+<div id="folderItems"></div>
+</section>
 <div class="filters"><div id="tabs"><button data-tab="all" aria-pressed="true">Todos</button><button data-tab="star" aria-pressed="false">★ Favoritos</button><button data-tab="shared" aria-pressed="false">Compartidos</button></div>
 <input type="search" id="search" placeholder="Buscar equipo o IP" aria-label="Buscar equipo o IP"></div>
 <div id="devices"></div>

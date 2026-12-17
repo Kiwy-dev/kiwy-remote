@@ -80,8 +80,53 @@ function showDevices() {
     list.append(row);
   }
 }
+let folderEpoch=0, uploading=false;
+async function showFolder() {
+  const epoch=++folderEpoch;
+  try {
+    const res=await fetch('/api/exchange',{cache:'no-store'});
+    if (!res.ok) throw Error('No se pudo abrir la carpeta. Comprueba el permiso.');
+    const {files}=await res.json();
+    if (epoch!==folderEpoch || !state?.filesOnly) return;
+    const list=byId('folderItems');
+    list.replaceChildren();
+    if (!files.length) list.append(create('p','empty','Aún no hay archivos. Envía el primero.'));
+    for (const file of files) {
+      const row=create('article','row');
+      const link=create('a','link','Descargar');
+      link.href='/api/exchange/file?name='+encodeURIComponent(file.name);
+      link.download=file.name;
+      link.onclick=()=>notice('Recibiendo archivo · '+file.name);
+      row.append(create('div','details',file.name+' · '+file.size.toLocaleString()+' bytes'),link);
+      list.append(row);
+    }
+  } catch(e) { if(epoch===folderEpoch) notice(e.message,true); }
+}
+byId('reloadFolder').onclick=showFolder;
+byId('chooseFile').onclick=()=>byId('sendFile').click();
+byId('sendFile').onchange=async e=>{
+  const files=Array.from(e.target.files);
+  e.target.value='';
+  if(!files.length || uploading)return;
+  uploading=byId('chooseFile').disabled=true;
+  try {
+    for(const file of files){
+      notice('Enviando archivo · '+file.name);
+      const res=await fetch('/api/exchange/file?name='+encodeURIComponent(file.name),{
+        method:'POST',body:file,headers:{'Content-Type':'application/octet-stream'}});
+      if(!res.ok || (await res.json()).size!==file.size)
+        throw Error('No se pudo enviar '+file.name+'. Revisa el nombre, el permiso y si ya existe.');
+    }
+    notice('Archivos enviados · '+files.length);
+  }catch(e){notice(e.message,true);}
+  finally{uploading=byId('chooseFile').disabled=false;await showFolder();}
+};
 function showDashboard() {
   const logged = !!state?.authenticated;
+  if(state?.filesOnly){
+    byId('remember').checked=false;
+    byId('remember').parentElement.hidden=true;
+  }
   if (state?.temporaryHost) {
     byId('remember').parentElement.lastChild.textContent = ' Recordar mientras Windows siga compartiendo (máximo 30 días)';
   }
@@ -100,7 +145,9 @@ function showDashboard() {
     : state.local ? 'Autoriza abajo los equipos que podrán entrar con tu cuenta.' : 'El enlace solo funciona desde equipos autorizados.';
   byId('copy').hidden = !state.url;
   byId('share').hidden = false;
-  showDevices();
+  byId('exchange').hidden=!state.filesOnly;
+  byId('devices').hidden=document.querySelector('.filters').hidden=!!state.filesOnly;
+  if(state.filesOnly)showFolder();else showDevices();
   const sessions = byId('sessions'); sessions.replaceChildren();
   for (const s of state.sessions) {
     const row = create('div','row');
@@ -119,7 +166,7 @@ function showDashboard() {
     : 'La computadora anfitriona administra los permisos de acceso.';
 }
 async function request(action='me', data={}) {
-  if (busy) return;
+  if (busy || uploading) return;
   busy = true;
   notice();
   byId('login').disabled = true;
@@ -132,7 +179,7 @@ async function request(action='me', data={}) {
       throw new Error(result.error || 'No se pudo completar la solicitud.');
     }
     state = result;
-    if (action==='login' && state.authenticated && wantViewer && !state.local) {
+    if (action==='login' && state.authenticated && !state.filesOnly && wantViewer && !state.local) {
       location.replace('/conectar'); return;
     }
     if (action==='logout') byId('remember').checked=false;

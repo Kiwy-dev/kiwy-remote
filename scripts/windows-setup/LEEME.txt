@@ -1,4 +1,4 @@
-Kiwy Remote para Windows x64 · 0.5.0 preliminar
+Kiwy Remote para Windows x64 · 0.6.0 preliminar
 
 Extrae todo el ZIP y abre Instalar.exe o Portatil\KiwyRemote.exe.
 Usa Tailscale y Microsoft Edge WebView2 Runtime. Comprueba SHA256SUMS.txt.

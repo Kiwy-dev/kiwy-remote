@@ -270,5 +270,7 @@ if(TAILREMOTE_BUILD_TESTS)
   endif()
 endif()
 
+add_executable(kiwy-exchange-test EXCLUDE_FROM_ALL tests/test_exchange.cpp)
+target_link_libraries(kiwy-exchange-test PRIVATE host comctl32 d2d1 dwrite uiautomationcore)
 add_executable(kiwy-pair-test EXCLUDE_FROM_ALL tests/test_kiwy_pair.cpp)
 target_link_libraries(kiwy-pair-test PRIVATE crypt32)

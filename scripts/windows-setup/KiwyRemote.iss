@@ -2,12 +2,12 @@
 [Setup]
 AppId=KiwyRemote.Windows
 AppName={#AppName}
-AppVersion=0.5.0
-AppVerName={#AppName} 0.5.0 (preview)
+AppVersion=0.6.0
+AppVerName={#AppName} 0.6.0 (preview)
 AppPublisher=Kiwy-dev
 AppPublisherURL=https://github.com/Kiwy-dev/kiwy-remote
 AppSupportURL=https://github.com/Kiwy-dev/kiwy-remote/issues
-VersionInfoVersion=0.5.0.0
+VersionInfoVersion=0.6.0.0
 DefaultDirName={localappdata}\Programs\Kiwy Remote
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -44,7 +44,7 @@ Name: "{userprograms}\Kiwy Remote\{cm:UninstallProgram,Kiwy Remote}"; Filename: 
 Name: "{userdesktop}\Kiwy Remote"; Filename: "{app}\KiwyRemote.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\KiwyRemote.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Kiwy Remote}"; Flags: nowait postinstall skipifsilent unchecked
+Filename: "{app}\KiwyRemote.exe"; WorkingDir: "{app}"; Description: "{cm:LaunchProgram,Kiwy Remote}"; Flags: nowait postinstall skipifsilent
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Kiwy Remote"; Flags: uninsdeletevalue

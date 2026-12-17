@@ -1,6 +1,7 @@
 #include <winsock2.h>
 #include "HostInternal.h"
 #include "WinFs.h"
+#include "Exchange.h"
 #include "KiwyStore.h"
 #include <map>
 #include <iphlpapi.h>
@@ -156,7 +157,7 @@ bool isLoopbackPeerSystemTailscaled(int clientPort, int serverPort) {
 }
 
 bool checkBodyLimit(const Req& r, Res& res) {
-    if (r.method == "GET" || r.method == "HEAD" || r.path == "/api/files/upload") return true;
+    if (r.method == "GET" || r.method == "HEAD" || r.path == "/api/files/upload" || (r.method=="POST" && r.path=="/api/exchange/file")) return true;
     if (r.has_header("Transfer-Encoding") && !trim(r.get_header_value("Transfer-Encoding")).empty()) {
         replyError(res, "Chunked transfer encoding is not supported on this endpoint", 411);
         return false;
@@ -228,6 +229,7 @@ std::function<bool(const std::string&)> registerTailnetAuth(http::Server& server
         return nullptr;
     };
     if(pair){
+        exchangeRoutes(server);
         for(const auto& g:pair->grants) (*accounts)[g.peer].load(*pair,g);
         auto directory=[&,pair,accounts,grantFor](const Req& r, Res& res){
             std::vector<std::shared_ptr<Session>> ended;
@@ -279,10 +281,10 @@ std::function<bool(const std::string&)> registerTailnetAuth(http::Server& server
             }
             auto doc=MutJsonDoc::object();
             auto root=doc.root();
-            root.set("authenticated",valid).set("local",false).set("temporaryHost",!grant->persistent());
+            root.set("filesOnly",grant->filesOnly()).set("authenticated",valid).set("local",false).set("temporaryHost",!grant->persistent());
             if(valid){
                 auto url="https://"+net.authority;
-                if(pair->windowsCertificate.size()==64)
+                if(!grant->filesOnly() && pair->windowsCertificate.size()==64)
                     root.set("windowsCertificate",pair->windowsCertificate);
                 root.set("login",state.login).set("name",state.login).set("tailnet",net.network).set("url",url);
                 root.addArr("devices").pushObj().set("id",net.selfID).set("name",net.selfName)
@@ -346,6 +348,13 @@ std::function<bool(const std::string&)> registerTailnetAuth(http::Server& server
             std::lock_guard lock(mutex);
             auto grant=grantFor(r);
             if(!grant){replyError(res,"Permiso vencido",403);return http::Server::HandlerResponse::Handled;}
+            bool exchange=r.path=="/api/exchange" || r.path=="/api/exchange/file";
+            if(grant->filesOnly() && !publicPage && !login && !exchange && r.path!="/kiwy/logout"){
+                replyError(res,"Solo carpeta",403);return http::Server::HandlerResponse::Handled;
+            }
+            if(exchange && !grant->filesOnly()){
+                replyError(res,"Se requiere permiso de carpeta",403);return http::Server::HandlerResponse::Handled;
+            }
             if(!publicPage && !login && !accounts->at(grant->peer).authenticated(r)){
                 if(r.method=="GET" && (r.path=="/conectar" || r.path.starts_with("/display/"))){
                     res.status=302;res.set_header("Location","/equipos");

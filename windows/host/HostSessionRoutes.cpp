@@ -1,5 +1,6 @@
 #include "transfer/DropTargetProbe.h"
 #include "HostInternal.h"
+#include "Exchange.h"
 #include "Service.h"
 #include "WinFs.h"
 #include <objbase.h>
@@ -465,6 +466,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         } folderLeaseGuard{&transfer, upload.folderLeaseKey};
         uint64_t bytes = 0;
         bool writeOk = true;
+        transferStarted(false);
         bool ok = reader([&](const char* data, size_t len) {
             http::globalTransferPacer().pace(len, res.stopFlag);
             if (res.stopFlag && res.stopFlag->load(std::memory_order_relaxed)) {
@@ -510,6 +512,7 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         if (!entry) return replyError(res, "File is no longer available.", 404);
         if (!res.file(entry->path, "application/octet-stream"))
             return replyError(res, "File is no longer available.", 404);
+        transferStarted(true);
         std::string ascii, encoded;
         for (unsigned char c : entry->name) {
             ascii.push_back((c >= 32 && c < 127 && c != '"' && c != '\\') ? static_cast<char>(c) : '_');

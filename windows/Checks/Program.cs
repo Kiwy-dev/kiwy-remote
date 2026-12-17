@@ -16,6 +16,8 @@ Console.WriteLine("Windows private address checks passed");
 long now=1900000000;
 var trusted=Grant.Create("pc","phone","POCO",true,now);
 var once=Grant.Create("pc","mac","Mac",false,now);
+var folder=once with{FilesOnly=true};
+if(folder.Remember || !folder.Line.StartsWith("mac files ") || !folder.Valid("pc",now))throw new Exception("Folder scope");
 if(!trusted.Remember || once.Remember || trusted.Generation==Grant.Create("pc","phone","POCO",true,now).Generation)
     throw new Exception("Grant lifetime or reuse");
 if(trusted.Valid("other",now) || trusted.Valid("pc",now+30*86400) ||

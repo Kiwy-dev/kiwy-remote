@@ -83,7 +83,7 @@ final class Host {
         conn.setConnectTimeout(10000);conn.setReadTimeout(30000);
         conn.setRequestProperty("Origin",origin);
         conn.setRequestProperty("Accept-Encoding","identity");
-        conn.setRequestProperty("User-Agent","KiwyAndroid/0.18");
+        conn.setRequestProperty("User-Agent","KiwyAndroid/0.19");
         if(cookie!=null)conn.setRequestProperty("Cookie",cookie);
         try{
             int code=conn.getResponseCode();
@@ -104,7 +104,7 @@ final class Host {
         conn.setConnectTimeout(pairing?7000:10000); conn.setReadTimeout(pairing?10000:25000);
         conn.setUseCaches(false); conn.setRequestMethod(method);
         conn.setRequestProperty("Origin",origin);
-        conn.setRequestProperty("User-Agent","KiwyAndroid/0.18");
+        conn.setRequestProperty("User-Agent","KiwyAndroid/0.19");
         if(cookie!=null) conn.setRequestProperty("Cookie",cookie);
         try {
             if (upload!=null) {

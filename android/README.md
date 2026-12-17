@@ -59,7 +59,7 @@ La app mantiene las proporciones del escritorio y consulta el decodificador H.26
 
 ## Cursor
 
-En **Configuración → Cursor** toca Dardo, Pluma o Aero para previsualizar el clic y guardar tu elección en el teléfono. Dardo viene seleccionado. El cambio se aplica al abrir el escritorio. Las animaciones distinguen clic, clic derecho, inicio de arrastre y suelta. La punta permanece en las coordenadas del mouse. La app respeta la desactivación de animaciones de Android.
+En **Configuración → Cursor** toca Menta, Clásico u Órbita para previsualizar el clic y guardar tu elección en el teléfono. Menta viene seleccionado. El cambio se aplica al abrir el escritorio. Las animaciones distinguen clic, clic derecho, inicio de arrastre y suelta. El clic coincide con la punta de la flecha o el centro de Órbita. Un detalle naranja indica el arrastre. La app respeta la desactivación de animaciones de Android.
 
 Los trazos y tiempos se generaron con Gemini y se adaptaron a Canvas en `PointerDesign.java` y `PointerMotion.java`. El teléfono dibuja el cursor localmente sin conectarse a Gemini ni necesitar credenciales.
 

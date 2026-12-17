@@ -610,7 +610,7 @@ public final class MainActivity extends Activity {
     private void cursorSettings(){
         LinearLayout panel=card();
         add(panel,text("Cursor",18,ink,true),0);
-        add(panel,text("Toca un diseño para elegirlo y probar el clic.",14,muted,false),3);
+        add(panel,text("Toca para elegir y probar. Al arrastrar, el cursor se marca en naranja.",14,muted,false),3);
         LinearLayout options=stack(true);
         add(panel,options,12);
         LinearLayout[] tiles=new LinearLayout[PointerDesign.LABELS.length];
@@ -624,7 +624,7 @@ public final class MainActivity extends Activity {
             tile.addView(demo,-1,dp(52));
             TextView label=text(PointerDesign.LABELS[i],14,green,true);
             label.setGravity(Gravity.CENTER);add(tile,label,0);
-            tile.setContentDescription(PointerDesign.LABELS[i]);
+            tile.setContentDescription(PointerDesign.LABELS[i]+(style==2?", clic en el centro":", clic en la punta"));
             tile.setOnClickListener(v->{
                 prefs.edit().putInt("pointer.style",style).apply();
                 showCursorSelection(tiles);demo.click(false);

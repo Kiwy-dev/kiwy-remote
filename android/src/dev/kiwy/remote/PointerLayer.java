@@ -59,17 +59,23 @@ final class PointerLayer extends View {
     @Override protected void onDraw(Canvas canvas){
         if(!ready && !preview)return;
         float d=getResources().getDisplayMetrics().density;
-        float cx=preview?getWidth()*.5f-11*d:Math.max(0,Math.min(getWidth()-1,x));
-        float cy=preview?getHeight()*.5f-13*d:Math.max(0,Math.min(getHeight()-1,y));
+        float cx=preview?getWidth()*.5f-art.centerX*d:Math.max(0,Math.min(getWidth()-1,x));
+        float cy=preview?getHeight()*.5f-art.centerY*d:Math.max(0,Math.min(getHeight()-1,y));
         canvas.save();canvas.translate(cx,cy);
-        canvas.scale(!preview && cx>getWidth()-29*d?-d:d,!preview && cy>getHeight()-33*d?-d:d);
-        canvas.rotate(pose[2]);canvas.scale(pose[0],pose[1]);
+        boolean flip=!preview && !art.radial;
+        canvas.scale(flip && cx>getWidth()-29*d?-d:d,flip && cy>getHeight()-33*d?-d:d);
+        if(art.radial){
+            float size=1-.16f*pose[3];
+            canvas.scale(size,size);
+        }else{
+            canvas.rotate(pose[2]);canvas.scale(pose[0],pose[1]);
+        }
         paint.setStyle(Paint.Style.STROKE);
-        outline(canvas,0xfff4ffff,4.5f);outline(canvas,0xff071927,3.2f);
+        outline(canvas,0xfff8fafc,art.radial?3.4f:4.2f);
+        outline(canvas,0xff0b192b,art.radial?2:2.8f);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(art.base);canvas.drawPath(art.body,paint);
-        paint.setColor(art.accent);canvas.drawPath(art.fold,paint);
-        paint.setColor(art.shine);canvas.drawPath(art.glint,paint);
+        paint.setColor(dragging?0xffffac38:art.accent);canvas.drawPath(art.detail,paint);
         if(pose[3]>0){
             paint.setColor(Color.WHITE);paint.setAlpha(Math.min(180,Math.round(155*pose[3])));
             canvas.drawPath(art.body,paint);

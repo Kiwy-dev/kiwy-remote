@@ -444,10 +444,14 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(startQuick){
             startQuick=false;
             quick.start(getIntent().getStringExtra("origin"),getIntent().getStringExtra("dial"));
-        }
+        }else if(quick!=null)quick.resume();
         if(link!=null)link.checkExpiry();
     }
-    @Override protected void onPause(){active=false;super.onPause();}
+    @Override protected void onPause(){
+        active=false;
+        if(quick!=null)quick.pause();
+        super.onPause();
+    }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
         if(!focus && viewer!=null)viewer.release();

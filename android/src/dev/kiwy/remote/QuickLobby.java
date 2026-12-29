@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.widget.EditText;
 import org.json.JSONObject;
 import static dev.kiwy.remote.PairAPI.json;
@@ -15,6 +16,8 @@ final class QuickLobby {
     private final DirectActivity app;
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable timedOut=()->abort("Se agotó el tiempo de conexión. Inténtalo de nuevo.");
+    private final QuickPause paused=new QuickPause();
+    private final Runnable pauseExpired=()->abort("Se interrumpió la conexión. Mantén Kiwy en pantalla y vuelve a intentarlo.");
     private State state=State.OFF;
     private String origin,name,number,rid,target;
     private QuickProfile peer;
@@ -29,6 +32,20 @@ final class QuickLobby {
     }
     void ui(Runnable work){main.post(work);}
     private void waitFor(long ms){main.removeCallbacks(timedOut);main.postDelayed(timedOut,ms);}
+    void pause(){
+        if(!listening())return;
+        paused.begin(SystemClock.elapsedRealtime());
+        main.postDelayed(pauseExpired,QuickPause.GRACE_MS);
+    }
+    private void defer(Runnable work){
+        if(!paused.defer(SystemClock.elapsedRealtime(),work))pauseExpired.run();
+    }
+    void resume(){
+        main.removeCallbacks(pauseExpired);
+        if(!listening() || !app.active || app.isFinishing()){paused.clear();return;}
+        if(!stillAuthorized())return;
+        if(!paused.resume(SystemClock.elapsedRealtime()))pauseExpired.run();
+    }
     // Launched only from the internal, explicit Activate / Connect actions in MainActivity.
     void start(String requestedOrigin,String dial){
         try{
@@ -94,6 +111,15 @@ final class QuickLobby {
             !app.getSystemService(android.app.KeyguardManager.class).isDeviceLocked() &&
             app.getSystemService(android.os.PowerManager.class).isInteractive();
     }
+    private boolean stillAuthorized(){
+        if(!autoAccepted)return true;
+        try{
+            if(visible() && store.decision(peer,number,localTag,true,true)==QuickTrust.Decision.ACCEPT)return true;
+        }catch(IllegalStateException unreadable){
+            abort("No se pudo verificar la identidad guardada.");return false;
+        }
+        abort("Se canceló la aceptación automática.");return false;
+    }
     private void rejectIdentity(){
         store.invalidate(peer);
         String request=rid;rid=null;
@@ -144,7 +170,16 @@ final class QuickLobby {
         }
     }
     void message(QuickSocket source,JSONObject event){
-        if(source!=socket || state==State.OPEN || !app.active)return;
+        if(source!=socket || !listening())return;
+        String t=event.optString("t");
+        // A cancellation must win over a deferred answer or channel opening.
+        if(!app.active && !"error".equals(t) && !("end".equals(t) && event.optString("rid").equals(rid))){
+            defer(()->receive(source,event,false));return;
+        }
+        receive(source,event,app.active);
+    }
+    private void receive(QuickSocket source,JSONObject event,boolean live){
+        if(source!=socket || !listening() || app.isFinishing())return;
         String t=event.optString("t"),request=event.optString("rid");
         try{
             if("error".equals(t)){abort(error(event.optString("reason")));return;}
@@ -167,7 +202,8 @@ final class QuickLobby {
                 try{store.check(peer);}catch(IllegalStateException changed){rejectIdentity();return;}
                 QuickTrust.Decision choice=store.decision(peer,number,localTag,automaticHost,state==State.IDLE);
                 if(choice==QuickTrust.Decision.REJECT){rejectIdentity();return;}
-                if(choice==QuickTrust.Decision.ACCEPT && visible()){
+                // A call received during a pause always needs explicit confirmation.
+                if(live && choice==QuickTrust.Decision.ACCEPT && visible()){
                     autoAccepted=true;state=State.ACCEPTING;
                     app.autoIndicator("Llamada automática · "+peer.title()+" · "+QuickProfile.group(peer.id));
                     app.page("Aceptando equipo de confianza");
@@ -198,9 +234,7 @@ final class QuickLobby {
                 return;
             }
             if("accepted".equals(t) && (automaticHost?state==State.ACCEPTING:state==State.CALLING)){
-                if(autoAccepted && (!visible() || store.decision(peer,number,localTag,true,true)!=QuickTrust.Decision.ACCEPT)){
-                    abort("Se canceló la aceptación automática.");return;
-                }
+                if(!stillAuthorized())return;
                 main.removeCallbacks(timedOut);waitFor(120000);
                 if(automaticHost){state=State.NEGOTIATING;app.begin(true,null);}
                 else{state=State.WAIT_OFFER;app.page("Conectando con "+peer.title()+"…");}
@@ -216,10 +250,12 @@ final class QuickLobby {
         catch(Exception malformed){abort("La identidad o respuesta del servidor no es válida.");}
     }
     void signal(String code,boolean invitation){
+        if(!app.active){defer(()->signal(code,invitation));return;}
         if(state!=State.NEGOTIATING || offered || invitation!=automaticHost){abort("Solicitud no válida.");return;}
         offered=true;send(json("t",invitation?"offer":"answer","rid",rid,"code",code));
     }
     void open(){
+        if(!app.active){defer(this::open);return;}
         if(state!=State.NEGOTIATING || !offered || (automaticHost && !applied)){abort("Solicitud no autorizada.");return;}
         state=State.OPEN;main.removeCallbacks(timedOut);
         QuickSocket old=socket;socket=null;
@@ -244,6 +280,7 @@ final class QuickLobby {
     boolean listening(){return state!=State.OFF && state!=State.OPEN;}
     void abort(String reason){app.end(reason);}
     void close(){
+        paused.clear();
         main.removeCallbacksAndMessages(null);
         if(socket!=null){
             QuickSocket old=socket;socket=null;

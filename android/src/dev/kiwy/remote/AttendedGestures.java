@@ -39,6 +39,7 @@ public final class AttendedGestures extends AccessibilityService {
     static void apply(ShareSession source,byte[] packet,int width,int height){
         AttendedGestures s=service;
         if(s==null || source!=ShareSession.current || !source.control || !source.connected || !source.sharing)return;
+        if(s.decoder.canSkip(packet,SystemClock.elapsedRealtime()-s.last<TouchCommand.MIN_INTERVAL_MS))return;
         String app=s.foreground;
         // Both installed editions can grant access. Neither may accept a remote gesture.
         if(app.isEmpty() || app.equals(s.getPackageName()) || app.equals("dev.kiwy.remote") ||
@@ -50,7 +51,7 @@ public final class AttendedGestures extends AccessibilityService {
             !s.getSystemService(PowerManager.class).isInteractive()){s.decoder.reset();return;}
         long now=SystemClock.elapsedRealtime();
         TouchCommand g=s.decoder.read(packet,now);
-        if(g==null || now-s.last<100)return;
+        if(g==null || now-s.last<TouchCommand.MIN_INTERVAL_MS)return;
         // Exclude notification shade and navigation edges, including the full swipe path.
         if(Math.min(g.fromY,g.toY)<0.065f || Math.max(g.fromY,g.toY)>0.935f ||
            Math.min(g.fromX,g.toX)<0.025f || Math.max(g.fromX,g.toX)>0.975f)return;

@@ -32,7 +32,7 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
     private PeerConnection pc;
     private VideoTrack video;
     private Consumer<String> answer;
-    private boolean localSet,closed,rendered;
+    private boolean localSet,closed,rendered,direct;
     private final Runnable gatherTimeout=()->fail("No se completó la búsqueda de conexión en 15 segundos.");
     private final Runnable videoTimeout=()->fail("No se recibió video. Vuelve a vincular los equipos.");
     private final Runnable lostTimeout=()->fail("Se perdió la conexión de asistencia.");
@@ -92,12 +92,8 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
         return result;
     }
     void receiveDirect(String sdp,JSONArray ice,Consumer<String> sendAnswer){
-        receive(sdp,ice,sendAnswer);
-        if(!closed)main.postDelayed(()->{
-            if(closed || answer==null || !localSet)return;
-            SessionDescription current=pc.getLocalDescription();
-            if(current!=null && DirectCode.usableSnapshot(current.description))sendWhenComplete(true);
-        },DirectCode.GATHER_BUDGET_MS);
+        if(closed || pc!=null)return;
+        direct=true;receive(sdp,ice,sendAnswer);
     }
     void receive(String sdp,JSONArray ice,Consumer<String> sendAnswer){
         if(closed || pc!=null)return;
@@ -125,7 +121,11 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
         pc.createAnswer(new SDP(){
             public void onCreateSuccess(SessionDescription description){
                 ui(()->pc.setLocalDescription(new SDP(){
-                    public void onSetSuccess(){ui(()->{localSet=true;sendWhenComplete();});}
+                    public void onSetSuccess(){ui(()->{
+                        localSet=true;sendWhenComplete();
+                        if(direct && !closed && answer!=null)
+                            DirectGather.watch(main,pc,()->!closed && answer!=null,()->sendWhenComplete(true));
+                    });}
                 },description));
             }
         },new MediaConstraints());

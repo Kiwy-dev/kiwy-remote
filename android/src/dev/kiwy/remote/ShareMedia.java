@@ -70,15 +70,15 @@ final class ShareMedia implements PeerConnection.Observer,DataChannel.Observer {
             if(channel==null){fail();return;}
             channel.registerObserver(this);
         }
-        if(owner.isDirect())main.postDelayed(()->{
-            if(closing || offered || !local || ShareSession.current!=owner)return;
-            SessionDescription current=pc.getLocalDescription();
-            if(current!=null && DirectCode.usableSnapshot(current.description))sendOffer(true);
-        },DirectCode.GATHER_BUDGET_MS);
         pc.createOffer(new SDP(){
             public void onCreateSuccess(SessionDescription desc){
                 ui(()->pc.setLocalDescription(new SDP(){
-                    public void onSetSuccess(){ui(()->{local=true;sendOffer();});}
+                    public void onSetSuccess(){ui(()->{
+                        local=true;sendOffer();
+                        if(owner.isDirect() && !closing && !offered)
+                            DirectGather.watch(main,pc,()->!closing && !offered && ShareSession.current==owner,
+                                               ()->sendOffer(true));
+                    });}
                 },desc));
             }
         },new MediaConstraints());

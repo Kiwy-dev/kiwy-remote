@@ -58,13 +58,6 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
             pc=factory.createPeerConnection(cfg,this);
             if(pc==null){fail("No se pudo iniciar WebRTC.");return;}
             pc.setAudioPlayout(false);pc.setAudioRecording(false);
-            if(stun)main.postDelayed(()->{
-                if(closed || exported || !localSet)return;
-                SessionDescription current=pc.getLocalDescription();
-                if(current!=null && DirectCode.usableSnapshot(current.description)){
-                    snapshot=true;publish();
-                }
-            },DirectCode.GATHER_BUDGET_MS);
             main.postDelayed(gatherTimeout,20000);
             if(host){
                 DataChannel.Init init=new DataChannel.Init();init.ordered=true;
@@ -104,7 +97,12 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     private final class Local extends SDP {
         public void onCreateSuccess(SessionDescription s){
             ui(()->pc.setLocalDescription(new SDP(){
-                public void onSetSuccess(){ui(()->{localSet=true;publish();});}
+                public void onSetSuccess(){ui(()->{
+                    localSet=true;publish();
+                    if(stun && !closed && !exported)DirectGather.watch(main,pc,()->!closed && !exported,()->{
+                        snapshot=true;publish();
+                    });
+                });}
             },s));
         }
     }

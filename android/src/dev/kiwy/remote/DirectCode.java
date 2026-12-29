@@ -16,14 +16,21 @@ import java.util.zip.Inflater;
 final class DirectCode {
     // One stalled interface must not discard routes discovered on another.
     // Export a single snapshot. There is no service to deliver late candidates.
-    static final int GATHER_BUDGET_MS=12000;
-    static boolean usableSnapshot(String sdp){
+    static final int PUBLIC_PROBE_MS=500, GATHER_BUDGET_MS=5000;
+    static boolean usableSnapshot(String sdp,boolean allowLocal){
         if(sdp==null || sdp.length()>65536)return false;
         boolean found=false;
-        for(String line:sdp.split("\r?\n")){
+        for(String line:sdp.split("\\r?\\n")){
             if(!line.startsWith("a=candidate:"))continue;
-            if(line.contains(" typ relay"))return false;
-            if(line.contains(" typ srflx") || line.contains(" typ host"))found=true;
+            String[] fields=line.toLowerCase(Locale.ROOT).split("\\s+");
+            if(fields.length<8 || !"typ".equals(fields[6]) || "relay".equals(fields[7]))return false;
+            if(!"1".equals(fields[1]) || !"udp".equals(fields[2]) ||
+               "0.0.0.0".equals(fields[4]) || "::".equals(fields[4]))continue;
+            try{
+                int port=Integer.parseInt(fields[5]);
+                if(port<1 || port>65535)continue;
+            }catch(NumberFormatException bad){continue;}
+            if("srflx".equals(fields[7]) || allowLocal && "host".equals(fields[7]))found=true;
         }
         return found;
     }

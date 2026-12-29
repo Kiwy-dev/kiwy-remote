@@ -7,7 +7,15 @@ int main(){
     wchar_t temp[MAX_PATH]{},root[MAX_PATH]{};
     if(!GetTempPathW(MAX_PATH,temp) || !GetTempFileNameW(temp,L"kwe",0,root) ||
        !DeleteFileW(root) || !CreateDirectoryW(root,nullptr))return 1;
-    SetEnvironmentVariableW(L"KIWY_EXCHANGE",root);
+    // GetTempPathW may contain a short (8.3) alias. Use the actual fixture
+    // directory, leaving the server's canonical-path and link checks intact.
+    auto folder=tv::fs::canonicalPath(root);
+    if(folder.empty() || !SetEnvironmentVariableW(L"KIWY_EXCHANGE",folder.c_str())){
+        std::fprintf(stderr,"Cannot register test folder (%lu)\n",GetLastError());
+        RemoveDirectoryW(root);
+        return 1;
+    }
+    if(folder!=root)std::puts("Normalized Windows temporary folder for the exchange fixture");
     tv::http::Server server;
     tv::host_detail::exchangeRoutes(server);
     int port=server.bind_to_any_port("127.0.0.1");
@@ -20,15 +28,21 @@ int main(){
         if(connect(s,(sockaddr*)&addr,sizeof addr)==0){
             std::string req=(post?"POST ":"GET ")+route+" HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n";
             req+=post?"Content-Length: 5\r\n\r\nhello":"\r\n";
-            send(s,req.data(),int(req.size()),0);
+            for(size_t pos=0;pos<req.size();){
+                const int sent=send(s,req.data()+pos,int(req.size()-pos),0);
+                if(sent<=0){std::fprintf(stderr,"send failed: %d\n",WSAGetLastError());closesocket(s);return result;}
+                pos+=size_t(sent);
+            }
             char data[4096];
             for(int n;(n=recv(s,data,sizeof data,0))>0;)result.append(data,n);
         }
+        if(result.empty())std::fprintf(stderr,"Socket error: %d\n",WSAGetLastError());
+        std::printf("%s %s -> %.12s\n",post?"POST":"GET",route.c_str(),result.c_str());
         closesocket(s);return result;
     };
     auto file=std::string("/api/exchange/file?name=");
-    auto path=tv::fs::join(root,L"test.txt");
-    auto link=tv::fs::join(root,L"alias.txt");
+    auto path=tv::fs::join(folder,L"test.txt");
+    auto link=tv::fs::join(folder,L"alias.txt");
     bool ok=request(file+"test.txt",true).starts_with("HTTP/1.1 200") &&
         request("/api/exchange").find("test.txt")!=std::string::npos &&
         request(file+"test.txt").ends_with("hello") &&

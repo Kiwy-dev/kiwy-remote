@@ -25,6 +25,12 @@ final class QuickTest {
         String id=QuickProfile.number(tag);
         assert id.equals("086665399748");
         assert QuickProfile.group(id).equals("0866 6539 9748");
+        assert QuickProfile.destination("0866 6539 9748",null).equals(id);
+        assert QuickProfile.destination("0866-6539-9748","111111111111").equals(id);
+        assert QuickProfile.destination("0866\u202f6539\u00a09748",null).equals(id);
+        rejects(()->QuickProfile.destination("0866 6539 9748",id));
+        for(String invalid:new String[]{"","12345","0000111122223","00001111222X","0000/1111/2222","0000\n1111 2222"})
+            rejects(()->QuickProfile.destination(invalid,null));
         QuickProfile p=new QuickProfile(id,tag,"Prueba","android");p.alias="Oficina";assert p.title().equals("Oficina");
         rejects(()->new QuickProfile("086665399747",tag,"Prueba","android"));
         rejects(()->new QuickProfile(id,tag,"n\u202Etxt","android"));

@@ -8,37 +8,37 @@ Desde 0.20.0 se publica **Kiwy Remote** (`dev.kiwy.remote`) en [GitHub Releases]
 
 **Kiwy Remote Prueba** 0.18.0 y 0.19.0 (`dev.kiwy.remote.trial`) consultan ese mismo archivo. El aviso permite instalar la app principal por separado. Prueba conserva sus propios permisos, datos y sesiones. Los equipos de Prueba se deben vincular de nuevo en la app principal. Si tienes las dos aplicaciones, usa **Kiwy Remote** para las siguientes actualizaciones. Prueba puede repetir el aviso porque conserva su versión.
 
-En la app principal abre **Configuración → Buscar actualizaciones**. Si hay una nueva versión, elige **Descargar** y confirma **Actualizar** en Android. Kiwy verifica el SHA-256 publicado antes de abrir el instalador. Si Android solicita permiso para instalar desde esta fuente, puedes retirarlo al terminar.
+En la app principal abre **☰ → Ajustes → Buscar actualizaciones**. En la versión 0.20.1 se llama **Configuración**. Si hay una nueva versión, elige **Descargar** y confirma **Actualizar** en Android. Kiwy verifica el SHA-256 publicado antes de abrir el instalador. Si Android solicita permiso para instalar desde esta fuente, puedes retirarlo al terminar.
 
-## Por código
+## Inicio en Android 0.20.2
 
-Este modo usa un número estable de 12 dígitos por instalación y servidor. Se sugiere `https://kiwy-remote-quick.kiwystudio.workers.dev` al abrir esta sección. La aplicación espera a que apruebes la conexión. Si no conoces un servidor HTTPS de Kiwy compatible con [Quick v2](../pairing/QUICK.md), elige **Directo · QR o código** para conectar sin este servicio.
+1. Para **controlar otro equipo**, escribe sus 12 dígitos en **Conectar a otro equipo** y pulsa **Conectar**. También puedes tocar un equipo en **Recientes**. La primera vez, comprueba el dominio del servidor antes de aceptar.
+2. Para **recibir una llamada**, pulsa **Activar código** y mantén abierta **Recibir conexiones**. Comparte el número con la persona indicada. Comprueba su nombre y código antes de pulsar **Aceptar**. Si quieres que vea la pantalla, toca **Compartir este Android** dentro de esa sesión. El control y los archivos se autorizan por separado.
+3. **Desactivar código** deja de recibir llamadas. Un código visible con la etiqueta **Inactivo** permite identificar este teléfono. Para recibir una llamada tendrás que volver a activarlo.
+4. **☰ → Equipos** busca por nombre, apodo o número y filtra por guardados o de confianza. Desde **⋯** puedes guardar, cambiar el apodo, administrar la confianza u olvidar el equipo. **☰ → Archivos** abre Descargas. Si guardaste el archivo en otro lugar, búscalo en la carpeta elegida.
 
-1. Abre **Por código**, indica el mismo servidor HTTPS de confianza en ambos dispositivos y escribe el nombre que verá la otra persona. El servidor asigna y confirma identidades. Al cambiar de servidor, Android genera otra credencial y usa otra libreta. La credencial queda cifrada localmente con Android Keystore y no se envía al otro equipo.
-2. Toca **Conectarme**. Para recibir una llamada, mantén abierta la pantalla **Tu número**. El número sigue siendo el mismo al volver. Reinstalar la app o borrar sus datos puede cambiarlo.
-3. Para ver otra pantalla, escribe el número del otro equipo y toca **Llamar**. Quien recibe comprueba el número y el nombre declarado antes de aceptar o rechazar. La conexión directa se negocia solo después de la aceptación. Cloudflare STUN recibe la IP pública durante la búsqueda de rutas. Algunas redes pueden impedir la conexión.
-4. Al aceptar se abre una sesión cifrada. Cada archivo exige aceptación y elección de destino. Para ver la pantalla, el equipo que recibió la llamada debe ofrecerla. También debe autorizar los gestos de control cuando corresponda. Nadie obtiene acceso permanente por conocer tu número.
+**☰ → Ajustes → Nombre y servidor** permite cambiar el nombre y el servicio de vinculación. Ambos dispositivos deben usar el mismo servidor [Quick v2](../pairing/QUICK.md). Por defecto se usa `https://kiwy-remote-quick.kiwystudio.workers.dev`. Cada servidor tiene una identidad, un número estable de 12 dígitos y una lista de equipos propios. El servidor confirma las identidades y la credencial se protege localmente con Android Keystore. Cloudflare STUN recibe la IP pública para buscar una ruta directa. Algunas redes impiden el enlace. Reinstalar o borrar los datos puede cambiar tu código.
 
-**Guardados y recientes** conserva localmente los números, nombres y fechas de las conexiones verificadas para cada servidor. Toca **Guardar equipo** para añadir un alias. Usa **Llamar a…** para volver a conectar sin escribir el número. La primera llamada se acepta manualmente. Si cambia la identidad de un número, Kiwy lo bloquea. Confírmalo con el dueño por otro canal antes de olvidar el registro.
+El historial y las miniaturas se guardan en el dispositivo. Si cambia la identidad de un número, Kiwy bloquea la llamada. Comprueba el cambio con el dueño por otro canal antes de olvidar el registro.
 
 ### Aceptar conexiones automáticamente
 
 Al guardar un equipo que ya verificaste puedes marcar **Aceptar conexiones automáticamente** y confirmar con **Activar**. Comprueba el servidor, los dos números y el nombre del dispositivo antes de hacerlo. La casilla está apagada por defecto. Los guardados anteriores a esta versión conservan su alias y su miniatura. Antes de activar la opción, confirma otra conexión para vincular ambas identidades.
 
-La autorización afecta solo a las llamadas que recibes de ese equipo mientras tu Android esté desbloqueado y **Tu número** permanezca visible y en primer plano. El otro dispositivo decide por separado qué llamadas acepta. Kiwy comprueba el servidor y las dos identidades completas. Un alias o un número por sí solo no concede acceso.
+La autorización afecta solo a las llamadas que recibes de ese equipo mientras tu Android esté desbloqueado y **Recibir conexiones** permanezca visible y en primer plano. El otro dispositivo decide por separado qué llamadas acepta. Kiwy comprueba el servidor y las dos identidades completas. Un alias o un número por sí solo no concede acceso.
 
-**Llamada automática** indica que el equipo entró sin otro aviso. Usa **Cerrar conexión** para desconectarlo. Compartir la pantalla, autorizar control o recibir cada archivo sigue requiriendo una decisión tuya. Desmarca la casilla en la sesión o en **Guardados y recientes** para volver a confirmar cada llamada. **Olvidar** y **Borrar historial y guardados** también eliminan la autorización.
+**Llamada automática** indica que el equipo entró sin otro aviso. Usa **Cerrar conexión** para desconectarlo. Compartir la pantalla, autorizar control o recibir cada archivo sigue requiriendo una decisión tuya. Desmarca la casilla en la sesión o elige **Equipos → ⋯ → Quitar confianza** para volver a confirmar cada llamada. **Olvidar equipo** y **Borrar historial y guardados** también eliminan la autorización.
 
-Mientras ves video de un equipo guardado puedes tocar **Guardar miniatura**. Se guarda un solo cuadro remoto en los archivos privados de este Android. No se captura la pantalla local. Usa **Editar u olvidar → Olvidar** para retirar la miniatura y el registro o **Borrar historial y guardados** para vaciar la lista de ese servidor.
+Mientras ves video de un equipo guardado puedes tocar **Guardar miniatura**. Se guarda un solo cuadro remoto en los archivos privados de este Android. No se captura la pantalla local. Usa **Equipos → ⋯ → Olvidar equipo** para retirar la miniatura y el registro o **Borrar historial y guardados** para vaciar la lista de ese servidor.
 
 ## Panel lateral del visor desde 0.20.1
 
-En **Por código**, **Directo** y **Asistencia temporal**, toca la pestaña izquierda o deslízala hacia el centro. La imagen ocupa el área disponible tanto en horizontal como en vertical. Toca fuera o pulsa Atrás para cerrar el panel. **Cerrar conexión** termina la sesión. La opción **Mantener abiertos los atajos** también se aplica a este visor.
+En **Inicio**, **Directo** y **Asistencia temporal**, toca la pestaña izquierda o deslízala hacia el centro. La imagen ocupa el área disponible tanto en horizontal como en vertical. Toca fuera o pulsa Atrás para cerrar el panel. **Cerrar conexión** termina la sesión. La opción **Mantener abiertos los atajos** también se aplica a este visor.
 
 - Cuando te autoricen y veas la imagen, usa **Puntero y zoom**. Con un dedo mueves el cursor y con un toque haces clic. En un escritorio, toca con dos dedos para el clic derecho y deslízalos juntos para desplazar. Separa los dedos para ampliar.
 - Para macOS y Windows, **Teclado** permite escribir. En el panel se muestran hasta seis atajos compatibles según tus preferencias. **Todos los atajos** abre la lista completa. Mac incluye Spotlight y Cambiar app. Windows incluye el Administrador de tareas y Alt + Tab. En estos modos no se envían Ctrl + Alt + Supr ni atajos de la tecla Windows. Copiar y pegar actúan en el equipo remoto.
-- Al ver otro Android, el panel ofrece gestos y ajustes de zoom. Para recibir una conexión desde una Mac o PC, abre **Por código → Conectarme**, deja visible **Tu número** y marca ese número desde la computadora. En el celular elige **Aceptar → Compartir este Android** dentro de la sesión y autoriza la pantalla y, si lo deseas, los gestos.
-- En **Por código**, usa **Guardar equipo** y después **Guardar miniatura** para recordar el escritorio. En **Por código** y **Directo**, al ver una Mac compatible, **Enviar archivo** abre el selector después de retirar el control. La Mac deberá aceptar el archivo. Para recuperar el control, inicia una nueva conexión. En Windows y Android envía el archivo antes de compartir la pantalla.
+- Al ver otro Android, el panel ofrece gestos y ajustes de zoom. Para recibir una conexión desde una Mac o PC, abre **Inicio → Activar código**, deja visible **Recibir conexiones** y marca ese número desde la computadora. En el celular elige **Aceptar → Compartir este Android** dentro de la sesión y autoriza la pantalla y, si lo deseas, los gestos.
+- En **Inicio**, usa **Guardar equipo** y después **Guardar miniatura** para recordar el escritorio. En **Inicio** y **Directo**, al ver una Mac compatible, **Enviar archivo** abre el selector después de retirar el control. La Mac deberá aceptar el archivo. Para recuperar el control, inicia una nueva conexión. En Windows y Android envía el archivo antes de compartir la pantalla.
 
 ## Archivos en Por código y Directo
 
@@ -54,9 +54,9 @@ Con versiones anteriores se mantiene un límite de **25 MiB** y se verifica el c
 
 ## Directo por QR o código largo
 
-Abre **Directo · QR o código** desde el inicio o **Mis equipos**. No necesitas Tailscale, una cuenta ni un servidor de vinculación. En esta modalidad cualquiera de los dos equipos puede enviar archivos. Quien crea la invitación también puede ofrecer su pantalla.
+En **Inicio** toca **Usar QR**. No necesitas Tailscale, una cuenta ni un servidor de vinculación. En esta modalidad cualquiera de los dos equipos puede enviar archivos. Quien crea la invitación también puede ofrecer su pantalla.
 
-1. Para conectar desde redes distintas, deja activo **Usar STUN para conectar por Internet**. Cloudflare STUN conoce tu IP pública al buscar rutas. Puedes desactivar la consulta de STUN en cada equipo. Esta opción no limita las conexiones a tu red local. Algunas redes y tipos de NAT impiden establecer una ruta directa. Kiwy no abre puertos en tu router ni usa un servidor de retransmisión en esta modalidad. Si una interfaz tarda en responder, a los 12 segundos Kiwy puede usar las rutas ya descubiertas. Si aparece el aviso de que STUN no obtuvo una dirección pública y no logras conectar, prueba de nuevo o cambia de red.
+1. Para conectar desde redes distintas, deja activo **Buscar conexión por Internet**. Cloudflare STUN conoce tu IP pública al buscar rutas. Puedes desactivar la consulta de STUN en cada equipo. Esta opción no limita las conexiones a tu red local. Algunas redes y tipos de NAT impiden establecer una ruta directa. Kiwy no abre puertos en tu router ni usa un servidor de retransmisión en esta modalidad. Si una interfaz tarda en responder, a los 12 segundos Kiwy puede usar las rutas ya descubiertas. Si aparece el aviso de que STUN no obtuvo una dirección pública y no logras conectar, prueba de nuevo o cambia de red.
 2. En el equipo que va a compartir pantalla elige **Crear invitación**. En el otro elige **Tengo una invitación**, escanea el QR o pega el código **K1O** y pulsa **Generar respuesta**. Usa **Copiar código** si el QR es demasiado grande o si los equipos están lejos.
 3. Devuelve la respuesta **K1A** a quien te invitó. En el primer equipo elige **Recibir respuesta**, escanea o pega la respuesta y pulsa **Conectar**. Ambos códigos caducan a los cinco minutos de crear la invitación. Incluyen direcciones de red en texto codificado. Envíalos solo por un canal privado y bórralos del portapapeles después de usarlos.
 4. Compara los **cinco grupos de cuatro caracteres** por voz o en persona, fuera del canal por el que recibiste los códigos. Solo si coinciden los 20 caracteres, confirma en ambos equipos. Si no coinciden, cancela. Sin ambas confirmaciones no se habilitan el envío de nombres o archivos ni la pantalla.
@@ -67,11 +67,11 @@ La sesión verificada no tiene límite de tiempo. Si se interrumpe, crea una inv
 
 ## Asistencia temporal sin VPN
 
-Usa un servidor HTTPS de vinculación que reconozcas y comprueba su dominio antes de continuar. Si la red impide una conexión directa, el servidor necesita TURN con credenciales temporales. Cada invitación se usa una vez y vence en tres minutos. Antes de aceptar, compara **los seis dígitos en ambas pantallas** con la persona a la que vas a ayudar. Si no coinciden, cancela. No compartas códigos ni QR en capturas públicas.
+Entra en **☰ → Ajustes → Más formas de conectar**. Usa un servidor HTTPS de vinculación que reconozcas y comprueba su dominio antes de continuar. Si la red impide una conexión directa, el servidor necesita TURN con credenciales temporales. Cada invitación se usa una vez y vence en tres minutos. Antes de aceptar, compara **los seis dígitos en ambas pantallas** con la persona a la que vas a ayudar. Si no coinciden, cancela. No compartas códigos ni QR en capturas públicas.
 
 ### Ver otro equipo
 
-Elige **Vincular sin VPN → Escanear invitación** para el QR temporal. También puedes pegar la invitación completa o escribir la dirección del servidor y los 12 dígitos. El QR de **Controlar con Tailscale** es distinto y sirve para las conexiones privadas de la siguiente sección.
+Elige **Unirme a una invitación → Escanear invitación** para el QR temporal. También puedes pegar la invitación completa o escribir la dirección del servidor y los 12 dígitos. El QR de **Controlar con Tailscale** es distinto y sirve para las conexiones privadas de la siguiente sección.
 
 La asistencia muestra una sola pantalla sin audio ni transferencia de archivos. Los controles de la pestaña izquierda se habilitan al recibir la imagen y el permiso explícito del anfitrión. Mueve un dedo para desplazar el puntero, toca para pulsar y mantén pulsado para arrastrar. Usa dos dedos para desplazar el contenido o sepáralos para ampliar. También hay botones en **Pestaña izquierda → Puntero y zoom**. El teclado remoto solo está disponible para computadoras compatibles. Puedes volver a **Solo video** o salir en cualquier momento. Al dejar la app, la asistencia como visor se cierra.
 
@@ -84,7 +84,7 @@ La asistencia muestra una sola pantalla sin audio ni transferencia de archivos. 
 
 ## Encontrar computadoras automáticamente
 
-Con Tailscale conectado abre **Kiwy Remote**. En **En tu red Tailscale** aparecen las computadoras que responden con el portal HTTPS de Kiwy. Toca **Abrir** para verificar el permiso de este teléfono. La búsqueda no inicia sesiones por su cuenta.
+Con Tailscale conectado abre **☰ → Ajustes → Más formas de conectar → Red privada de Tailscale**. Si recordaste una sesión, Kiwy intenta recuperarla al entrar aquí. En **En tu red Tailscale** aparecen las computadoras que responden con el portal HTTPS de Kiwy. Toca **Abrir** para verificar el permiso de este teléfono. La búsqueda no inicia sesiones por su cuenta.
 
 La app escucha los cambios de red y repite la búsqueda cada 30 segundos mientras la lista está visible. Usa las rutas individuales de la VPN, MagicDNS y las direcciones conocidas. Si Android solo expone una ruta general, usa un QR o enlace la primera vez. Cuando la computadora está apagada, Kiwy está cerrado o el anfitrión bloquea el acceso, no se puede comprobar la instalación.
 
@@ -98,7 +98,7 @@ La app escucha los cambios de red y repite la búsqueda cada 30 segundos mientra
 
 1. En la Mac inicia Kiwy Remote, con Tailscale conectado. Activa Grabación de pantalla y Accesibilidad para el anfitrión instalado. Una firma local nueva puede requerir volver a autorizar la app.
 2. En **Kiwy Remote → Compartir esta Mac → Vincular dispositivo**, comprueba el nombre y la IP del teléfono de tu cuenta y autorízalo. El QR muestra la dirección privada de la Mac sin credenciales. Retira el acceso desde la misma sección.
-3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En **Controlar con Tailscale**, **Recordar mi sesión si el equipo lo permite** viene activado. Desmárcalo en un teléfono prestado. Toca **Escanear QR** para verificar el permiso y agregar el equipo automáticamente. También puedes elegir **Usar enlace en lugar del QR**, pegar la dirección y tocar **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. La ficha del equipo muestra el vencimiento local cuando el anfitrión lo informa. Este QR de Tailscale evita escribir el nombre de red y no contiene credenciales.
+3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En **☰ → Ajustes → Más formas de conectar → Red privada de Tailscale**, **Recordar mi sesión si el equipo lo permite** viene activado. Desmárcalo en un teléfono prestado. Toca **Escanear QR** para verificar el permiso y agregar el equipo automáticamente. También puedes elegir **Usar enlace en lugar del QR**, pegar la dirección y tocar **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. La ficha del equipo muestra el vencimiento local cuando el anfitrión lo informa. Este QR de Tailscale evita escribir el nombre de red y no contiene credenciales.
 4. **Mis equipos** conserva los equipos agregados por cuenta y red. **Guardado · Sin verificar** indica una ficha local. Pulsa **Verificar acceso** para volver a comprobarla. Estar en la VPN no garantiza que Kiwy esté compartiendo. El primer inicio de sesión agrega la Mac. Para agregar otro anfitrión, toca **Agregar** y escanea el QR o introduce su nombre corto en la misma red, su nombre MagicDNS completo o el enlace HTTPS. La app verifica el acceso antes de registrarlo. Usa **★** para ordenarlo como favorito. Un nombre DNS no autoriza el acceso. **⋯ → Quitar de mis equipos** borra la ficha y la cookie local. Puedes revocar una sesión o un dispositivo desde la Mac.
 5. **Conectar** abre video H.264 con un objetivo de 30 fps y recibe el audio del sistema por WebRTC cuando el anfitrión lo proporciona. La velocidad real varía con el equipo, el movimiento y la red. Ante una interrupción de red o ausencia de video inicial, el visor permite hasta dos intentos automáticos de reconexión. Puedes cancelarlos desde la lista de equipos. Al salir se desconecta el video. La Mac debe permanecer despierta. **Cerrar sesión** invalida el acceso guardado para ese inicio de sesión.
 
@@ -110,7 +110,7 @@ En Windows abre **Compartir esta PC** y autoriza el teléfono. Escanea el QR y a
 
 ## Dónde se guardan los archivos
 
-En **Configuración → Archivos recibidos** o **Pasar datos → Carpeta de recepción**, elige una carpeta para la computadora seleccionada. Por defecto Android pregunta dónde guardar cada descarga.
+En **Ajustes → Archivos recibidos** o **Pasar datos → Carpeta de recepción**, elige una carpeta para la computadora seleccionada. Por defecto Android pregunta dónde guardar cada descarga.
 
 1. Crea una carpeta exclusiva en Documentos. Entra en ella y pulsa **Usar esta carpeta**. El permiso del sistema permite leer y escribir en esa carpeta y sus subcarpetas.
 2. Confirma el archivo y su destino antes de recibirlo. **Abrir carpeta** usa la app de archivos disponible. Abrir otra app desconecta el visor.
@@ -129,7 +129,7 @@ El desbloqueo requiere una sesión de escritorio activa. No funciona durante el 
 
 ## Calidad de imagen
 
-En **Mis equipos** toca el icono de ajustes arriba a la derecha. **Configuración → Calidad de imagen** guarda la preferencia de este equipo para las próximas conexiones. En **Atajos → Pantalla y calidad** puedes cambiar de monitor o perfil. El visor se reconecta para aplicar el cambio. Alta es el valor inicial. Si el equipo ya tenía una preferencia, se conserva al actualizar. Durante la sesión, abre la pestaña izquierda para consultar la resolución recibida.
+En **Mis equipos** toca el icono de ajustes arriba a la derecha. **Ajustes → Calidad de imagen** guarda la preferencia de este equipo para las próximas conexiones. En **Atajos → Pantalla y calidad** puedes cambiar de monitor o perfil. El visor se reconecta para aplicar el cambio. Alta es el valor inicial. Si el equipo ya tenía una preferencia, se conserva al actualizar. Durante la sesión, abre la pestaña izquierda para consultar la resolución recibida.
 
 | Modo | Límite de imagen horizontal | Tope de video |
 |---|---:|---:|
@@ -141,7 +141,7 @@ La app mantiene las proporciones del escritorio y consulta el decodificador H.26
 
 ## Cursor
 
-En **Configuración → Cursor** toca Menta, Clásico u Órbita para previsualizar el clic y guardar tu elección en el teléfono. Menta viene seleccionado. El cambio se aplica al abrir el escritorio. Las animaciones distinguen clic, clic derecho, inicio de arrastre y suelta. El clic coincide con la punta de la flecha o el centro de Órbita. Un detalle naranja indica el arrastre. La app respeta la desactivación de animaciones de Android.
+En **Ajustes → Cursor** toca Menta, Clásico u Órbita para previsualizar el clic y guardar tu elección en el teléfono. Menta viene seleccionado. El cambio se aplica al abrir el escritorio. Las animaciones distinguen clic, clic derecho, inicio de arrastre y suelta. El clic coincide con la punta de la flecha o el centro de Órbita. Un detalle naranja indica el arrastre. La app respeta la desactivación de animaciones de Android.
 
 Los trazos y tiempos se generaron con Gemini y se adaptaron a Canvas en `PointerDesign.java` y `PointerMotion.java`. El teléfono dibuja el cursor localmente sin conectarse a Gemini ni necesitar credenciales.
 
@@ -170,7 +170,7 @@ Desde la ficha del anfitrión, **Pasar datos → Enviar archivos** abre el selec
 
 ## Tarjetas de atajos
 
-En **Configuración → Atajos de la pestaña** elige de uno a seis comandos por sistema. **Guardar** aplica tu selección y **Restablecer** recupera las cuatro tarjetas iniciales de ese sistema. Las tarjetas muestran la combinación del equipo remoto. **Forzar salida** en Mac abre el cuadro de selección de aplicaciones. **Seguridad** permite entrar al cliente nativo de Kiwy cuando el anfitrión carece de servicio de desbloqueo propio. En anfitriones compatibles solicita Ctrl + Alt + Supr por el canal de control y requiere el servicio del anfitrión y [compatibilidad con la política de Windows](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas). La confirmación del servicio indica que recibió la solicitud. Para abrir el Administrador de tareas directamente usa Ctrl + Mayús + Esc.
+En **Ajustes → Atajos de la pestaña** elige de uno a seis comandos por sistema. **Guardar** aplica tu selección y **Restablecer** recupera las cuatro tarjetas iniciales de ese sistema. Las tarjetas muestran la combinación del equipo remoto. **Forzar salida** en Mac abre el cuadro de selección de aplicaciones. **Seguridad** permite entrar al cliente nativo de Kiwy cuando el anfitrión carece de servicio de desbloqueo propio. En anfitriones compatibles solicita Ctrl + Alt + Supr por el canal de control y requiere el servicio del anfitrión y [compatibilidad con la política de Windows](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas). La confirmación del servicio indica que recibió la solicitud. Para abrir el Administrador de tareas directamente usa Ctrl + Mayús + Esc.
 
 [MagicDNS de Tailscale](https://tailscale.com/docs/features/magicdns) permite ubicar un equipo por su nombre dentro de la red. El control remoto por Tailscale requiere una cuenta y un equipo autorizados.
 

@@ -21,6 +21,14 @@ final class Glyph extends Drawable {
     public void draw(Canvas c){
         c.save();Rect b=getBounds();c.translate(b.left,b.top);c.scale(b.width()/24f,b.height()/24f);
         switch(kind){
+            case "menu":lines(c,3,5,21,5,3,12,21,12,3,19,21,19);break;
+            case "home": {
+                Path path=new Path();path.moveTo(2,10);path.lineTo(12,2);path.lineTo(22,10);
+                path.lineTo(21,21);path.lineTo(15,21);path.lineTo(15,14);path.lineTo(9,14);
+                path.lineTo(9,21);path.lineTo(3,21);path.close();c.drawPath(path,p);break;
+            }
+            case "phone":c.drawRoundRect(5,2,19,22,3,3,p);lines(c,10,18,14,18);break;
+            case "search":c.drawCircle(10,10,7,p);lines(c,15,15,21,21);break;
             case "folder":
                 Path folder=new Path();folder.moveTo(2,19);folder.lineTo(2,5);folder.lineTo(9,5);
                 folder.lineTo(12,8);folder.lineTo(22,8);folder.lineTo(22,19);folder.close();c.drawPath(folder,p);

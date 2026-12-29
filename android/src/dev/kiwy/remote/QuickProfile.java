@@ -24,6 +24,12 @@ final class QuickProfile {
         long value=Long.parseLong(tag.substring(0,12),16)%1_000_000_000_000L;
         return String.format(Locale.ROOT,"%012d",value);
     }
+    static String destination(String input,String own){
+        String digits=input.replaceAll("[ \u00a0\u202f-]","");
+        if(!digits.matches("[0-9]{12}"))throw new IllegalArgumentException("Escribe los 12 dígitos del otro equipo.");
+        if(digits.equals(own))throw new IllegalArgumentException("Es tu propio código. Usa el del otro equipo.");
+        return digits;
+    }
     static String group(String id){
         if(!id.matches("[0-9]{12}"))throw new IllegalArgumentException();
         return id.substring(0,4)+" "+id.substring(4,8)+" "+id.substring(8);

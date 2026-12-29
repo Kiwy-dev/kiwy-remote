@@ -2,14 +2,9 @@ package dev.kiwy.remote;
 
 import android.app.AlertDialog;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.os.Handler;
 import android.os.Looper;
-import android.text.InputType;
-import android.view.View;
 import android.widget.EditText;
-import android.widget.ImageView;
-import android.widget.TextView;
 import org.json.JSONObject;
 import static dev.kiwy.remote.PairAPI.json;
 
@@ -34,88 +29,34 @@ final class QuickLobby {
     }
     void ui(Runnable work){main.post(work);}
     private void waitFor(long ms){main.removeCallbacks(timedOut);main.postDelayed(timedOut,ms);}
-    private EditText input(String title,String value,String hint,int type){
-        TextView label=app.label(title,16,true);app.add(label,12);
-        EditText view=new EditText(app);view.setSingleLine(true);view.setInputType(type);
-        view.setId(View.generateViewId());label.setLabelFor(view.getId());view.setMinHeight(app.dp(48));
-        view.setTextColor(app.theme.ink);view.setHintTextColor(app.theme.muted);view.setHint(hint);view.setText(value);
-        view.setSaveEnabled(false);view.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);app.add(view,1);
-        return view;
-    }
-    void home(){
-        app.page("Por código");
-        app.paragraph("Conéctate con un número de 12 dígitos. Recibirás llamadas solo mientras tengas abierta esta pantalla.");
-        if(origin.isEmpty())app.paragraph("No hay servidor predeterminado. Configura la misma dirección HTTPS de confianza en ambos equipos.");
-        EditText url=input("Servidor HTTPS",origin,"https://…",InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
-        EditText alias=input("Nombre de este dispositivo",name,"Nombre para las llamadas",InputType.TYPE_CLASS_TEXT);
-        app.action("Conectarme",true,()->{
-            try{
-                String host=QuickProfile.origin(url.getText().toString());
-                String local=QuickProfile.clean(alias.getText().toString());
-                if(host.equals(origin) && host.equals(app.getSharedPreferences("quick",0).getString("origin",""))){
-                    configure(host,local);return;
-                }
-                new AlertDialog.Builder(app).setTitle("¿Confías en este servidor?").setMessage(host+
-                    "\n\nEl servidor asigna los números y confirma quién llama. Recibe tu nombre, una credencial exclusiva de este servidor y datos de conexión. Cloudflare STUN conocerá tu IP pública cuando acepten la llamada.")
-                    .setPositiveButton("Confiar y conectar",(d,i)->configure(host,local)).setNegativeButton("Cancelar",null).show();
-            }catch(IllegalArgumentException e){app.progress("Indica un origen HTTPS sin rutas y un nombre de 1 a 48 caracteres.");}
-        });
-        app.paragraph("El número se conserva en esta instalación para este servidor. La llamada usa Cloudflare STUN para encontrar una ruta y comparte tu IP con ese servicio. Si no tienes servidor usa Directo por QR.");
-        if(!origin.isEmpty()){
-            store=new QuickStore(app,origin);history();
-        }
-    }
-    private void configure(String host,String local){
-        origin=host;name=local;store=new QuickStore(app,origin);
-        store.prefs.edit().putString("origin",origin).putString("name",name).apply();listen(null);
+    // Launched only from the internal, explicit Activate / Connect actions in MainActivity.
+    void start(String requestedOrigin,String dial){
+        try{
+            if(!QuickProfile.origin(origin).equals(requestedOrigin) ||
+               !origin.equals(app.getSharedPreferences("quick",0).getString("approvedOrigin",null)))
+                throw new IllegalArgumentException();
+            name=QuickProfile.clean(name);store=new QuickStore(app,origin);
+            listen(dial==null?null:QuickProfile.destination(dial,store.knownNumber()));
+        }catch(IllegalArgumentException e){abort("Revisa los datos de conexión en Ajustes.");}
     }
     private void listen(String dial){
-        if(!app.active || socket!=null || ShareSession.current!=null){app.progress("Cierra la asistencia activa antes de continuar.");return;}
+        if(!app.active || socket!=null || ShareSession.current!=null){abort("Cierra la asistencia activa antes de continuar.");return;}
         target=dial;state=State.CONNECTING;
-        app.page("Conectando…");app.paragraph(origin);
+        app.page(dial==null?"Activando tu código…":"Conectando…");
         waitFor(16000);
         try{socket=new QuickSocket(this,store,origin,name);socket.connect();}
         catch(Exception|LinkageError error){abort("No se pudo abrir la conexión segura.");}
     }
     private void lobby(){
-        state=State.IDLE;main.removeCallbacks(timedOut);
-        app.page("Tu número");
-        TextView id=app.label(QuickProfile.group(number),27,true);id.setTextColor(app.theme.accent);
-        id.setTextIsSelectable(true);id.setContentDescription(QuickProfile.group(number).replace(""," ").trim());app.add(id,6);
-        app.paragraph("Disponible en "+origin+" mientras tengas abierta esta pantalla.");
-        int allowed=0;
-        for(QuickProfile p:store.list())if(store.enabled(p))allowed++;
-        if(allowed>0)app.add(app.label("Aceptación automática activa · "+allowed+(allowed==1?" equipo":" equipos"),16,true),8);
-        EditText other=input("Número del otro equipo","","12 dígitos",InputType.TYPE_CLASS_NUMBER);
-        app.action("Llamar",true,()->dial(other.getText().toString().replace(" ","")));
-        app.action("Dejar de recibir llamadas",false,()->abort("Ya no estás disponible."));
-        history();
-    }
-    private void history(){
-        java.util.List<QuickProfile> contacts=store.list();
-        if(contacts.isEmpty())return;
-        app.add(app.label("Guardados y recientes",19,true),16);
-        app.paragraph("Registro local de "+origin+". Cada equipo decide si acepta tus llamadas automáticamente.");
-        for(QuickProfile p:contacts){
-            if(p.saved && store.image(p).isFile()){
-                Bitmap photo=BitmapFactory.decodeFile(store.image(p).getPath());
-                if(photo!=null){
-                    ImageView view=new ImageView(app);view.setImageBitmap(photo);view.setContentDescription("Miniatura guardada de "+p.title());
-                    view.setAdjustViewBounds(true);view.setMaxHeight(app.dp(120));app.add(view,12);
-                }
-            }
-            app.add(app.label((p.saved?"Guardado · ":"Reciente · ")+p.title(),17,true),12);
-            app.paragraph(QuickProfile.group(p.id)+" · "+p.platform+"\n"+
-                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new java.util.Date(p.time)));
-            app.action("Llamar a "+p.title(),false,()->{if(state==State.OFF)listen(p.id);else dial(p.id);});
-            app.action(p.saved?"Editar u olvidar":"Guardar u olvidar",false,()->edit(p));
-            if(p.saved)trustOption(p);
-        }
-        app.action("Borrar historial y guardados",false,()->{
-            new AlertDialog.Builder(app).setTitle("¿Olvidar todos los equipos de este servidor?")
-                .setMessage("También se eliminan los alias, las identidades de confianza y las miniaturas de esta lista.")
-                .setNegativeButton("Cancelar",null).setPositiveButton("Borrar",(d,i)->{store.clear();refresh();}).show();
-        });
+        app.page("Recibir conexiones");
+        QuickHome cards=new QuickHome(app,number);
+        app.add(cards.local(true,()->abort("Código desactivado.")),12);
+        int trusted=0;
+        for(QuickProfile p:store.list())if(store.enabled(p))trusted++;
+        if(trusted>0)app.paragraph("Aceptación automática activa para "+trusted+(trusted==1?" equipo.":" equipos."));
+        app.add(cards.remote(this::dial),14);
+        QuickDirectory.render(app,app.body(),store,false,this::dial,null,null);
+        app.receiving();
     }
     void sessionOption(){if(saved())trustOption(peer);}
     private void trustOption(QuickProfile p){
@@ -127,7 +68,6 @@ final class QuickLobby {
         choice.setOnClickListener(v->{
             if(!choice.isChecked()){
                 store.revoke(p);
-                if(state==State.IDLE)lobby();
                 app.progress("Desactivado. La próxima llamada requerirá tu confirmación.");
                 return;
             }
@@ -139,13 +79,12 @@ final class QuickLobby {
             QuickStore authorized=store;State before=state;
             new AlertDialog.Builder(app).setTitle("¿Aceptar llamadas sin confirmar?")
                 .setMessage("Solo de "+p.title()+" · "+QuickProfile.group(p.id)+" en "+origin+
-                    ".\n\nEste Android ("+QuickProfile.group(own)+") aceptará las próximas llamadas mientras esté desbloqueado y tengas Tu número en primer plano. La pantalla, el control y cada archivo seguirán pidiendo permiso. Puedes desmarcar esta opción en cualquier momento.")
+                    ".\n\nEste Android ("+QuickProfile.group(own)+") aceptará las próximas llamadas mientras esté desbloqueado y tengas el código activo en primer plano. La pantalla, el control y cada archivo seguirán pidiendo permiso. Puedes desmarcar esta opción en cualquier momento.")
                 .setNegativeButton("Cancelar",null)
                 .setPositiveButton("Activar",(d,i)->{
                     if(!app.active || store!=authorized || state!=before || !choice.isAttachedToWindow())return;
                     if(!store.allow(p,binding)){app.progress("No se pudo autorizar. Comprueba de nuevo la identidad.");return;}
                     choice.setChecked(true);
-                    if(state==State.IDLE)lobby();
                     app.progress("Aceptación automática activada para "+p.title()+".");
                 }).show();
         });
@@ -162,22 +101,16 @@ final class QuickLobby {
         else send(json("t","cancel","rid",request));
         abort("Cambió la identidad. Se rechazó la llamada y se desactivó la aceptación automática.");
     }
-    private void refresh(){if(state==State.OFF)home();else if(state==State.IDLE)lobby();else if(state==State.OPEN)app.profileUpdated();}
-    void edit(QuickProfile p){
+    private void edit(QuickProfile p){
         EditText alias=new EditText(app);alias.setSingleLine(true);alias.setHint("Alias local");alias.setText(p.alias);
         alias.setContentDescription("Alias local");alias.setSaveEnabled(false);alias.setMinHeight(app.dp(48));
         AlertDialog.Builder d=new AlertDialog.Builder(app).setTitle("Guardar equipo").setMessage(p.name+" · "+QuickProfile.group(p.id))
             .setView(alias).setNegativeButton("Cancelar",null).setPositiveButton("Guardar",(dialog,i)->{
                 try{
                     String value=alias.getText().toString().trim();
-                    p.alias=value.isEmpty()?"":QuickProfile.clean(value);p.saved=true;store.remember(p);refresh();
+                    p.alias=value.isEmpty()?"":QuickProfile.clean(value);p.saved=true;store.remember(p);app.profileUpdated();
                 }catch(IllegalArgumentException invalid){app.progress("El alias admite hasta 48 caracteres.");}
             });
-        if(state!=State.OPEN)d.setNeutralButton("Olvidar",(dialog,i)->{
-            new AlertDialog.Builder(app).setTitle("¿Olvidar este equipo?")
-                .setMessage("Se quitarán la identidad de confianza y su miniatura. No se elimina tu número.")
-                .setNegativeButton("Cancelar",null).setPositiveButton("Olvidar",(box,a)->{store.forget(p);refresh();}).show();
-        });
         d.show();
     }
     private void dial(String id){
@@ -200,7 +133,7 @@ final class QuickLobby {
     }
     private static String error(String reason){
         switch(reason){
-            case "offline":return "Número no disponible. Pide que abran Por código y comprueba el servidor.";
+            case "offline":return "Código inactivo. Pide que lo activen en Inicio y comprueba el servidor.";
             case "busy":return "El otro equipo está ocupado.";
             case "rejected":return "La otra persona rechazó la llamada.";
             case "duplicate":return "Este número ya está conectado.";
@@ -218,7 +151,11 @@ final class QuickLobby {
             if("hello".equals(t) && state==State.CONNECTING){
                 String tag=event.getString("tag");number=event.getString("id");
                 if(!tag.equals(source.expectedTag) || !number.equals(QuickProfile.number(tag)))throw new IllegalArgumentException();
-                localTag=tag;String dial=target;lobby();if(dial!=null)dial(dial);return;
+                localTag=tag;store.receivedNumber(number);
+                state=State.IDLE;main.removeCallbacks(timedOut);
+                if(number.equals(target)){abort("Es tu propio código. Usa el del otro equipo.");return;}
+                if(target!=null)dial(target);else lobby();
+                return;
             }
             if(!request.matches("[a-f0-9]{32}"))return;
             if(("ring".equals(t) && state==State.IDLE) || ("calling".equals(t) && state==State.DIALING)){

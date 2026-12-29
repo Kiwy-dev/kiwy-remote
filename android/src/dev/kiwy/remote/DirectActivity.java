@@ -36,6 +36,9 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     boolean active;
     private boolean answerMode,selecting,finishing,mediaRequested;
     private QuickLobby quick;
+    private boolean startQuick;
+    LinearLayout body(){return content;}
+    void receiving(){exit.setVisibility(View.GONE);}
     private ViewerPanel panel;
     private DirectTransfer selected;
     private Intent pendingPicker;
@@ -66,6 +69,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         content.removeAllViews();scroll.scrollTo(0,0);
         TextView heading=label(title,25,true);heading.setAccessibilityHeading(true);add(heading,4);
         notice.setText("");
+        exit.setVisibility(View.VISIBLE);
         exit.setText(link!=null?"Cerrar conexión":quick!=null && quick.listening()?"Cancelar":"Volver");
     }
     @Override public void onCreate(Bundle saved){
@@ -81,19 +85,21 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         notice=label("",15,false);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(notice);
         exit=button("Volver",false,()->{if(link!=null || quick!=null && quick.listening())end("Conexión cerrada.");else finish();});
         root.addView(exit,new LinearLayout.LayoutParams(-1,-2));
-        if(getIntent().getBooleanExtra("quick",false))quick=new QuickLobby(this);
-        home();
+        if(getIntent().getBooleanExtra("quick",false)){
+            // Recreating an Activity must never call or start accepting automatically.
+            if(saved!=null){finish();return;}
+            quick=new QuickLobby(this);startQuick=true;
+        }else home();
     }
     private void home(){
-        if(quick!=null){quick.home();return;}
-        page("Conexión directa");
-        paragraph("Ambos pueden enviar archivos. Quien crea la invitación también puede compartir su pantalla. Necesitan dos códigos y una verificación mutua.");
-        stun=new CheckBox(this);stun.setText("Usar STUN para conectar por Internet");stun.setTextColor(theme.ink);stun.setChecked(true);
-        stun.setTextSize(17);stun.setMinHeight(dp(48));add(stun,10);
-        paragraph("Con Internet, Cloudflare STUN conoce tu IP pública para buscar una ruta directa. Desactívalo para trabajar sin STUN. Esto no impide conexiones externas. Algunas redes bloquean la conexión entre equipos.");
+        page("Usar QR");
+        paragraph("Crea una invitación para compartir tu pantalla o abre la que recibiste. Ambos pueden enviar archivos.");
         action("Crear invitación",true,()->begin(true,null));
         action("Tengo una invitación",false,()->input(false));
-        paragraph("La invitación vence en cinco minutos. Los dos códigos incluyen direcciones IP y comparten el vencimiento. Envíalos en privado.");
+        paragraph("Intercambien los dos códigos en privado y comparen la huella. Los códigos incluyen direcciones IP y vencen en 5 minutos.");
+        stun=new CheckBox(this);stun.setText("Buscar conexión por Internet");stun.setTextColor(theme.ink);stun.setChecked(true);
+        stun.setTextSize(17);stun.setMinHeight(dp(48));add(stun,10);
+        paragraph("Cloudflare recibe tu IP para buscar una ruta directa con STUN. Desmarcar esta opción desactiva STUN, aunque aún pueden existir rutas externas.");
         SharedPreferences history=getSharedPreferences("quick",0);
         long previous=history.getLong("manual",0);
         if(previous>0){
@@ -409,7 +415,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override public void onBackPressed(){
         if(panel!=null && panel.expanded())panel.collapse();
-        else if(viewer!=null)end("Conexión cerrada.");
+        else if(viewer!=null || quick!=null)end("Conexión cerrada.");
         else super.onBackPressed();
     }
     @Override public void failure(String reason){end(reason);}
@@ -426,11 +432,19 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(link!=null)link.close();link=null;
         scroll.setVisibility(View.VISIBLE);exit.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
         mediaRequested=selecting=false;selected=null;peerPlatform=null;
-        if(!isFinishing() && !isDestroyed()){home();notice.setText(reason);}
+        if(!isFinishing() && !isDestroyed()){
+            if(quick!=null){
+                setResult(RESULT_OK,new Intent().putExtra("message",reason));finish();
+            }else{home();notice.setText(reason);}
+        }
         finishing=false;
     }
     @Override protected void onResume(){
         super.onResume();active=true;
+        if(startQuick){
+            startQuick=false;
+            quick.start(getIntent().getStringExtra("origin"),getIntent().getStringExtra("dial"));
+        }
         if(link!=null)link.checkExpiry();
     }
     @Override protected void onPause(){active=false;super.onPause();}

@@ -34,11 +34,11 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
         if(app.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED){
             open.run();return;
         }
-        String fallback=direct?"También puedes pegar el código largo en Directo.":pairing?"También puedes introducir la invitación manualmente.":"También puedes usar el enlace privado sin cámara.";
+        String fallback=direct?"También puedes pegar el código largo en Usar QR.":pairing?"También puedes introducir la invitación manualmente.":"También puedes usar el enlace privado sin cámara.";
         new android.app.AlertDialog.Builder(app).setTitle("Usar la cámara para leer el QR")
             .setMessage("Kiwy procesa el QR en este teléfono. No guarda fotos ni envía imágenes de la cámara.\n\n"+
                 "1. Toca Continuar y selecciona Solo esta vez o Mientras se usa la app, según tu Android.\n\n"+
-                "2. Centra el QR de "+(direct?"Directo":pairing?"Vincular sin VPN":"Tailscale")+" en la pantalla. La cámara se cerrará al leerlo.\n\n"+fallback)
+                "2. Centra el QR de "+(direct?"la conexión directa":pairing?"la invitación del servidor":"Tailscale")+" en la pantalla. La cámara se cerrará al leerlo.\n\n"+fallback)
             .setNegativeButton("Cancelar",null).setPositiveButton("Continuar",(d,i)->open.run()).show();
     }
     private void cameraHelp(){
@@ -148,7 +148,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
                         hint.setText("QR leído. Verificando equipo…");
                         stop();setResult(RESULT_OK,new Intent().putExtra("host",link));finish();return;
                     }
-                    if(link!=null)hint.setText(direct?"Usa la invitación o respuesta QR de Directo.":pairing?"Usa el QR de Vincular sin VPN.":"Usa el QR privado de Tailscale que muestra Kiwy Remote.");
+                    if(link!=null)hint.setText(direct?"Usa el QR de la invitación o de la respuesta.":pairing?"Usa el QR de la invitación del servidor.":"Usa el QR privado de Tailscale que muestra Kiwy Remote.");
                     handler.postDelayed(this::next,130);
                 });
             });

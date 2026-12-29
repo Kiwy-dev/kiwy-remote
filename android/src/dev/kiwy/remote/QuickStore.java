@@ -57,6 +57,18 @@ final class QuickStore {
         if(bytes.length!=32)throw new GeneralSecurityException();
         return DirectCode.hex(bytes);
     }
+    // Display only. Identity checks and auto-accept still use the authenticated hello.
+    void receivedNumber(String id){prefs.edit().putString("number/"+scope,id).apply();}
+    String knownNumber(){
+        String value=prefs.getString("number/"+scope,"");
+        if(value.matches("[0-9]{12}"))return value;
+        // Before 0.20.2 the verified binding was the only offline record of our number.
+        for(QuickProfile profile:list()){
+            String bound=localFor(profile);
+            if(bound!=null)return bound;
+        }
+        return null;
+    }
     QuickProfile find(String id){
         String entry=prefs.getString(prefix+id,null);
         if(entry==null)return null;

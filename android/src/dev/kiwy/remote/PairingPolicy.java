@@ -4,6 +4,40 @@ import java.net.URI;
 
 /** One screen and at most one optional data transport. No audio or microphone. */
 final class PairingPolicy {
+    static boolean autoView(boolean outgoingMacCall,boolean host,String platform,Object control,Object autoView){
+        return outgoingMacCall && !host && "macos".equals(platform)
+            && Boolean.TRUE.equals(control) && Boolean.TRUE.equals(autoView);
+    }
+
+    // One challenge per outgoing file. Only the state lives here, never the digits.
+    static final class FileGate {
+        private boolean requested,pending;
+        boolean request(boolean negotiated,boolean sending,boolean accepted){
+            if(!negotiated || !sending || accepted || requested)return false;
+            requested=pending=true;
+            return true;
+        }
+        boolean pending(){return pending;}
+        static boolean validPin(CharSequence digits){
+            if(digits==null || digits.length()<6 || digits.length()>12)return false;
+            for(int i=0;i<digits.length();i++)if(digits.charAt(i)<'0' || digits.charAt(i)>'9')return false;
+            return true;
+        }
+        boolean reply(CharSequence digits){
+            if(!pending || !validPin(digits))return false;
+            pending=false;
+            return true;
+        }
+        static String cancellation(String reason){
+            switch(reason){
+                case "pinMissing":return "Configura un NIP de Kiwy en la Mac antes de enviar archivos.";
+                case "pinWrong":return "NIP de Kiwy incorrecto. Vuelve a elegir el archivo para intentarlo de nuevo.";
+                case "pinLocked":return "Demasiados intentos de NIP. Espera antes de volver a enviar el archivo.";
+                case "update":return "Actualiza Kiwy en ambos equipos para enviar archivos durante la sesión.";
+                default:return "El otro equipo canceló la transferencia.";
+            }
+        }
+    }
     static boolean videoOffer(String sdp){
         if(sdp==null || sdp.length()>262144 || sdp.indexOf(0)>=0)return false;
         int video=0,channels=0;

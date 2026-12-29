@@ -8,9 +8,13 @@ import android.os.Looper;
 import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 import java.io.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import static dev.kiwy.remote.PairAPI.json;
 
 /** Single active item in either direction. File I/O is serialized off the main thread. */
@@ -19,6 +23,7 @@ final class DirectTransfer {
         void progress(String message);
         void fileProgress(boolean sending,int percent);
         void offered(DirectFile file);
+        void requestPin(DirectTransfer request,String id,String description);
         void finished(String message);
     }
     private final Listener listener;
@@ -31,6 +36,7 @@ final class DirectTransfer {
     private final boolean sending;
     private volatile boolean closed,newDocument,wrote;
     private DirectFile file;
+    private DirectBatch<Uri> batch;
     private DirectFile.Receiver receiver;
     private volatile File temp;
     private Uri target,source;
@@ -39,6 +45,7 @@ final class DirectTransfer {
     private volatile StreamDestination destination;
     private boolean digestSent,digestPending;
     private boolean accepted;
+    private final PairingPolicy.FileGate gate=new PairingPolicy.FileGate();
     private int queued,completed,acknowledged,lastPercent=-1;
     private final Runnable timeout=()->cancel("Se agotó el tiempo de transferencia.");
     DirectTransfer(android.content.Context app,DirectLink session,Listener listener,boolean sending){
@@ -66,36 +73,69 @@ final class DirectTransfer {
         if(closed){out.delete();throw new InterruptedIOException();}
         return out;
     }
-    void send(Uri uri){
-        if(!sending || file!=null || closed)return;
-        listener.progress("Verificando archivo…");
-        source=uri;
+    private DirectFile metadata(Uri uri)throws IOException{
+        String name=null;long length=-1;
+        try(Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
+            if(c!=null && c.moveToFirst()){
+                name=c.getString(0);
+                if(!c.isNull(1))length=c.getLong(1);
+            }
+        }
+        if(link.streaming()){
+            if(length<0)try(android.os.ParcelFileDescriptor parcel=resolver.openFileDescriptor(uri,"r")){
+                if(parcel!=null)length=parcel.getStatSize();
+            }
+            return DirectFile.stream(DirectCode.id(),name,length);
+        }
+        if(length>DirectFile.LIMIT)throw new IOException();
+        try(InputStream in=resolver.openInputStream(uri)){return DirectFile.stage(name,in,create());}
+    }
+    void send(List<Uri> files){
+        if(!sending || file!=null || batch!=null || closed)return;
+        if(files.isEmpty() || files.size()>DirectBatch.MAX || (files.size()>1 && !link.macBatch())){
+            cancel("No se pudo enviar esta selección de archivos.");return;
+        }
+        listener.progress(files.size()==1?"Verificando archivo…":"Preparando "+files.size()+" archivos…");
         async(()->{
-            String name=null;long length=-1;
-            try(Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
-                if(c!=null && c.moveToFirst()){
-                    name=c.getString(0);
-                    if(!c.isNull(1))length=c.getLong(1);
-                }
+            if(files.size()==1){
+                DirectFile item=metadata(files.get(0));
+                ui(()->offer(item,files.get(0)));return;
             }
-            DirectFile item;
-            if(link.streaming()){
-                if(length<0)try(android.os.ParcelFileDescriptor parcel=resolver.openFileDescriptor(uri,"r")){
-                    if(parcel!=null)length=parcel.getStatSize();
-                }
-                item=DirectFile.stream(DirectCode.id(),name,length);
-            }else{
-                if(length>DirectFile.LIMIT)throw new IOException();
-                try(InputStream in=resolver.openInputStream(uri)){item=DirectFile.stage(name,in,create());}
+            LinkedHashMap<DirectFile,Uri> entries=new LinkedHashMap<>();
+            for(Uri uri:files){
+                if(closed)return;
+                entries.put(metadata(uri),uri);
             }
+            DirectBatch<Uri> proposed=new DirectBatch<>(entries);
+            JSONArray items=new JSONArray();
+            for(DirectFile item:proposed.items())items.put(json("id",item.id,"name",item.name,"size",item.size));
             ui(()->{
-                file=item;
-                JSONObject meta=item.streaming?json("t","file","v",2,"name",file.name,"size",file.size,"id",file.id):
-                    json("t","file","name",file.name,"size",file.size,"sha",file.sha,"id",file.id);
-                if(!link.send(meta)){cancel("La conexión se cerró.");return;}
-                listener.progress("Esperando que acepten "+file.name+"…");
+                batch=proposed;restart();
+                if(!link.send(json("t","fileBatch","id",batch.id,"items",items))){cancel("La conexión se cerró.");return;}
+                listener.progress("Esperando que la Mac elija qué archivos recibir…");
             });
         });
+    }
+    private void offer(DirectFile item,Uri uri){
+        file=item;source=uri;sender=null;
+        accepted=digestSent=false;queued=completed=acknowledged=0;lastPercent=-1;restart();
+        JSONObject meta=item.streaming?json("t","file","v",2,"name",file.name,"size",file.size,"id",file.id):
+            json("t","file","name",file.name,"size",file.size,"sha",file.sha,"id",file.id);
+        if(!link.send(meta)){cancel("La conexión se cerró.");return;}
+        listener.fileProgress(true,0);
+        listener.progress(batch==null?"Esperando que acepten "+file.name+"…":position()+file.name);
+    }
+    private String position(){return batch==null?"":(batch.saved()+1)+" de "+batch.selected()+" · ";}
+    private void startBatch(JSONArray ids){
+        if(ids==null || ids.length()==0 || ids.length()>DirectBatch.MAX){cancel("La Mac no aceptó archivos.");return;}
+        List<String> selected=new ArrayList<>();
+        for(int i=0;i<ids.length();i++){
+            if(!(ids.opt(i) instanceof String)){cancel("Selección de archivos no válida.");return;}
+            selected.add((String)ids.opt(i));
+        }
+        try{batch.accept(selected);}
+        catch(IllegalArgumentException bad){cancel("Selección de archivos no válida.");return;}
+        offer(batch.current(),batch.source());
     }
     private String stream(int n)throws IOException{
         if(sender==null){
@@ -150,7 +190,7 @@ final class DirectTransfer {
     private void show(int n){
         int percent=(int)(100L*Math.min((long)n*file.chunk,file.size)/file.size);
         if(percent!=lastPercent){
-            listener.progress((sending?"Enviando ":"Recibiendo ")+file.name+" · "+percent+" % de "+
+            listener.progress(position()+(sending?"Enviando ":"Recibiendo ")+file.name+" · "+percent+" % de "+
                 android.text.format.Formatter.formatFileSize(app,file.size));
             lastPercent=percent;listener.fileProgress(sending,percent);
         }
@@ -215,12 +255,41 @@ final class DirectTransfer {
             });
         });
     }
+    private String gateID(){
+        if(batch!=null)return file==null?batch.id:null;
+        return file!=null?file.id:null;
+    }
+    void replyPin(String id,CharSequence digits){
+        if(closed || !id.equals(gateID()) || !sending || accepted || !link.macFileGate() || !gate.reply(digits))return;
+        restart();
+        if(!link.send(json("t","pinReply","id",id,"data",digits.toString()))){
+            cancel("La conexión se cerró.");return;
+        }
+        listener.progress(batch!=null?"Esperando que la Mac elija qué archivos recibir…":"Esperando que la Mac acepte "+file.name+"…");
+    }
     void message(JSONObject msg){
-        if(closed || file==null || !file.id.equals(msg.opt("id")))return;
+        if(closed || !(msg.opt("id") instanceof String))return;
+        String id=msg.optString("id");
+        boolean group=batch!=null && batch.id.equals(id);
+        if(!group && (file==null || !file.id.equals(id)))return;
         String t=msg.optString("t");Object value=msg.opt("n");
         int n=value instanceof Integer?(Integer)value:-1;
         restart();
-        if(t.equals("cancel")){finish("El otro equipo canceló la transferencia.");return;}
+        if(t.equals("cancel")){
+            if(batch!=null && !group)link.send(json("t","cancel","id",batch.id));
+            finish(PairingPolicy.FileGate.cancellation(sending && !accepted && !link.host ? msg.optString("name"):""));
+            return;
+        }
+        if(t.equals("pinRequired") && id.equals(gateID()) && gate.request(link.macFileGate(),sending,accepted)){
+            listener.requestPin(this,id,group?batch.items().size()+" archivos":file.name);
+            return;
+        }
+        if(gate.pending()){cancel("La solicitud de NIP dejó de ser válida.");return;}
+        if(group){
+            if(file==null && t.equals("batchAccept"))startBatch(msg.optJSONArray("ids"));
+            else cancel("Respuesta no válida para el lote.");
+            return;
+        }
         if(sending){
             if(t.equals("accept") && !accepted){accepted=true;pump();return;}
             if(t.equals("ack") && accepted && n==acknowledged && n<completed){
@@ -231,7 +300,12 @@ final class DirectTransfer {
                 }else pump();
                 return;
             }
-            if(t.equals("saved") && accepted && acknowledged==file.total && (!file.streaming || digestSent)){finish("El otro equipo guardó "+file.name+".");return;}
+            if(t.equals("saved") && accepted && acknowledged==file.total && (!file.streaming || digestSent)){
+                if(batch==null)finish("El otro equipo guardó "+file.name+".");
+                else if(batch.markSaved(file.id))finish("La Mac guardó "+batch.saved()+" de "+batch.items().size()+" archivos.");
+                else offer(batch.current(),batch.source());
+                return;
+            }
         }else if(t.equals("chunk") && accepted && msg.opt("data") instanceof String){chunk(n,msg.optString("data"));return;}
         else if(t.equals("digest") && accepted && file.streaming && !digestPending && completed==file.total){
             verifyStream(msg.optString("sha"));return;
@@ -241,6 +315,7 @@ final class DirectTransfer {
     void cancel(String reason){
         if(closed)return;
         if(file!=null)link.send(json("t","cancel","id",file.id));
+        if(batch!=null)link.send(json("t","cancel","id",batch.id));
         finish(reason);
     }
     private void finish(String text){

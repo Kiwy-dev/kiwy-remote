@@ -19,6 +19,36 @@ final class DirectTest {
         return "K1O.1800000300."+Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray());
     }
     public static void main(String[] args)throws Exception{
+        String array="{\"t\":\"batchAccept\",\"ids\":[\"one\",\"two\"]}";
+        assert !DirectCode.flat(array) && DirectCode.shape(array,true);
+        for(String invalid:new String[]{"{\"ids\":[[]]}","{\"ids\":[{}]}","{\"a\":[],\"b\":[]}","{\"ids\":[}","[{}]","{}"})
+            assert !DirectCode.shape(invalid,true);
+        Map<DirectFile,String> proposed=new LinkedHashMap<>();
+        DirectFile first=DirectFile.stream(DirectCode.id(),"first.pdf",30);
+        DirectFile skipped=DirectFile.stream(DirectCode.id(),"second.pdf",10);
+        DirectFile last=DirectFile.stream(DirectCode.id(),"last.pdf",DirectFile.STREAM_LIMIT);
+        proposed.put(first,"first");rejects(()->new DirectBatch<>(proposed));
+        proposed.put(skipped,"skipped");proposed.put(last,"last");
+        DirectBatch<String> group=new DirectBatch<>(proposed);
+        assert group.id.matches("[0-9a-f]{32}") && group.items().size()==3;
+        rejects(()->group.accept(List.of()));
+        rejects(()->group.accept(List.of(first.id,first.id)));
+        rejects(()->group.accept(List.of(first.id,group.id)));
+        rejects(()->group.accept(List.of(DirectCode.id())));
+        group.accept(List.of(last.id,first.id));
+        rejects(()->group.accept(List.of(skipped.id)));
+        assert group.current()==last && group.source().equals("last") && group.selected()==2;
+        rejects(()->group.markSaved(first.id));
+        assert group.saved()==0 && !group.markSaved(last.id);
+        assert group.current()==first && group.source().equals("first");
+        rejects(()->group.markSaved(last.id));
+        assert group.markSaved(first.id) && group.saved()==2;
+        rejects(()->group.markSaved(first.id));
+        while(proposed.size()<DirectBatch.MAX)proposed.put(DirectFile.stream(DirectCode.id(),"same.pdf",1),"file");
+        assert new DirectBatch<>(proposed).items().size()==50;
+        proposed.put(DirectFile.stream(DirectCode.id(),"too-many.pdf",1),"extra");
+        rejects(()->new DirectBatch<>(proposed));
+        System.out.println("Direct batch metadata, limits, selection, duplicate rejection and save ordering passed");
         long now=1800000000;
         String app="m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n";
         String hash="a=fingerprint:sha-256 "+"0A:".repeat(31)+"0B\r\n";

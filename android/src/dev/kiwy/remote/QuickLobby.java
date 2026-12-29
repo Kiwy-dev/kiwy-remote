@@ -272,6 +272,17 @@ final class QuickLobby {
     }
     void save(){if(state==State.OPEN && peer!=null)edit(peer);}
     boolean saved(){return state==State.OPEN && peer!=null && peer.saved;}
+    String macDestination(){
+        if(state!=State.OPEN || automaticHost || peer==null || !"macos".equals(peer.platform) || !peer.id.equals(target))return null;
+        return peer.title()+" · "+QuickProfile.group(peer.id);
+    }
+    // Make a verified outgoing destination easy to redial. This never
+    // authorizes incoming calls from the Mac to the phone.
+    void rememberDestination(){
+        if(macDestination()==null || peer.saved)return;
+        peer.saved=true;
+        store.remember(peer);
+    }
     void thumbnail(Bitmap bitmap){
         if(!saved())return;
         try{store.thumbnail(peer,bitmap);app.progress("Miniatura guardada solo en este Android.");}

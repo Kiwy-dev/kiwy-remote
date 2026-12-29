@@ -10,7 +10,7 @@ Desde 0.20.0 se publica **Kiwy Remote** (`dev.kiwy.remote`) en [GitHub Releases]
 
 En la app principal abre **☰ → Ajustes → Buscar actualizaciones**. En la versión 0.20.1 se llama **Configuración**. Si hay una nueva versión, elige **Descargar** y confirma **Actualizar** en Android. Kiwy verifica el SHA-256 publicado antes de abrir el instalador. Si Android solicita permiso para instalar desde esta fuente, puedes retirarlo al terminar.
 
-## Inicio en Android 0.20.3
+## Inicio en Android 0.20.4
 
 1. Para **controlar otro equipo**, escribe sus 12 dígitos en **Conectar a otro equipo** y pulsa **Conectar**. También puedes tocar un equipo en **Recientes**. Si la Mac cambió de número al actualizar a 0.8.4, escribe el código nuevo de su pantalla de Inicio y vuelve a guardarla. La primera vez, comprueba el dominio del servidor antes de aceptar.
 2. Para **recibir una llamada**, pulsa **Activar código** y mantén abierta **Recibir conexiones**. Comparte el número con la persona indicada. Comprueba su nombre y código antes de pulsar **Aceptar**. Si quieres que vea la pantalla, toca **Compartir este Android** dentro de esa sesión. El control y los archivos se autorizan por separado.
@@ -31,6 +31,8 @@ La autorización afecta solo a las llamadas que recibes de ese equipo mientras t
 
 Mientras ves video de un equipo guardado puedes tocar **Guardar miniatura**. Se guarda un solo cuadro remoto en los archivos privados de este Android. No se captura la pantalla local. Usa **Equipos → ⋯ → Olvidar equipo** para retirar la miniatura y el registro o **Borrar historial y guardados** para vaciar la lista de ese servidor.
 
+Cuando llamas por código a una Mac que ya permitió a este teléfono ver y controlar la pantalla automáticamente, Kiwy abre el visor al recibir la oferta de la Mac. Si la Mac comparte una sola ventana, el control queda en pausa. El permiso de compartir la pantalla de Android sigue siendo independiente.
+
 ## Panel lateral del visor desde 0.20.1
 
 En **Inicio**, **Directo** y **Asistencia temporal**, toca la pestaña izquierda o deslízala hacia el centro. La imagen ocupa el área disponible tanto en horizontal como en vertical. Toca fuera o pulsa Atrás para cerrar el panel. **Cerrar conexión** termina la sesión. La opción **Mantener abiertos los atajos** también se aplica a este visor.
@@ -38,11 +40,15 @@ En **Inicio**, **Directo** y **Asistencia temporal**, toca la pestaña izquierda
 - Cuando te autoricen y veas la imagen, usa **Puntero y zoom**. Con un dedo mueves el cursor y con un toque haces clic. En un escritorio, toca con dos dedos para el clic derecho y deslízalos juntos para desplazar. Separa los dedos para ampliar.
 - Para macOS y Windows, **Teclado** permite escribir. En el panel se muestran hasta seis atajos compatibles según tus preferencias. **Todos los atajos** abre la lista completa. Mac incluye Spotlight y Cambiar app. Windows incluye el Administrador de tareas y Alt + Tab. En estos modos no se envían Ctrl + Alt + Supr ni atajos de la tecla Windows. Copiar y pegar actúan en el equipo remoto.
 - Al ver otro Android, el panel ofrece gestos y ajustes de zoom. Para recibir una conexión desde una Mac o PC, abre **Inicio → Activar código**, deja visible **Recibir conexiones** y marca ese número desde la computadora. En el celular elige **Aceptar → Compartir este Android** dentro de la sesión y autoriza la pantalla y, si lo deseas, los gestos.
-- En **Inicio**, usa **Guardar equipo** y después **Guardar miniatura** para recordar el escritorio. En **Inicio** y **Directo**, al ver una Mac compatible, **Enviar archivo** abre el selector después de retirar el control. La Mac deberá aceptar el archivo. Para recuperar el control, inicia una nueva conexión. En Windows y Android envía el archivo antes de compartir la pantalla.
+- En **Inicio**, usa **Guardar equipo** y después **Guardar miniatura** para recordar el escritorio.
+- En **Inicio** y **Directo**, al ver una Mac compatible, **Enviar archivos** abre el selector y conserva el permiso de control que la Mac mantenga activo. Si aparece un aviso de actualización, actualiza Kiwy en la Mac y vuelve a conectar. En Windows y Android envía el archivo antes de compartir la pantalla.
+- Si la Mac solicita el **NIP de Kiwy**, verifica el destino y el archivo. Usa el NIP que se configuró en Kiwy en esa Mac. El teléfono lo envía por la sesión cifrada para ese envío y no lo guarda. El receptor todavía debe aceptar el archivo.
 
 ## Archivos en Por código y Directo
 
-Con dos equipos compatibles con v2 puedes enviar un archivo por vez de hasta **300 GB decimales**. Elige un archivo de tamaño conocido y mantén la conexión hasta que el receptor confirme el guardado. Kiwy lee bloques de 36 KiB y comprueba el tamaño y SHA-256 al final. La transferencia usa WebRTC cifrado. No genera una segunda copia completa en la caché.
+Para una Mac compatible, mantén pulsado el primer archivo y selecciona hasta **50 archivos**. Kiwy envía primero los nombres y tamaños. La Mac elige cuáles acepta y el teléfono envía solo esos archivos, uno a uno. Si te pide un NIP, se usa para toda la selección. Si cancelas o hay un error, se detiene el resto del envío. En versiones anteriores, el selector admite un solo archivo.
+
+Con dos equipos compatibles con v2 el límite por archivo es de **300 GB decimales**. Elige archivos de tamaño conocido y mantén la conexión hasta que el receptor confirme el guardado. Kiwy lee bloques de 36 KiB y comprueba el tamaño y SHA-256 al final. La transferencia usa WebRTC cifrado. No genera una segunda copia completa en la caché.
 
 Al elegir un archivo o un destino, Kiwy inicia un servicio de transferencia en primer plano para mantener la conexión mientras el selector de Android ocupa la pantalla. El servicio se detiene al cancelar el selector, al finalizar el envío o la recepción y al desconectar. Durante el traslado, Kiwy mantiene activa su propia pantalla mientras esté visible.
 

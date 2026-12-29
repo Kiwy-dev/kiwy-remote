@@ -34,8 +34,10 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     private boolean closed,localSet,imported,opened,mine,theirs,verified,exported;
     private long expires;
     private int retries;
-    private boolean v2;
+    private boolean v2,fileGate,macPeer,batch;
     boolean streaming(){return v2;}
+    boolean macFileGate(){return ready() && !host && fileGate && macPeer;}
+    boolean macBatch(){return macFileGate() && v2 && batch;}
     private final Runnable gatherTimeout=()->fail("No se obtuvieron rutas de red. Prueba sin STUN o cambia de red.");
     private final Runnable expiry=()->fail("Este código venció. Genera una nueva invitación.");
 
@@ -137,7 +139,7 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
         if(closed || !opened || mine)return;
         if(DirectCode.now()>=expires){expiry.run();return;}
         mine=true;
-        if(write(json("t","ok","v",2)))checkVerified();
+        if(write(json("t","ok","v",2,"fileGate",1,"batch",1,"platform","android")))checkVerified();
     }
     private void checkVerified(){
         if(verified || !opened || !mine || !theirs || closed)return;
@@ -161,10 +163,21 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     private void read(byte[] bytes){
         try{
             String text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-            if(!DirectCode.flat(text)){fail(INVALID);return;}
+            boolean scalar=DirectCode.flat(text);
+            if(!scalar && (!macBatch() || !DirectCode.shape(text,true))){fail(INVALID);return;}
             JSONObject object=new JSONObject(text);
+            if(!scalar && (!"batchAccept".equals(object.opt("t")) || object.optJSONArray("ids")==null)){
+                fail(INVALID);return;
+            }
             if("ok".equals(object.opt("t")) && opened){
-                if(!theirs){v2=Integer.valueOf(2).equals(object.opt("v"));theirs=true;checkVerified();}return;
+                if(!theirs){
+                    v2=Integer.valueOf(2).equals(object.opt("v"));
+                    fileGate=Integer.valueOf(1).equals(object.opt("fileGate"));
+                    batch=Integer.valueOf(1).equals(object.opt("batch"));
+                    macPeer="macos".equals(object.opt("platform"));
+                    theirs=true;checkVerified();
+                }
+                return;
             }
             if(!ready()){fail("Se recibió una acción sin autorización. Conexión cerrada.");return;}
             listener.incoming(object);

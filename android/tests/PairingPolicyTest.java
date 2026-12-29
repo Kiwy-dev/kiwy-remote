@@ -4,6 +4,32 @@ import java.util.Arrays;
 
 final class PairingPolicyTest {
     public static void main(String[] args){
+        assert PairingPolicy.autoView(true,false,"macos",true,true);
+        assert !PairingPolicy.autoView(false,false,"macos",true,true);
+        assert !PairingPolicy.autoView(true,true,"macos",true,true);
+        assert !PairingPolicy.autoView(true,false,"android",true,true);
+        assert !PairingPolicy.autoView(true,false,"windows",true,true);
+        assert !PairingPolicy.autoView(true,false,"macos",false,true);
+        assert !PairingPolicy.autoView(true,false,"macos",true,"true");
+        assert !PairingPolicy.autoView(true,false,"macos",true,null);
+        PairingPolicy.FileGate gate=new PairingPolicy.FileGate();
+        assert !gate.reply("000001");
+        assert !gate.request(false,true,false);
+        assert !gate.request(true,false,false);
+        assert !gate.request(true,true,true);
+        assert !gate.pending() && gate.request(true,true,false);
+        assert !gate.request(true,true,false);
+        for(String invalid:new String[]{"","12345","1234567890123","12 3456","00000a","12345\n","０１２３４５"}){
+            assert !gate.reply(invalid) && gate.pending();
+        }
+        assert gate.reply("000001") && !gate.pending();
+        assert !gate.reply("000001") && !gate.request(true,true,false);
+        assert PairingPolicy.FileGate.validPin("012345678901");
+        String unknown=PairingPolicy.FileGate.cancellation("");
+        for(String reason:new String[]{"pinMissing","pinWrong","pinLocked","update"})
+            assert !PairingPolicy.FileGate.cancellation(reason).equals(unknown);
+        assert PairingPolicy.FileGate.cancellation("unexpected").equals(unknown);
+        System.out.println("Outgoing Quick Mac auto-view and one-time file PIN policy passed");
         long now=1800000000L;
         MediaHealth health=new MediaHealth();
         assert health.audio(10,1d).equals("Audio con señal");

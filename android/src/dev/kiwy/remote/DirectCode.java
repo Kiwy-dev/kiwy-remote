@@ -61,21 +61,26 @@ final class DirectCode {
         return s.length()<=MAX && (s.startsWith("K1O.") || s.startsWith("K1A."));
     }
     private static void require(boolean value){if(!value)throw new IllegalArgumentException();}
-    // The control protocol only accepts a flat object with scalar fields.
-    static boolean flat(String source){
-        boolean quoted=false,escaped=false,open=false,done=false;
+    // Only a negotiated batchAccept may carry a single array of scalar IDs.
+    static boolean flat(String source){return shape(source,false);}
+    static boolean shape(String source,boolean requireArray){
+        boolean quoted=false,escaped=false,open=false,done=false,array=false,found=false;
         for(int i=0;i<source.length();i++){
             char c=source.charAt(i);
             if(escaped){escaped=false;continue;}
             if(quoted && c=='\\'){escaped=true;continue;}
             if(c=='"'){quoted=!quoted;continue;}
             if(quoted)continue;
-            if(c=='[' || c==']')return false;
+            if(c=='['){
+                if(!open || !requireArray || found)return false;
+                found=array=true;continue;
+            }
+            if(c==']'){if(!array)return false;array=false;continue;}
             if(c=='{'){if(open || done)return false;open=true;}
-            else if(c=='}'){if(!open)return false;open=false;done=true;}
+            else if(c=='}'){if(!open || array)return false;open=false;done=true;}
             else if(!open && !Character.isWhitespace(c))return false;
         }
-        return done && !quoted && !escaped;
+        return done && !quoted && !escaped && found==requireArray;
     }
     static boolean video(String sdp){
         return PairingPolicy.videoOffer(sdp) && !sdp.toLowerCase(Locale.ROOT).contains("typ relay");

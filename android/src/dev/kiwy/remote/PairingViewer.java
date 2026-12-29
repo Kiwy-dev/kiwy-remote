@@ -185,6 +185,7 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
         return !closed && input!=null && input.state()==DataChannel.State.OPEN;
     }
     boolean authorized(){return gate.allowed(rendered,channelOpen());}
+    boolean controlRequested(){return gate.advertised && !gate.declined;}
     private void updateAccess(){
         if(closed)return;
         boolean enabled=authorized();

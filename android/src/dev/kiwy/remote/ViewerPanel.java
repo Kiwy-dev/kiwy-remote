@@ -158,7 +158,7 @@ final class ViewerPanel extends FrameLayout {
             }
         }else add(label("Solo video · Los controles se habilitan cuando el otro equipo da permiso.",14,theme.muted,false));
         if(save!=null)add(button(saved?"Guardar miniatura":"Guardar equipo",saved?"screen":"star",()->{collapse();save.run();}));
-        if(file!=null)add(button("Enviar archivo","send",()->{collapse();file.run();}));
+        if(file!=null)add(button("Enviar archivos","send",()->{collapse();file.run();}));
         if(granted)add(button("Volver a solo video","screen",()->command(viewer::disableControl)));
     }
     @Override protected void onMeasure(int width,int height){

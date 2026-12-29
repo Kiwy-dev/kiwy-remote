@@ -15,6 +15,7 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
 import com.google.zxing.EncodeHintType;
 import java.util.Collections;
+import java.util.ArrayList;
 import org.json.JSONObject;
 import static dev.kiwy.remote.PairAPI.json;
 
@@ -44,6 +45,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     private Intent pendingPicker;
     private int pickerRequest;
     private boolean pickerOpen;
+    private AlertDialog pinDialog;
     int dp(int unit){return Math.round(unit*getResources().getDisplayMetrics().density);}
     void add(View v,int pad){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(pad);
@@ -214,7 +216,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         paragraph("Cada persona elige qué acepta y dónde lo guarda. "+(link.streaming()?"Hasta 300 GB por archivo.":"Este equipo admite hasta 25 MiB por archivo."));
         if(quick!=null)action(quick.saved()?"Editar alias":"Guardar equipo",false,quick::save);
         if(quick!=null)quick.sessionOption();
-        action("Enviar archivo",true,this::choose);
+        action(canSendBatch()?"Enviar archivos":"Enviar archivo",true,this::choose);
         if(link.host){
             action("Compartir este Android",false,this::share);
             paragraph("Android pedirá permiso antes de mostrar tu pantalla. Durante la asistencia se pausan las transferencias.");
@@ -245,7 +247,15 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     private boolean busy(){return selecting || transfer!=null || sharing!=null || viewer!=null || mediaRequested || ShareSession.current!=null;}
     private void choose(){
         if(!available() || busy())return;
-        preparePicker(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),OPEN);
+        pickFiles();
+    }
+    private boolean canSendBatch(){
+        return available() && link.macBatch() && (quick==null || quick.macDestination()!=null);
+    }
+    private void pickFiles(){
+        Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        if(canSendBatch())picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+        preparePicker(picker,OPEN);
     }
     private void preparePicker(Intent intent,int request){
         pendingPicker=intent;pickerRequest=request;selecting=true;
@@ -260,6 +270,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         catch(RuntimeException unavailable){pickerOpen=false;stopFile("Se necesita un selector de archivos de Android.");}
     }
     private void releaseFile(){
+        if(pinDialog!=null){pinDialog.dismiss();pinDialog=null;}
         int request=pickerRequest;
         boolean dismiss=pickerOpen;
         pickerOpen=selecting=false;selected=null;pickerRequest=0;pendingPicker=null;
@@ -295,6 +306,46 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         notice.setText(message);
         if(panel!=null && panel.getVisibility()==View.VISIBLE)panel.status(message);
     }
+    @Override public void requestPin(DirectTransfer request,String id,String description){
+        String destination=quick==null?"Mac vinculada por QR":quick.macDestination();
+        if(request!=transfer || !active || !available() || !link.macFileGate() || destination==null
+                || pinDialog!=null || isFinishing() || isDestroyed() || (viewer!=null && !fileMode())){
+            request.cancel("No se pudo confirmar el destino del archivo.");return;
+        }
+        EditText pin=new EditText(this);
+        pin.setSingleLine(true);
+        pin.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        pin.setFilters(new InputFilter[]{new InputFilter.LengthFilter(12)});
+        pin.setHint("NIP de Kiwy · 6 a 12 dígitos");
+        pin.setSaveEnabled(false);pin.setFreezesText(false);
+        pin.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        if(Build.VERSION.SDK_INT>=29)pin.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+        pin.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING |
+            android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        pin.setFilterTouchesWhenObscured(true);
+        AlertDialog dialog=new AlertDialog.Builder(this)
+            .setTitle("NIP de Kiwy de la Mac")
+            .setMessage("Destino · "+destination+"\nEnvío · "+description+
+                "\n\nEl NIP se enviará a esa Mac por la conexión cifrada. No escribas tu contraseña de macOS.")
+            .setView(pin).setPositiveButton("Confirmar",null)
+            .setNegativeButton("Cancelar",(d,i)->request.cancel("Envío cancelado."))
+            .setOnCancelListener(d->request.cancel("Envío cancelado.")).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.setOnDismissListener(d->{pin.getText().clear();if(pinDialog==dialog)pinDialog=null;});
+        pinDialog=dialog;dialog.show();
+        Button confirm=dialog.getButton(DialogInterface.BUTTON_POSITIVE);
+        confirm.setFilterTouchesWhenObscured(true);
+        confirm.setOnClickListener(v->{
+            if(pinDialog!=dialog || request!=transfer || !active || !available() || !link.macFileGate())return;
+            if(!PairingPolicy.FileGate.validPin(pin.getText())){pin.setError("Escribe de 6 a 12 dígitos.");return;}
+            request.replyPin(id,pin.getText());
+            pin.getText().clear();dialog.dismiss();
+        });
+        pin.setOnEditorActionListener((v,action,event)->{
+            if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE)return false;
+            confirm.performClick();return true;
+        });
+    }
     @Override public void fileProgress(boolean sending,int percent){
         FileTransferService.update(this,sending,percent);
     }
@@ -314,14 +365,28 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(!available() || (viewer!=null && (request!=OPEN || !fileMode())) || sharing!=null || ShareSession.current!=null){
             stopFile("La selección se canceló.");return;
         }
+        if(result==RESULT_OK && data!=null && request==OPEN && transfer==null){
+            ClipData clip=data.getClipData();
+            int count=clip==null?1:clip.getItemCount();
+            if(count<1 || count>DirectBatch.MAX || (count>1 && !canSendBatch())){
+                stopFile(canSendBatch()?"Elige hasta "+DirectBatch.MAX+" archivos.":"Elige un solo archivo.");return;
+            }
+            ArrayList<Uri> files=new ArrayList<>();
+            for(int i=0;i<count;i++){
+                Uri uri=clip==null?data.getData():clip.getItemAt(i).getUri();
+                if(uri==null || !"content".equals(uri.getScheme()) || files.contains(uri)){
+                    stopFile("Selección de archivos no válida.");return;
+                }
+                files.add(uri);
+            }
+            transferPage("Preparando envío");
+            transfer=new DirectTransfer(this,link,this,true);transfer.send(files);return;
+        }
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
         if(uri==null || !"content".equals(uri.getScheme())){
             stopFile(request==SAVE?"Recepción cancelada.":"Selección cancelada.");return;
         }
-        if(request==OPEN && transfer==null){
-            transferPage("Preparando envío");
-            transfer=new DirectTransfer(this,link,this,true);transfer.send(uri);
-        }else if(request==SAVE && target!=null && target==transfer){
+        if(request==SAVE && target!=null && target==transfer){
             transferPage("Recibiendo archivo");target.save(uri);
         }else stopFile("La solicitud ya no está activa.");
     }
@@ -333,6 +398,11 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
                 end("No se puede aceptar esta pantalla. Termina la transferencia antes de compartir.");return;
             }
             mediaRequested=true;peerPlatform=msg.optString("platform");
+            if(PairingPolicy.autoView(active && quick!=null && quick.macDestination()!=null,link.host,
+                    peerPlatform,msg.opt("control"),msg.opt("autoView"))){
+                quick.rememberDestination();
+                view(msg.optString("sdp"),true);return;
+            }
             page("Invitación a ver pantalla");
             boolean control=msg.optBoolean("control");
             paragraph(control?"Ofrecen permiso de control para esta sesión. Puedes elegir solo ver.":"Te ofrecen una vista de la pantalla sin control.");
@@ -386,35 +456,35 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         scroll.setVisibility(other);notice.setVisibility(other);exit.setVisibility(other);
         ViewerPanel.immersive(root,show);
     }
-    // Only the Mac currently accepts transfers during video, after ending input.
+    // File selection releases pressed keys, not the host's grant. A withdrawal
+    // received while the picker is open is handled by the original viewer.
+    private boolean canSendFromViewer(){
+        return viewer!=null && "macos".equals(peerPlatform) && (link.macFileGate() || !viewer.controlRequested());
+    }
     private boolean fileMode(){
-        return panel!=null && panel.getVisibility()==View.GONE && "macos".equals(peerPlatform)
-            && !viewer.authorized();
+        return panel!=null && panel.getVisibility()==View.GONE && canSendFromViewer();
     }
     private void sendFromViewer(){
-        if(viewer==null || !available() || transfer!=null || selecting)return;
+        if(viewer==null || !available() || !active || transfer!=null || selecting || ShareSession.current!=null)return;
         if(!"macos".equals(peerPlatform)){
             new AlertDialog.Builder(this).setTitle("Enviar archivo")
                 .setMessage("Este equipo pausa los archivos al compartir pantalla. Para enviar uno, cierra la conexión, vuelve a conectar y elige Enviar archivo antes de compartir pantalla.")
                 .setPositiveButton("Entendido",null).show();
             return;
         }
-        PairingViewer current=viewer;
-        if(current.authorized()){
-            new AlertDialog.Builder(this).setTitle("¿Pasar a solo video?")
-                .setMessage("Para enviar un archivo a la Mac se retira el control. La Mac debe aceptar el archivo. Para volver a controlar tendrás que reconectar.")
-                .setNegativeButton("Cancelar",null)
-                .setPositiveButton("Solo video y enviar",(d,i)->openFromViewer(current)).show();
-        }else openFromViewer(current);
-    }
-    private void openFromViewer(PairingViewer current){
-        if(viewer!=current || !available() || !active || transfer!=null || selecting || ShareSession.current!=null)return;
-        current.disableControl();
-        showVideo(false);page("Enviar archivo");
-        preparePicker(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),OPEN);
+        if(!canSendFromViewer()){
+            new AlertDialog.Builder(this).setTitle("Actualiza Kiwy en la Mac")
+                .setMessage("Para enviar archivos sin perder el control, actualiza Kiwy en la Mac y vuelve a conectar.")
+                .setPositiveButton("Entendido",null).show();
+            return;
+        }
+        viewer.release();
+        showVideo(false);page(canSendBatch()?"Enviar archivos":"Enviar archivo");
+        pickFiles();
     }
     @Override public void onBackPressed(){
         if(panel!=null && panel.expanded())panel.collapse();
+        else if(transfer!=null || selecting)stopFile("Transferencia cancelada.");
         else if(viewer!=null || quick!=null)end("Conexión cerrada.");
         else super.onBackPressed();
     }
@@ -449,6 +519,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override protected void onPause(){
         active=false;
+        if(pinDialog!=null && transfer!=null)transfer.cancel("Envío cancelado al salir de Kiwy.");
         if(quick!=null)quick.pause();
         super.onPause();
     }

@@ -82,7 +82,7 @@ struct HostResponse: Sendable {
 
 actor HostHTTPServer {
     typealias Handler = @Sendable (HostRequest) async throws -> HostResponse
-    typealias UploadCreator = @Sendable (String, String, String?, String?, Bool, String?) async throws -> (url: URL, handle: FileHandle?, relativePath: String, releaseLease: (@Sendable () -> Void)?)
+    typealias UploadCreator = @Sendable (String, String, String?, String?, Bool, String?, String?) async throws -> (url: URL, handle: FileHandle?, relativePath: String, releaseLease: (@Sendable () -> Void)?)
     typealias DownloadLookup = @Sendable (String) async -> (url: URL, name: String)?
 
     private static let directCookieName = "tr_direct"
@@ -373,7 +373,7 @@ actor HostHTTPServer {
             return .error("Esta sesión no te pertenece.", status: 403)
         }
         let result = await response(to: request, local: false, direct: false, origin: origin,
-                                    clientIP: ip, hostHeader: host)
+                                    clientIP: ip, hostHeader: host, authenticatedDevice: device.id)
         if path == "/api/offer", result.status == 200,
            let id = (try? JSONObject.decode(result.body))?["sessionID"] as? String {
             guard accounts.validIDs().contains(active.id) else {
@@ -542,7 +542,7 @@ actor HostHTTPServer {
 
     // MARK: - Shared File & API Handlers
 
-    private nonisolated func handleFileUpload(_ request: HTTPRequest) async -> HostResponse {
+    private nonisolated func handleFileUpload(_ request: HTTPRequest, authenticatedDevice: String?) async -> HostResponse {
         let filename = request.headers["x-filename"] ?? "file"
         let relativePath = request.headers["x-relative-path"]
         let transferId = request.headers["x-transfer-id"]
@@ -550,7 +550,7 @@ actor HostHTTPServer {
         let destination = (request.headers["x-destination"] ?? "downloads").lowercased()
         let destinationPath = request.headers["x-destination-path"]
         do {
-            let (targetURL, handle, storedPath, releaseLease) = try await createUpload(filename, destination, relativePath, transferId, isDirectory, destinationPath)
+            let (targetURL, handle, storedPath, releaseLease) = try await createUpload(filename, destination, relativePath, transferId, isDirectory, destinationPath, authenticatedDevice)
             defer { releaseLease?() }
             var bytesWritten: Int64 = 0
             if isDirectory || handle == nil {
@@ -672,12 +672,12 @@ actor HostHTTPServer {
         return inlined.data(using: .utf8)!
     }
 
-    private func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, inlineStatus: Bool = true) async -> HostResponse {
+    private func response(to request: HTTPRequest, local: Bool, direct: Bool, origin: String, clientIP: String?, hostHeader: String?, authenticatedDevice: String? = nil, inlineStatus: Bool = true) async -> HostResponse {
         if request.path == "/api/files/upload" && request.method == "POST" {
             guard originMatches(request.headers["origin"], expected: origin) else {
                 return .error("Open this action from Kiwy Remote.", status: 403)
             }
-            return await handleFileUpload(request)
+            return await handleFileUpload(request, authenticatedDevice: authenticatedDevice)
         }
         if request.path == "/api/files/download" && request.method == "GET" {
             return await handleFileDownload(request)

@@ -9,6 +9,7 @@
 #include <vector>
 
 namespace tv {
+struct KiwyPair;
 class Transfer {
 public:
     static constexpr size_t kMaxClipboardTextBytes = 2 * 1024 * 1024;
@@ -24,10 +25,12 @@ public:
         std::wstring path;
         std::string relativePath;
         std::wstring folderLeaseKey;
+        std::string inboxPeer;
     };
 
     // A fixture directory isolates uploads and supplies a known download without clipboard writes.
-    explicit Transfer(const std::wstring& fixtureDirectory = {});
+    explicit Transfer(const std::wstring& fixtureDirectory = {}, const KiwyPair* pair = nullptr);
+    const KiwyPair* pairing() const {return pair_;}
     void syncSequence();
     std::string clipboardText() const;
     bool setClipboardText(const std::string& text, std::string* err = nullptr);
@@ -68,6 +71,7 @@ private:
                            const std::string& rawDestinationPath) const;
 
     std::wstring fixtureDirectory_;
+    const KiwyPair* pair_;
     mutable std::mutex mutex_;
     mutable std::mutex dirReservationMutex_;
     mutable transfer_path::TopDirReservationTable dirReservations_;

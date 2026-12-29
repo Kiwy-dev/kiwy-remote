@@ -1,22 +1,47 @@
 # Kiwy Remote para Android
 
-Visor nativo para teléfonos ARM64 con Android 9 o posterior. La APK de prueba usa una firma local de desarrollo. La app abre el escritorio con WebRTC sin WebView y solicita la cámara solo al escanear un QR. No requiere permiso de micrófono ni de almacenamiento general.
+Aplicación nativa para teléfonos ARM64 con Android 9 o posterior. La APK de prueba usa una firma local de desarrollo. La app abre el escritorio con WebRTC sin WebView y solicita la cámara solo al escanear un QR. No requiere permiso de micrófono ni de almacenamiento general.
 
-## Conectar
+## Asistencia temporal sin VPN
+
+Usa un servidor HTTPS de vinculación que reconozcas y comprueba su dominio antes de continuar. Si la red impide una conexión directa, el servidor necesita TURN con credenciales temporales. Cada invitación se usa una vez y vence en tres minutos. Antes de aceptar, compara **los seis dígitos en ambas pantallas** con la persona a la que vas a ayudar. Si no coinciden, cancela. No compartas códigos ni QR en capturas públicas.
+
+### Ver otro equipo
+
+Elige **Vincular sin VPN → Escanear invitación** para el QR temporal. También puedes pegar la invitación completa o escribir la dirección del servidor y los 12 dígitos. El QR de **Controlar con Tailscale** es distinto y sirve para las conexiones privadas de la siguiente sección.
+
+La asistencia muestra una sola pantalla sin audio ni transferencia de archivos. **Controles** aparece al recibir la imagen y el permiso explícito del anfitrión. Mueve un dedo para desplazar el puntero, toca para pulsar y mantén pulsado para arrastrar. Usa dos dedos para desplazar el contenido o sepáralos para ampliar. También hay botones en **Controles → Puntero y zoom**. El teclado remoto solo está disponible para computadoras compatibles. Puedes volver a **Solo video** o salir en cualquier momento. Al dejar la app, la asistencia como visor se cierra.
+
+### Compartir este Android
+
+1. Elige **Compartir este Android**, escribe el servidor HTTPS y pulsa **Crear invitación**. Muestra el QR a la persona indicada o dale el servidor y el código. Confirma los seis dígitos.
+2. Elige **Solo ver** para mostrar la imagen. Acepta las notificaciones para mantener visible el botón **Detener**. Si lo denegaste, abre **Ajustes → Apps → Kiwy Remote → Notificaciones**. En el aviso de captura de Android elige una sola app si el sistema ofrece esa opción. La ventana de Kiwy y las apps con contenido protegido pueden verse negras.
+3. Si necesitas ayuda con toques o deslizamientos, usa **Configurar gestos** y abre **Accesibilidad → Apps descargadas o instaladas → Kiwy · Gestos de asistencia**. Si Android restringe este ajuste, usa **Solo ver**. Regresa a Kiwy, elige **Ver y controlar → Permitir esta vez** y autoriza la captura de pantalla completa. Cierra el contenido privado antes de comenzar. El servicio comprueba el nombre de la app activa para evitar gestos en Kiwy y en ventanas del sistema. No lee el texto de las ventanas. Los gestos excluyen los bordes y el teclado remoto.
+4. **Retirar control** vuelve a solo imagen. Para finalizar, pulsa **Detener** en la notificación o **Terminar sesión** en Kiwy. La sesión dura hasta 30 minutos. Puedes desactivar el servicio de gestos en **Ajustes → Accesibilidad** cuando acabes.
+
+## Conectar con Tailscale
 
 1. En la Mac inicia Kiwy Remote, con Tailscale conectado. Activa Grabación de pantalla y Accesibilidad para el anfitrión instalado. Una firma local nueva puede requerir volver a autorizar la app.
 2. En **Kiwy Remote → Compartir esta Mac → Vincular dispositivo**, comprueba el nombre y la IP del teléfono de tu cuenta y autorízalo. El QR muestra la dirección privada de la Mac sin credenciales. Retira el acceso desde la misma sección.
-3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En Kiwy Remote toca **Escanear QR** y confirma la computadora. Puedes elegir **Usar enlace en lugar del QR** si no tienes la cámara disponible. Marca **Recordarme durante 30 días** si es tu teléfono y toca **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. El QR evita escribir el nombre de red y no contiene credenciales.
-4. **Mis equipos** solo muestra los anfitriones que agregaste desde este teléfono y que siguen visibles para tu cuenta y red. El primer inicio de sesión agrega la Mac. Para agregar otro anfitrión, toca **Agregar** y escanea el QR o introduce su nombre corto en la misma red, su nombre MagicDNS completo o el enlace HTTPS. La app verifica el acceso antes de registrarlo. Usa **★** para ordenarlo como favorito. Un nombre DNS no autoriza el acceso. **⋯ → Quitar de mis equipos** borra la ficha y la cookie local. Puedes revocar una sesión o un dispositivo desde la Mac.
-5. **Conectar** abre video H.264 con un objetivo de 30 fps y recibe el audio del sistema por WebRTC cuando el anfitrión lo proporciona. La velocidad real varía con el equipo, el movimiento y la red. Al salir se desconecta el video. La Mac debe permanecer despierta. **Cerrar sesión** invalida el acceso guardado para ese inicio de sesión.
+3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En Kiwy Remote toca **Escanear QR** y confirma la computadora. Puedes elegir **Usar enlace en lugar del QR** si no tienes la cámara disponible. Marca **Recordarme si el equipo lo permite** si es tu teléfono y toca **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. La ficha del equipo muestra el vencimiento local cuando el anfitrión lo informa. Este QR de Tailscale evita escribir el nombre de red y no contiene credenciales.
+4. **Mis equipos** conserva los equipos agregados por cuenta y red. **Guardado · Sin verificar** indica una ficha local. Pulsa **Verificar acceso** para volver a comprobarla. Estar en la VPN no garantiza que Kiwy esté compartiendo. El primer inicio de sesión agrega la Mac. Para agregar otro anfitrión, toca **Agregar** y escanea el QR o introduce su nombre corto en la misma red, su nombre MagicDNS completo o el enlace HTTPS. La app verifica el acceso antes de registrarlo. Usa **★** para ordenarlo como favorito. Un nombre DNS no autoriza el acceso. **⋯ → Quitar de mis equipos** borra la ficha y la cookie local. Puedes revocar una sesión o un dispositivo desde la Mac.
+5. **Conectar** abre video H.264 con un objetivo de 30 fps y recibe el audio del sistema por WebRTC cuando el anfitrión lo proporciona. La velocidad real varía con el equipo, el movimiento y la red. Ante una interrupción de red o ausencia de video inicial, el visor permite hasta dos intentos automáticos de reconexión. Puedes cancelarlos desde la lista de equipos. Al salir se desconecta el video. La Mac debe permanecer despierta. **Cerrar sesión** invalida el acceso guardado para ese inicio de sesión.
 
 ## Windows
 
 En Windows abre **Compartir esta PC** y autoriza el teléfono. Escanea el QR y activa el guardado en ambos dispositivos para conservar la sesión hasta el fin del permiso.
 
-**Conectar** abre la pantalla compartida con audio. **Entrar a Windows** abre una sesión de Windows en la propia app mediante IronRDP. Esta opción puede bloquear el monitor físico. Requiere Windows Pro o compatible con RDP, NLA y Kiwy 0.5 activo. Compara el código de identidad con el que se ve en Ajustes en la PC antes de introducir la contraseña de una cuenta local autorizada. Revisa la [guía de Windows](../windows/README.md).
+**Conectar** abre la pantalla compartida con audio. **Entrar a Windows** abre una sesión de Windows en la propia app mediante IronRDP. Esta opción puede bloquear el monitor físico. Cancelar el diálogo de acceso conserva la asistencia actual. **Desconectar sin cerrar sesión** sale del visor RDP, que no incluye audio. Requiere Windows Pro o compatible con RDP, NLA y Kiwy 0.5 activo. Compara el código de identidad con el que se ve en Ajustes en la PC antes de introducir la contraseña de una cuenta local autorizada. Revisa la [guía de Windows](../windows/README.md).
 
-En **Pasar datos** puedes enviar archivos, una carpeta como ZIP o texto y enlaces. Copia un archivo en la PC y pulsa **Recibir archivo** o **Guardar** para elegir su destino en Android. Para recibir carpetas o varios archivos, comprímelos primero en la computadora. El selector de Android mantiene la conexión durante un máximo de dos minutos. Se necesita espacio local para el ZIP temporal.
+## Dónde se guardan los archivos
+
+En **Configuración → Archivos recibidos** o **Pasar datos → Carpeta de recepción**, elige una carpeta para la computadora seleccionada. Por defecto Android pregunta dónde guardar cada descarga.
+
+1. Crea una carpeta exclusiva en Documentos. Entra en ella y pulsa **Usar esta carpeta**. El permiso del sistema permite leer y escribir en esa carpeta y sus subcarpetas.
+2. Confirma el archivo y su destino antes de recibirlo. **Abrir carpeta** usa la app de archivos disponible. Abrir otra app desconecta el visor.
+3. Puedes **Cambiar carpeta** o volver a **Preguntar cada vez**. Los archivos recibidos se conservan. Si asignaste la misma carpeta a más de un equipo, Android mantiene el permiso hasta que el último equipo la deje de usar.
+
+En **Pasar datos** puedes enviar archivos, una carpeta como ZIP o texto y enlaces. Copia un archivo en la PC y pulsa **Recibir archivo de la computadora**. Confirma el nombre y el tamaño. Kiwy valida primero la descarga en un archivo temporal. Después escribe un documento nuevo en la carpeta elegida o te pregunta dónde guardarlo. Usa un proveedor que informe el tamaño inicial del documento. Si el proveedor no puede retirar una copia parcial, la app te avisará. Para recibir carpetas o varios archivos, comprímelos primero en la computadora. El selector de Android mantiene la conexión durante un máximo de dos minutos. Se necesita espacio local para el ZIP temporal o la copia de la descarga. Si se interrumpe un envío de varios archivos, revisa si el último llegó antes de reintentar. Los confirmados se excluyen del reintento. La cancelación durante una operación de red puede esperar al fin de una lectura.
 
 ## Desbloquear la Mac desde Android
 
@@ -29,7 +54,7 @@ El desbloqueo requiere una sesión de escritorio activa. No funciona durante el 
 
 ## Calidad de imagen
 
-En **Mis equipos** toca el icono de ajustes arriba a la derecha. **Configuración → Calidad de imagen** guarda la preferencia de este teléfono para las próximas conexiones. Alta es el valor inicial. Si el equipo ya tenía una preferencia, se conserva al actualizar. Durante la sesión, abre la pestaña izquierda para consultar la resolución recibida.
+En **Mis equipos** toca el icono de ajustes arriba a la derecha. **Configuración → Calidad de imagen** guarda la preferencia de este equipo para las próximas conexiones. En **Atajos → Pantalla y calidad** puedes cambiar de monitor o perfil. El visor se reconecta para aplicar el cambio. Alta es el valor inicial. Si el equipo ya tenía una preferencia, se conserva al actualizar. Durante la sesión, abre la pestaña izquierda para consultar la resolución recibida.
 
 | Modo | Límite de imagen horizontal | Tope de video |
 |---|---:|---:|
@@ -47,7 +72,7 @@ Los trazos y tiempos se generaron con Gemini y se adaptaron a Canvas en `Pointer
 
 ## Controles
 
-Toca la pestaña izquierda para abrir **Atajos**. Se oculta tras cuatro segundos de inactividad, al tocar fuera del panel o al usar una tarjeta. Si la exploración táctil de accesibilidad está activa, el panel espera a que lo cierres. **Silenciar** y **Oír audio** controlan el sonido en el teléfono. **Salir** vuelve a Mis equipos sin cerrar tu sesión.
+Toca la pestaña izquierda para abrir **Atajos**. Se oculta tras cuatro segundos de inactividad, al tocar fuera del panel o al usar una tarjeta. Cuando usas el teclado, un servicio de accesibilidad o la opción **Mantener abiertos los atajos**, el panel espera a que lo cierres. **Silenciar** y **Oír audio** controlan el sonido en el teléfono. **Salir** vuelve a Mis equipos sin cerrar tu sesión.
 
 | Acción | Gesto o botón |
 |---|---|
@@ -60,13 +85,19 @@ Toca la pestaña izquierda para abrir **Atajos**. Se oculta tras cuatro segundos
 | Ejecutar una combinación | **Atajos** elige los comandos del sistema remoto. Copiar y pegar aquí usan el portapapeles remoto. |
 | Ampliar o ajustar | Separa dos dedos para ampliar hasta 4×. Júntalos hasta el 100 % para volver a ver toda la pantalla. Aparece un indicador temporal del aumento. Mueve el cursor hacia un borde para recorrer el escritorio ampliado. |
 
-Desde la ficha del anfitrión, **Enviar archivo** abre el selector de Android y lo manda a Descargas. **Portapapeles** permite enviar texto o enlaces y recibir el texto del equipo con una acción explícita. No se ejecutan instaladores.
+### Manejo sin gestos múltiples
+
+En la asistencia compartida y en RDP, **Puntero y zoom** permite clic derecho, mover el cursor por pasos, iniciar o soltar un arrastre, desplazar en ambos ejes, acercar, alejar y volver al 100 %. Con teclado físico abre el panel con Ctrl + Alt + Esc cuando el escritorio tiene el foco. Tab permite recorrer los botones locales. El Tab remoto se envía desde el panel de Windows o con un atajo configurado.
+
+**Lector del equipo** envía el atajo de VoiceOver o Narrador solo tras confirmación. El lector habla en la computadora. Para oírlo en Android se necesita una sesión con audio compartido. TalkBack identifica los botones y las acciones del visor. La imagen de video no transmite la estructura accesible de las aplicaciones del otro equipo.
+
+Desde la ficha del anfitrión, **Pasar datos → Enviar archivos** abre el selector de Android. Los archivos llegan a la carpeta de recepción del otro equipo, que por defecto es Descargas. **Portapapeles** permite enviar texto o enlaces y recibir el texto del equipo con una acción explícita. No se ejecutan instaladores.
 
 ## Tarjetas de atajos
 
 En **Configuración → Atajos de la pestaña** elige de uno a seis comandos por sistema. **Guardar** aplica tu selección y **Restablecer** recupera las cuatro tarjetas iniciales de ese sistema. Las tarjetas muestran la combinación del equipo remoto. **Forzar salida** en Mac abre el cuadro de selección de aplicaciones. **Seguridad** permite entrar al cliente nativo de Kiwy cuando el anfitrión carece de servicio de desbloqueo propio. En anfitriones compatibles solicita Ctrl + Alt + Supr por el canal de control y requiere el servicio del anfitrión y [compatibilidad con la política de Windows](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas). La confirmación del servicio indica que recibió la solicitud. Para abrir el Administrador de tareas directamente usa Ctrl + Mayús + Esc.
 
-[MagicDNS de Tailscale](https://tailscale.com/docs/features/magicdns) permite ubicar un equipo por su nombre dentro de la red. El acceso a Kiwy Remote sigue requiriendo una cuenta y un equipo autorizados.
+[MagicDNS de Tailscale](https://tailscale.com/docs/features/magicdns) permite ubicar un equipo por su nombre dentro de la red. El control remoto por Tailscale requiere una cuenta y un equipo autorizados.
 
 ## Compilar y probar
 

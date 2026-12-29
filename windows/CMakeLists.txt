@@ -272,3 +272,6 @@ endif()
 
 add_executable(kiwy-pair-test EXCLUDE_FROM_ALL tests/test_kiwy_pair.cpp)
 target_link_libraries(kiwy-pair-test PRIVATE crypt32)
+
+add_executable(kiwy-inbox-test EXCLUDE_FROM_ALL tests/test_kiwy_inbox.cpp)
+target_link_libraries(kiwy-inbox-test PRIVATE host comctl32 d2d1 dwrite uiautomationcore)

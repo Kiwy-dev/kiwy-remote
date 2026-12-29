@@ -5,5 +5,12 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../KiwyRemote/AddressPolicy.cs" Link="AddressPolicy.cs"/><Compile Include="../KiwyRemote/Grant.cs" Link="Grant.cs"/></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../KiwyRemote/AddressPolicy.cs" Link="AddressPolicy.cs"/>
+    <Compile Include="../KiwyRemote/Grant.cs" Link="Grant.cs"/>
+    <Compile Include="../KiwyRemote/Recovery.cs" Link="Recovery.cs"/>
+    <Compile Include="../KiwyRemote/PairingClient.cs" Link="PairingClient.cs"/>
+    <Compile Include="../KiwyRemote/DeviceInbox.cs" Link="DeviceInbox.cs"/>
+    <Compile Include="../KiwyRemote/InputPacket.cs" Link="InputPacket.cs"/>
+  </ItemGroup>
 </Project>

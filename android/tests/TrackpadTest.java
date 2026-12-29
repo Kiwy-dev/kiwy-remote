@@ -24,6 +24,10 @@ public class TrackpadTest implements Trackpad.Output {
         t.rebase(-100,0,1000,400,600,400);
         assert t.x==.5f && t.y==.5f;
         expect();
+        t.toggleDrag();t.step(.1f,.1f);t.down(0,0,0);t.hold();t.up(50);
+        assert t.dragging();t.toggleDrag();expect("2.0","1.0","3.0");
+        assert !t.dragging();t.click(2);expect("2.2","3.2");
+        t.toggleDrag();t.cancel();t.cancel();expect("2.0","3.0");
         for(int[] size:new int[][]{{3039,930},{1440,2880},{1440,1360},{2800,480}}){
             int[] video=Trackpad.fit(size[0],size[1],1140,738,1);
             assert video[0]<=size[0] && video[1]<=size[1];

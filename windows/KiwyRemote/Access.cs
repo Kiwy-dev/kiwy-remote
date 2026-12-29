@@ -34,7 +34,13 @@ public partial class MainWindow
             bool nla=Registry.GetValue(path+@"\WinStations\RDP-Tcp","UserAuthentication",null) is 1;
             var id=WindowsIdentity();
             NativeIdentity.Text=id=="-"?"Identidad pendiente. Activa Escritorio remoto con NLA y vuelve a compartir.":"Código de esta PC para Kiwy   "+id[..12];
-            RdpStatus.Text=!enabled?"Escritorio remoto desactivado":!nla?"Revisa la autenticación de nivel de red":
+            string edition=Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion","EditionID",null) as string ?? "";
+            bool home=edition.StartsWith("Core",StringComparison.OrdinalIgnoreCase);
+            RdpButton.IsEnabled=!home;
+            NativeIdentity.Visibility=home?Visibility.Collapsed:Visibility.Visible;
+            RdpStatus.Text=home
+                ?"Windows Home puede conectarse a otra PC, pero no recibir conexiones de Escritorio remoto."
+                :!enabled?"Escritorio remoto desactivado":!nla?"Revisa la autenticación de nivel de red":
                 "Escritorio remoto habilitado con autenticación de nivel de red";
         }catch(Exception){RdpStatus.Text="Comprueba la configuración en Windows.";}
     }
@@ -57,7 +63,7 @@ public partial class MainWindow
     void OpenRdp(object sender,RoutedEventArgs e){
         try{
             var host=AddressPolicy.Parse(Address.Text).IdnHost;
-            if(!Confirm($"¿Abrir Escritorio remoto de Microsoft para {host}? Necesitas autorización de Windows. Puede interrumpir la sesión local."))return;
+            if(!Confirm($"¿Abrir Escritorio remoto de Microsoft para {host}?\n\nRequiere una PC compatible con RDP habilitado, conexión por Tailscale y una cuenta de Windows autorizada. Puede bloquear la pantalla local. Dejar de compartir en Kiwy no cierra la sesión de Windows.\n\nSi cancelas, tu asistencia actual seguirá igual."))return;
             var start=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"mstsc.exe")){UseShellExecute=false};
             start.ArgumentList.Add("/v:"+host);
             start.ArgumentList.Add("/prompt");

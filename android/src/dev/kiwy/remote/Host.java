@@ -23,7 +23,7 @@ final class Host {
     final String origin;
     private final SharedPreferences prefs;
     private final Context context;
-    private String cookie;
+    private volatile String cookie;
     private static final String ALIAS = "KiwySessionV1";
 
     Host(Context c, String address) {
@@ -69,13 +69,13 @@ final class Host {
         File zip=File.createTempFile("Kiwy-",".zip",context.getCacheDir());
         try{
             new FolderZip(context.getContentResolver(),tree).create(zip);
-            return upload(Uri.fromFile(zip));
+            TransferBatch.checkCancelled();return upload(Uri.fromFile(zip));
         }finally{zip.delete();}
     }
     void disconnect(String id)throws Exception {
         call("/api/sessions/"+URLEncoder.encode(id,"UTF-8"),"DELETE",null,null);
     }
-    JSONObject download(IncomingFile file,Uri target)throws Exception{
+    File download(IncomingFile file)throws Exception{
         HttpsURLConnection conn=(HttpsURLConnection)new URL(origin+"/api/files/download?token="+file.token).openConnection();
         conn.setInstanceFollowRedirects(false);conn.setUseCaches(false);
         conn.setConnectTimeout(10000);conn.setReadTimeout(30000);
@@ -88,12 +88,39 @@ final class Host {
             if(code==401){forget();throw new Expired();}
             if(code!=200 || conn.getContentLengthLong()!=file.bytes)
                 throw new IOException("El archivo cambió o caducó. Vuelve a copiarlo en la computadora.");
-            try(InputStream in=conn.getInputStream();OutputStream out=context.getContentResolver().openOutputStream(target,"wt")){
-                if(out==null)throw new IOException("No se puede guardar aquí.");
-                file.copy(in,out);
-            }
-            return new JSONObject().put("name",file.name);
+            File staged=null;
+            try(InputStream in=conn.getInputStream()){
+                staged=file.stage(in,context.getCacheDir());
+                return staged;
+            }catch(Exception e){if(staged!=null)staged.delete();throw e;}
         }finally{conn.disconnect();}
+    }
+    // Only called on a fresh ACTION_CREATE_DOCUMENT result. Existing documents
+    // are never opened by this path; refuse providers that cannot report size.
+    void publish(IncomingFile file,File staged,Uri target)throws IOException{
+        ContentResolver resolver=context.getContentResolver();
+        if(!android.provider.DocumentsContract.isDocumentUri(context,target))
+            throw new IOException("Elige un proveedor de documentos compatible.");
+        try(Cursor meta=resolver.query(target,new String[]{OpenableColumns.SIZE},null,null,null)){
+            if(meta==null || !meta.moveToFirst() || meta.isNull(0) || meta.getLong(0)!=0)
+                throw new IOException("Elige un destino nuevo que permita comprobar el tamaño.");
+        }
+        try(InputStream source=new FileInputStream(staged);OutputStream out=resolver.openOutputStream(target,"w")){
+            if(out==null)throw new IOException("No se puede guardar aquí.");
+            file.copy(source,out);
+        }catch(Exception e){
+            boolean removed=false;
+            try{removed=android.provider.DocumentsContract.deleteDocument(resolver,target);}
+            catch(Exception ignored){}
+            throw new IOException(removed?"No se completó el guardado. Se retiró el archivo parcial.":
+                "El proveedor no retiró el archivo incompleto. Elimínalo antes de reintentar.",e);
+        }
+    }
+    String displayName(Uri uri){
+        try(Cursor row=context.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(row!=null && row.moveToFirst() && !row.isNull(0))return row.getString(0);
+        }catch(RuntimeException ignored){}
+        return "Archivo";
     }
     private JSONObject call(String route,String method,JSONObject body,Uri upload)throws Exception {
         HttpsURLConnection conn = (HttpsURLConnection)new URL(origin+route).openConnection();
@@ -126,7 +153,7 @@ final class Host {
                 try(InputStream input=resolver.openInputStream(upload);OutputStream output=conn.getOutputStream()){
                     if(input==null)throw new IOException("No se pudo leer el archivo.");
                     byte[] buffer=new byte[65536]; int n;
-                    while((n=input.read(buffer))!=-1)output.write(buffer,0,n);
+                    while((n=input.read(buffer))!=-1){TransferBatch.checkCancelled();output.write(buffer,0,n);}
                 }
             }else if(body!=null) {
                 conn.setRequestProperty("Content-Type","application/json");

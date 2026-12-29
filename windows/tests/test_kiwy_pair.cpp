@@ -3,7 +3,11 @@
 #include "../host/KiwyStore.h"
 #endif
 int main(){
-    tv::KiwyPair pair{"desktop"};
+    tv::KiwyPair pair{"desktop",{}, {}};
+    if (tv::KiwyPair::inboxName("Mac_a1-Z")!="Equipo-~Mac_a1-~Z" ||
+        tv::KiwyPair::inboxName("mac")=="Equipo-~Mac" ||
+        !tv::KiwyPair::inboxName("../bad").empty() || !tv::KiwyPair::inboxName("").empty() ||
+        !tv::KiwyPair::inboxName("~Mac").empty())return 14;
     const int64_t now=std::time(nullptr);
     auto expires=" "+std::to_string(now+800);
     if(!pair.add("phone 12345678123456781234567812345678"+expires,now) ||
@@ -13,6 +17,14 @@ int main(){
     if(pair.lookup("desktop","phone",now+800) || pair.lookup("desktop","mac")->persistent()) return 3;
     for(auto bad:{"desktop -","phone -","other 12345678123456781234567812345678","p ../bad","bad id -","missing"})
         if(pair.add(bad+expires,now)) return 4;
+    struct TestPeer {std::string id;};
+    std::vector<TestPeer> peers{{"mac"},{"other"},{"phone"}};
+    pair.grants[0].until=now+20;
+    if(!pair.canShare("desktop",peers,now+20) || pair.lookup("desktop","phone",now+20) ||
+       !pair.lookup("desktop","mac",now+20))return 11;
+    if(pair.canShare("other",peers,now) || pair.canShare("desktop",peers,now+800))return 12;
+    peers.erase(peers.begin());
+    if(pair.canShare("desktop",peers,now+20))return 13;
     if(pair.add("expired - 1",now) || pair.add("forever - 9999999999",now)) return 5;
 #ifdef _WIN32
     // Use an isolated scratch profile for the encrypted round trip.

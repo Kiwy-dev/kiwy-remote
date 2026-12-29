@@ -77,6 +77,7 @@ rm -rf "$app/Contents/Frameworks"
 mkdir -p "$app/Contents/"{MacOS,Resources,Library/LaunchDaemons}
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 rm -f "$app/Contents/Resources/Assets.car"
+cp ../shared/kiwy-mark.png "$app/Contents/Resources/"
 cp "Packaging/Kiwy Remote.icns" "$app/Contents/Resources/"
 # Build a standalone Apple Service Management helper with only the input dependencies.
 helper="$app/Contents/MacOS/dev.kiwy.remote.input"

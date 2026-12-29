@@ -52,6 +52,9 @@ export function installMobileUI({
   let draggingCount = 0;
   for (const btn of mouseDock.querySelectorAll('[data-mouse-btn]')) {
     const code = Number(btn.dataset.mouseBtn);
+    btn.addEventListener('click', e => {
+      if (e.detail === 0) { input.mouseButtonDown(code); input.mouseButtonUp(code); }
+    });
     let activeDrag = null;
     const release = (e) => {
       if (activeDrag && e?.pointerId != null && e.pointerId !== activeDrag.id) return;
@@ -121,6 +124,15 @@ export function installMobileUI({
 
   const mouseWheel = $('mouseWheel');
   if (mouseWheel) {
+    mouseWheel.addEventListener('click', e => {
+      if (e.detail === 0) { input.mouseButtonDown(1); input.mouseButtonUp(1); }
+    });
+    mouseWheel.addEventListener('keydown', e => {
+      const directions = {ArrowUp:[0,-80],ArrowDown:[0,80],ArrowLeft:[-80,0],ArrowRight:[80,0]};
+      if (!Object.hasOwn(directions, e.key)) return;
+      e.preventDefault();
+      input.scroll(...directions[e.key]);
+    });
     let wheelDrag = null;
     let wheelOffset = 0;
     const tickWheelHold = (now) => {

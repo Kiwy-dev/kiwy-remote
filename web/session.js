@@ -732,7 +732,9 @@ export function initSession({
     clearSlowConnect();
     $('connection').hidden = true;
     refreshSound();
-    if (!panel.open) stage.focus({ preventScroll: true });
+    if (!panel.open && !$('releaseDialog').open && !document.activeElement?.closest('nav,dialog,button,input,textarea,select,a')) {
+      stage.focus({ preventScroll: true });
+    }
     onFirstFrame();
   };
 

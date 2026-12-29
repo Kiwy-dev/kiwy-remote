@@ -16,7 +16,7 @@ const modifierBits = {
 const buttonBits = [1, 4, 2, 8, 16];
 const clamp = (n) => Math.max(0, Math.min(1, n));
 
-export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onBeforePaste, onRemoteClipboardAction }) {
+export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboard, send, cancelPending, mode, getHost, onSasUnavailable, onBeforePaste, onRemoteClipboardAction }) {
   const rawTransmit = send;
   let wireButtons = 0;
   function transmit(event) {
@@ -498,6 +498,10 @@ export function installInput({ stage, zoom, touchViewer, touchCursor, softKeyboa
   }
   function sendSas() {
     releaseAll();
+    if (getHost?.()?.remoteUnlock !== true) {
+      onSasUnavailable?.();
+      return false;
+    }
     return transmit({ type: 'sas' });
   }
   function resetOnChannelClose() {

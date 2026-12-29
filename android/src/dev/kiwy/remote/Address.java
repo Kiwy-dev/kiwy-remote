@@ -28,4 +28,17 @@ final class Address {
            !uri.getRawPath().matches("/?(equipos|conectar)?/?"))throw new IllegalArgumentException();
         return "https://"+h+":7443";
     }
+    static String pairingQR(String value){
+        if(value==null || value.length()>350 || !value.startsWith("https://"))throw new IllegalArgumentException();
+        URI uri=URI.create(value);
+        if(uri.getHost()==null || uri.getRawUserInfo()!=null || uri.getRawQuery()!=null ||
+                uri.getPort()==0 || uri.getPort()>65535 || uri.getRawAuthority().endsWith(":") ||
+                !"/".equals(uri.getRawPath()) || uri.getRawFragment()==null ||
+                !uri.getRawFragment().matches("kiwy=[A-Za-z0-9_-]{32}"))throw new IllegalArgumentException();
+        return value;
+    }
+    static String draft(String address){
+        if(address==null || !address.matches("[a-zA-Z0-9./:-]{0,300}"))return "";
+        return address;
+    }
 }

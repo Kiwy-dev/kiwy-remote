@@ -4,6 +4,8 @@ using System.Text;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation.Peers;
+using System.ComponentModel;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using QRCoder;
@@ -24,27 +26,53 @@ public partial class MainWindow : Window
     readonly bool startup=Environment.GetCommandLineArgs().Contains("--startup");
     bool resumePending;
     int attempts;
-    readonly System.Windows.Threading.DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(15)};
+    Recovery? recovery;
+    long nextStartupTick;
+    bool Pending => resumePending || recovery != null;
+    readonly System.Windows.Threading.DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
     readonly List<Grant> grants=new();
     static long Now=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
     public MainWindow()
     {
         InitializeComponent();
+        Height=Math.Min(Height,SystemParameters.WorkArea.Height);
+        Width=Math.Min(Width,SystemParameters.WorkArea.Width);
+        Sections.SelectionChanged+=(_,args)=>{
+            if(args.OriginalSource!=Sections)return;
+            Status.Visibility=RefreshButton.Visibility=PairTab.IsSelected || FilesTab.IsSelected ? Visibility.Collapsed:Visibility.Visible;
+            if(FilesTab.IsSelected)RefreshInbox(this,args);
+        };
+        EnableAnnouncements(InboxStatus);
+        EnableAnnouncements(Status);
+        EnableAnnouncements(Sharing);
         ReadSettings();
         if(startup && Startup.IsChecked==true){
             WindowState=WindowState.Minimized;
             resumePending=true;
         }
         Activated+=(_,_)=>ReadSettings();
+        UpdateControls();
         timer.Tick+=(_,e)=>{
             if(closing || refreshing)return;
-            if(grants.Any(g=>g.Until<=Now)){
-                StopSharing();
-                grants.RemoveAll(g=>g.Until<=Now);
-                SaveGrants();Status.Text="Venció un permiso. Revisa los equipos autorizados.";
+            long now=Now;
+            if(grants.RemoveAll(g=>g.Until<=now)>0){
+                if(grants.Count==0){
+                    CancelRetries();
+                    StopSharing();
+                }
+                if(!SaveGrants()){
+                    CancelRetries();
+                    StopSharing();
+                    return;
+                }
+                if(ready) ShowSharing();
+                Status.Text="Venció un permiso. Revisa los equipos autorizados.";
             }
-            if(resumePending && engine==null){
+            if(engine!=null)return;
+            if(recovery!=null && Environment.TickCount64>=recovery.NextTick)
+                Refresh(this,new RoutedEventArgs());
+            else if(resumePending && Environment.TickCount64>=nextStartupTick){
                 if(attempts++<20)Refresh(this,new RoutedEventArgs());
                 else{resumePending=false;UpdateControls();}
             }
@@ -56,14 +84,55 @@ public partial class MainWindow : Window
                     try{Saved.Items.Add(AddressPolicy.Parse(row).AbsoluteUri);}catch(FormatException){}
                 }
             }catch(Exception){Status.Text="No se pudieron leer los enlaces.";}
+            UpdateFavorites();
             Refresh(this,e);
         };
-        Closing+=(_,_)=>{closing=true;timer.Stop();StopSharing();};
+        bool cleanupComplete=false;
+        Closing+=async (_,e)=>{
+            if(cleanupComplete)return;
+            e.Cancel=true;
+            if(closing)return;
+            closing=true;
+            timer.Stop();CancelRetries();StopSharing();
+            IsEnabled=false;
+            await Pairing.CloseRoomAsync();
+            cleanupComplete=true;
+            _=Dispatcher.InvokeAsync(Close);
+        };
     }
+    static void EnableAnnouncements(TextBlock label){
+        DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty,typeof(TextBlock))
+            .AddValueChanged(label,(_,_)=>{
+                if(!label.IsLoaded || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))return;
+                UIElementAutomationPeer.CreatePeerForElement(label)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            });
+    }
+    void SavedKey(object sender,KeyEventArgs e){
+        if(e.Key!=Key.Enter || Saved.SelectedItem is not string item)return;
+        e.Handled=true; Address.Text=item; Connect(sender,e);
+    }
+    void CancelRetries(){
+        recovery=null;
+        resumePending=false;
+    }
+    void ScheduleRecovery(Recovery retry){
+        int delay=retry.Schedule(Environment.TickCount64,Now);
+        recovery=delay>0 ? retry : null;
+        Status.Text=delay>0
+            ? $"VPN interrumpida. Reintento en {delay} s con los permisos recordados. Puedes dejar de compartir."
+            : "No se reanudó el acceso. Revisa la VPN y los equipos autorizados antes de volver a compartir.";
+        UpdateControls();
+    }
+    void ShowSharing()=>Sharing.Text=$"Compartiendo por Tailscale   ·   {grants.Count} dispositivo(s) con permiso";
     void Choose(object sender,SelectionChangedEventArgs args){
         if(Saved.SelectedItem is string item)Address.Text=item;
     }
+    void UpdateFavorites(){
+        Saved.Visibility=Saved.Items.Count==0?Visibility.Collapsed:Visibility.Visible;
+        NoFavorites.Visibility=Saved.Items.Count==0?Visibility.Visible:Visibility.Collapsed;
+    }
     void WriteLinks(){
+        UpdateFavorites();
         try{
             Directory.CreateDirectory(Folder);
             File.WriteAllLines(Links,Saved.Items.Cast<string>());
@@ -92,7 +161,9 @@ public partial class MainWindow : Window
     async void Refresh(object sender,RoutedEventArgs args){
         if(refreshing || closing)return;
         if(engine!=null){Status.Text="Detén el acceso antes de actualizar la lista de Tailscale.";return;}
-        refreshing=true;Start.IsEnabled=false;local=null;Peers.ItemsSource=null;
+        var retry=recovery;
+        if(resumePending) nextStartupTick=Environment.TickCount64+15000;
+        refreshing=true;Start.IsEnabled=false;Resume.IsEnabled=false;local=null;Peers.ItemsSource=null;
         Status.Text="Consultando Tailscale…";
         try{
             string exe=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),"Tailscale","tailscale.exe");
@@ -103,11 +174,19 @@ public partial class MainWindow : Window
             string data=await cli.StandardOutput.ReadToEndAsync(timer.Token);
             await cli.WaitForExitAsync(timer.Token);
             using var document=JsonDocument.Parse(data);
-            if(closing)return;
+            if(closing || retry!=recovery)return;
             var root=document.RootElement;
             if(Field(root,"BackendState")!="Running")throw new InvalidOperationException();
             var me=root.GetProperty("Self");
-            self=Field(me,"ID");
+            var identity=Field(me,"ID");
+            if(retry!=null && identity!=retry.Host){
+                CancelRetries();
+                grants.Clear();
+                Status.Text="La identidad de Tailscale cambió. Verifica tu cuenta y pulsa Actualizar.";
+                return;
+            }
+            if(me.TryGetProperty("Online",out var online) && !online.GetBoolean())throw new InvalidOperationException();
+            self=identity;
             local=AddressPolicy.Parse(Field(me,"DNSName").TrimEnd('.'));
             var rows=new List<Peer>();
             foreach(var entry in root.GetProperty("Peer").EnumerateObject()){
@@ -120,26 +199,44 @@ public partial class MainWindow : Window
             Peers.ItemsSource=rows.OrderBy(p=>p.Name).ToArray();
             Peers.SelectedIndex=-1;
             var known=root.GetProperty("Peer").EnumerateObject().Select(p=>Field(p.Value,"ID")).ToArray();
-            var restored=Grant.Select(Profile.Load(),self,known,Now);
+            var saved=Profile.Load();
+            var restored=Grant.Select(saved,self,known,Now);
+            if(retry!=null){
+                // Don't overwrite the profile with a partial snapshot from the outage.
+                // A changed or removed grant must be acknowledged before manual sharing.
+                var eligible=retry.Eligible(saved,self,known,Now);
+                if(eligible.Length==0 || eligible.Length!=restored.Length){
+                    CancelRetries();
+                    grants.Clear();
+                    grants.AddRange(restored);
+                    Status.Text="Los permisos cambiaron o ya no están disponibles. Compruébalos antes de compartir.";
+                    return;
+                }
+            }
             grants.Clear();grants.AddRange(restored);
-            UpdateControls();
-            Status.Text=$"Tailscale conectado   ·   {rows.Count} dispositivos en línea";
+            Status.Text=$"Tailscale conectado   ·   {rows.Count} dispositivos en línea en la VPN";
             if(resumePending && !Profile.Startup)resumePending=false;
-            if(resumePending && restored.Length>0){
+            if((resumePending || retry!=null) && restored.Length>0){
                 resumePending=false;
-                _=Launch();
+                _=Launch(retry);
             }
         }catch(Exception){
-            local=null;Resume.IsEnabled=false;Start.IsEnabled=false;
-            Status.Text="Comprueba Tailscale, MagicDNS y tu perfil local. Después pulsa Actualizar.";
+            if(closing || retry!=recovery)return;
+            local=null;
+            if(retry!=null)ScheduleRecovery(retry);
+            else Status.Text="Comprueba Tailscale, MagicDNS y tu perfil local. Después pulsa Actualizar.";
         }
-        finally{refreshing=false;}
+        finally{refreshing=false;UpdateControls();}
     }
     void UpdateControls(){
+        PeerHint.Text=local==null ? "Conecta Tailscale y pulsa Actualizar VPN." : Peers.Items.Count==0
+            ? "No hay otros equipos en línea. Abre Tailscale en el otro dispositivo y actualiza la VPN."
+            : "Verifica el nombre y la IP antes de autorizar.";
         Trusted.ItemsSource=grants.ToArray();
         Start.IsEnabled=local!=null && self!="" && Peers.Items.Count>0 && (engine==null || ready);
         Resume.IsEnabled=local!=null && engine==null && grants.Count>0;
-        Stop.Visibility=engine!=null || resumePending?Visibility.Visible:Visibility.Collapsed;
+        Stop.Visibility=engine!=null || Pending?Visibility.Visible:Visibility.Collapsed;
+        if(engine==null)Sharing.Text=Pending?"Esperando conexión. Aún no se comparte.":"Sin compartir";
     }
     bool SaveGrants(){
         UpdateControls();
@@ -164,7 +261,7 @@ public partial class MainWindow : Window
         }
         string duration=keep?"durante 30 días":"solo esta vez (máximo 24 horas)";
         if(!Confirm($"¿Autorizar a {peer.Description} {duration}? Podrá controlar tu escritorio, escuchar audio y transferir archivos. También tendrán acceso los demás equipos de la lista. Se reiniciarán las conexiones activas."))return;
-        resumePending=false;
+        CancelRetries();
         StopSharing();
         grants.RemoveAll(g=>g.Node==peer.Id);
         grants.Add(grant);
@@ -174,13 +271,13 @@ public partial class MainWindow : Window
     async void ResumeSharing(object sender,RoutedEventArgs e){
         if(engine!=null || refreshing || local==null || grants.Count==0)return;
         if(!Confirm("¿Compartir con los equipos de la lista de autorizados? Podrán controlar esta PC, oír audio y transferir archivos."))return;
-        resumePending=false;
+        CancelRetries();
         await Launch();
     }
     void Revoke(object sender,RoutedEventArgs e){
         if(Trusted.SelectedItem is not Grant grant){Status.Text="Selecciona el dispositivo al que quieres retirar el acceso.";return;}
         if(!Confirm($"¿Retirar acceso a {grant.Label}? Se cerrarán las conexiones actuales."))return;
-        resumePending=false;StopSharing();grants.Remove(grant);
+        CancelRetries();StopSharing();grants.Remove(grant);
         if(SaveGrants()) Status.Text="Permiso retirado. Puedes reanudar con los demás equipos.";
     }
     void ForgetSessions(object sender,RoutedEventArgs e){
@@ -189,7 +286,7 @@ public partial class MainWindow : Window
         for(int i=0;i<grants.Count;i++)grants[i]=grants[i] with{Generation=Guid.NewGuid().ToString("N")};
         if(SaveGrants())Status.Text="Sesiones cerradas.";
     }
-    async Task Launch(){
+    async Task Launch(Recovery? retry=null){
         if(engine!=null || closing || local==null || grants.Count==0 || grants.Any(g=>!g.Valid(self,Now)))return;
         Process? child=null;
         try{
@@ -207,24 +304,36 @@ public partial class MainWindow : Window
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(35));
             var result=await child.StandardOutput.ReadLineAsync(timeout.Token);
             if(engine!=child)return;
+            if(result=="VPN_RETRY"){
+                StopSharing();
+                ScheduleRecovery(retry ?? new Recovery(self,grants));
+                return;
+            }
             if(result!="READY")throw new InvalidOperationException();
+            recovery=null;
             using var qr=QRCodeGenerator.GenerateQrCode(local.AbsoluteUri,QRCodeGenerator.ECCLevel.M);
             using var render=new PngByteQRCode(qr);
             using var png=new MemoryStream(render.GetGraphic(9));
             var bitmap=new BitmapImage();bitmap.BeginInit();bitmap.CacheOption=BitmapCacheOption.OnLoad;
             bitmap.StreamSource=png;bitmap.EndInit();
             Code.Source=bitmap;Invitation.Visibility=Visibility.Visible;Link.Text=local.AbsoluteUri;
-            Sharing.Text=$"Compartiendo por Tailscale   ·   {grants.Count} dispositivo(s) con permiso";
+            ShowSharing();
             ready=true;UpdateControls();
+            if(ShareTab.IsSelected && IsActive){Link.Focus();Link.SelectAll();Link.BringIntoView();}
             await child.WaitForExitAsync();
-            if(engine==child){StopSharing();Status.Text="El anfitrión se detuvo. Comprueba la VPN.";}
+            if(engine!=child)return;
+            string? reason=await child.StandardOutput.ReadLineAsync();
+            if(engine!=child)return;
+            StopSharing();
+            if(reason=="VPN_RETRY")ScheduleRecovery(new Recovery(self,grants));
+            else Status.Text="El anfitrión se detuvo. Comprueba la VPN y los permisos.";
         }catch(Exception){
             if(engine!=child)return;
-            StopSharing();Status.Text="No se pudo compartir. Revisa HTTPS, el puerto 7443 y KiwyHost.exe.";
+            CancelRetries();StopSharing();Status.Text="No se pudo compartir. Revisa HTTPS, el puerto 7443 y KiwyHost.exe.";
         }
     }
     void End(object sender,RoutedEventArgs args){
-        resumePending=false;StopSharing();
+        CancelRetries();StopSharing();
         grants.RemoveAll(g=>!g.Remember);
         try{if(Profile.Startup)Profile.Startup=false;}
         catch(Exception){Status.Text="Revisa el inicio automático en Windows.";}

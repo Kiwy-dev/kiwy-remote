@@ -18,6 +18,31 @@ final class TransferTest {
             try{f.copy(new ByteArrayInputStream(Arrays.copyOf(raw,n)),out);throw new AssertionError();}catch(IOException expected){}
         }
         try{new IncomingFile("x&param=y","file",1);throw new AssertionError();}catch(IllegalArgumentException expected){}
+        File cache=java.nio.file.Files.createTempDirectory("kiwy-test").toFile();
+        try{
+            for(int n:new int[]{raw.length/10,raw.length*95/100}){
+                try{f.stage(new ByteArrayInputStream(Arrays.copyOf(raw,n)),cache);throw new AssertionError();}
+                catch(EOFException expected){}
+                assert cache.list().length==0;
+            }
+            Thread.currentThread().interrupt();
+            try{f.stage(new ByteArrayInputStream(raw),cache);throw new AssertionError();}
+            catch(InterruptedIOException expected){}finally{Thread.interrupted();}
+            assert cache.list().length==0;
+            File done=f.stage(new ByteArrayInputStream(raw),cache);
+            assert Arrays.equals(java.nio.file.Files.readAllBytes(done.toPath()),raw);
+            assert done.delete();
+        }finally{assert cache.delete();}
+        TransferBatch<Integer> batch=new TransferBatch<>(Arrays.asList(1,2,3));
+        java.util.List<Integer> attempts=new java.util.ArrayList<>();
+        try{
+            batch.submit((item,index,total)->{attempts.add(item);if(index==2)throw new IOException();});
+            throw new AssertionError();
+        }catch(IOException expected){}
+        assert batch.confirmed()==1;
+        batch.submit((item,index,total)->attempts.add(item));
+        assert attempts.equals(Arrays.asList(1,2,2,3));
+        assert batch.confirmed()==3;
         System.out.println("Streaming, file names, lengths and transfer token checks passed");
     }
 }

@@ -638,6 +638,25 @@ def main() -> int:
             )
             wait_until(lambda: cdp.evaluate("document.getElementById('screen').videoWidth > 0", session_id),
                        "No test video before foreground recovery")
+            # F8 leaves remote capture even while video is playing. Focus must
+            # return to the trigger, then to the stage only on a second Escape.
+            cdp.evaluate("""(() => {
+              const stage = document.getElementById('stage');
+              stage.focus();
+              stage.dispatchEvent(new KeyboardEvent('keydown',{key:'F8',code:'F8',bubbles:true,cancelable:true}));
+            })()""", session_id)
+            wait_until(lambda: cdp.evaluate("document.activeElement.id === 'pinBarButton'", session_id),
+                       "Keyboard cannot leave remote desktop")
+            cdp.evaluate("document.getElementById('qualityButton').click()", session_id)
+            wait_until(lambda: cdp.evaluate("document.getElementById('panel').contains(document.activeElement)", session_id),
+                       "Quality panel did not receive focus")
+            escape = "document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}))"
+            cdp.evaluate(escape, session_id)
+            wait_until(lambda: cdp.evaluate("document.activeElement.id === 'qualityButton'", session_id),
+                       "Focus did not return to quality")
+            cdp.evaluate(escape, session_id)
+            wait_until(lambda: cdp.evaluate("document.activeElement.id === 'stage'", session_id),
+                       "Cannot return to remote capture")
             before_wake = len(offer_requests)
             cdp.evaluate(
                 """(() => {

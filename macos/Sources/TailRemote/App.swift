@@ -56,6 +56,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         #else
         let uiTestMode = false
         #endif
+        if !uiTestMode {
+            // Attended assistance can only use the normal, unlocked desktop.
+            KiwyPairInput.make = { display in
+                let session = PlatformInputSession(display: display)
+                return KiwyPairInput(receive: { session.handleDirect($0) }, release: { session.releaseHeld() })
+            }
+        }
         let appMenu = NSMenu()
         let root = NSMenuItem()
         appMenu.addItem(root)
@@ -92,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             handler: { [host] request in
                 await host.handle(request)
             },
-            createUpload: { [host] filename, destination, relativePath, transferId, isDirectory, destinationPath in
+            createUpload: { [host] filename, destination, relativePath, transferId, isDirectory, destinationPath, authenticatedDevice in
                 try await MainActor.run {
                     try host.transfer.createUploadFileWithLease(
                         filename: filename,
@@ -100,7 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         relativePath: relativePath,
                         transferId: transferId,
                         isDirectory: isDirectory,
-                        destinationPath: destinationPath
+                        destinationPath: destinationPath,
+                        baseDirectoryOverride: try ReceiveFolders.uploadDirectory(for: authenticatedDevice, destination: destination)
                     )
                 }
             },
@@ -127,6 +135,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         if uiTestMode {
+            if CommandLine.arguments.contains("--ui-smoke") {
+                Task { @MainActor in
+                    let ui=KiwyHomeController(permission:{_ in}, unlock:{_ in})
+                    guard await ui.smokeTest() else{exit(1)}
+                    print("[ui-smoke] PASS Kiwy Home")
+                    print("[ui-test] terminating cleanly")
+                    exit(0)
+                }
+                return
+            }
             if !loginLaunch { showMainWindow(refreshPeers: false) }
             Task { @MainActor [weak self] in
                 guard let self else { return }

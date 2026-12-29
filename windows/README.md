@@ -1,25 +1,45 @@
 # Kiwy Remote para Windows x64 · 0.5.0
 
-En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyRemote-Setup-x64.exe** y cierra la versión anterior. El instalador funciona por usuario. La alternativa portátil está dentro del ZIP. Instala Tailscale y Microsoft Edge WebView2 Runtime. Para compartir, habilita MagicDNS y HTTPS en tu red de Tailscale.
+En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyRemote-Setup-x64.exe** y cierra la versión anterior. El instalador funciona por usuario. La alternativa portátil está dentro del ZIP. Instala Microsoft Edge WebView2 Runtime. Para el modo Tailscale instala también la VPN y habilita MagicDNS y HTTPS en tu red. Las funciones nuevas descritas aquí corresponden a la rama de desarrollo y requieren compilarla.
 
-## Conectar dos equipos
+## Qué permite cada QR
 
-1. En la PC que vas a controlar abre **Compartir esta PC**. Confirma el nombre y la IP de la Mac o del teléfono. Si es tu dispositivo de confianza marca **Recordar este dispositivo durante 30 días**. Pulsa **Autorizar y mostrar QR**. Puedes agregar hasta 16 dispositivos. Cada cambio corta las conexiones en curso.
-2. En Android escanea el QR. En otra computadora pega la dirección privada y guárdala en **Mis equipos**. Inicia sesión con la identidad que Tailscale acredita en ese dispositivo. El permiso permite control, audio y transferencia de archivos. El enlace solo identifica al anfitrión.
+- **Ver y controlar · Tailscale** se encuentra en **Compartir esta PC**. El QR contiene la dirección privada de esta PC. Requiere pertenecer a la red de Tailscale, autorización previa para ese dispositivo e inicio de sesión. En Android escanea el QR y pulsa **Conectar**. En Mac o Windows pega el enlace.
+- **Asistencia sin VPN** usa un código temporal para solicitar asistencia. Ambos dispositivos comparan seis dígitos. Compartir pantalla y permitir control son decisiones separadas del anfitrión.
+
+## Asistencia sin VPN · En desarrollo
+
+1. En **Sin VPN**, escribe el origen HTTPS del servidor de vinculación de confianza y un alias. El servidor debe estar configurado y ser accesible desde ambos dispositivos. Si las redes no permiten una conexión directa, se requiere TURN configurado en el servidor.
+2. La persona que muestra su escritorio elige **Crear QR para compartir esta PC**. La otra persona usa el mismo servidor y escanea el QR en un dispositivo compatible o pega el enlace o los 12 dígitos en **Abrir el visor con código**.
+3. Comprueba el alias y compara los seis dígitos por otro medio. Si difieren, termina la asistencia. Ambos deben confirmar antes de abrir el visor.
+4. En Windows el anfitrión elige la fuente en el selector del sistema. Compartir una ventana o usar varios monitores permite solo ver. Con un único monitor compartido completo, el anfitrión puede autorizar teclado y ratón durante la sesión. El control permanece desactivado si no se puede registrar la salida de emergencia o si el otro dispositivo no admite control.
+5. En el visor haz clic en el video para capturar las teclas. F8 regresa a los controles. En la PC anfitriona, **Retirar control** deja solo el video. Mientras está activo el control, **Ctrl + Alt + F8** termina la asistencia. También puedes usar **Terminar asistencia** o cerrar la ventana. Minimizar la ventana anfitriona detiene esta asistencia.
+6. Este modo no ofrece audio, archivos, control del escritorio seguro ni acceso antes del inicio de sesión. El teclado remoto de Windows admite teclas habituales y combinaciones básicas. El visor usa WebView2 integrado para WebRTC con recursos locales, sin abrir un navegador externo. Las credenciales de la sala se mantienen en memoria en la aplicación WPF. El panel solicita cerrar la sala al salir. Sin conexión, la sala vence en el servidor.
+
+## Conectar dos equipos por Tailscale
+
+1. En la PC que vas a controlar abre **Compartir esta PC**. Confirma el nombre y la IP de la Mac o del teléfono. Si es tu dispositivo de confianza marca **Recordar este dispositivo durante 30 días**. Pulsa **Autorizar y mostrar QR**. Puedes agregar hasta 16 dispositivos. Cambiar manualmente la lista reinicia el acceso. El vencimiento de un permiso cierra solo las sesiones del equipo afectado mientras queden otros autorizados.
+2. En Android escanea el QR. En otra computadora pega la dirección privada y guárdala en **Conectarme**. Inicia sesión con la identidad que Tailscale acredita en ese dispositivo. El permiso permite control, audio y transferencia de archivos. El enlace solo identifica al anfitrión.
 3. Para conservar la sesión, elige recordarla en ambos extremos. El anfitrión guarda una sesión por dispositivo y los favoritos mediante DPAPI del usuario de Windows. La fecha de autorización limita incluso las sesiones recordadas. Una sesión temporal dura hasta 8 horas y la autorización de una sola vez termina al dejar de compartir o a las 24 horas.
-4. Minimiza la ventana para seguir compartiendo. Al cerrar, el proceso auxiliar se detiene. En **Ajustes**, la copia instalada permite iniciar la app minimizada al entrar en Windows y compartir con los equipos recordados. Esta opción requiere confirmación y viene desactivada. Para reanudar manualmente pulsa **Compartir con autorizados**.
+4. Minimiza la ventana para seguir compartiendo. Al cerrar, el proceso auxiliar se detiene. En **Ajustes**, la copia instalada permite iniciar la app minimizada al entrar en Windows y compartir con los equipos recordados. Esta opción requiere confirmación y viene desactivada. Para reanudar manualmente pulsa **Compartir con autorizados**. Tras un fallo temporal de la VPN, el anfitrión reintenta hasta seis veces con pausas de 2, 4, 8, 16, 30 y 60 segundos. Solo recupera permisos recordados y vigentes del mismo equipo y perfil. **Dejar de compartir** cancela los reintentos.
 5. **Dejar de compartir** termina la transmisión, descarta permisos temporales y desactiva el inicio automático. **Cerrar sesiones** invalida los inicios recordados. **Retirar acceso** elimina el permiso del dispositivo seleccionado. Tailscale Serve puede conservar la ruta privada del puerto 7443 hacia 127.0.0.1:17581. Reserva ese puerto para Kiwy.
+
+## Recibir asistencia desde una Mac
+
+En **Compartir esta PC → Guía para entrar desde una Mac** encontrarás los pasos para verificar el dispositivo antes de autorizarlo. Abre Kiwy en la Mac, pulsa **Conectarme → Usar enlace**, pega el enlace de Windows e inicia sesión. Para asistencia sobre el escritorio abierto selecciona **Conectar**. No hace falta activar Escritorio remoto para compartir una sesión de Windows que ya está abierta y desbloqueada.
 
 ## PC bloqueada
 
 Kiwy usa la sesión interactiva para compartir. Para entrar a una PC bloqueada usa el [Escritorio remoto de Microsoft](https://learn.microsoft.com/windows-server/remote/remote-desktop-services/remotepc/remote-desktop-allow-access). En Windows Pro, Enterprise o Education revisa **Ajustes → Abrir ajustes de Escritorio remoto** con el administrador. Mantén la autenticación de nivel de red y limita el acceso en el firewall y en Tailscale a las máquinas autorizadas. Evita publicar el puerto en Internet. Windows Home solo puede actuar como cliente de este modo.
 
-- Desde Windows selecciona la dirección en **Mis equipos → Entrar a Windows bloqueado**. En el cliente de Microsoft pulsa **Ctrl + Alt + Fin** para la pantalla de seguridad.
+- Desde Windows selecciona la dirección en **Conectarme → Entrar a Windows bloqueado**. En el cliente de Microsoft pulsa **Ctrl + Alt + Fin** para la pantalla de seguridad.
 - En macOS 0.5 y Android 0.14 abre la ficha de la PC después de iniciar sesión en Kiwy y pulsa **Entrar a Windows**. Compara el código de 12 caracteres con **Kiwy Remote → Ajustes** en esa PC por un medio de confianza. Cancela si difiere. Usa una cuenta local autorizada para Escritorio remoto y su contraseña de Windows. El PIN de Windows Hello no sirve para este modo.
 - El cliente nativo usa IronRDP con NLA y verifica la huella SHA-256 completa del certificado de Windows obtenido desde Kiwy por HTTPS. La primera prueba requiere una sola identidad vigente en el almacén Remote Desktop de la PC, el puerto predeterminado y una dirección IPv4 de Tailscale. Si cambia el certificado vuelve a compartir desde Windows. Mantén Kiwy abierto y compartiendo en la cuenta de destino, la sesión de usuario iniciada, la PC despierta y Tailscale conectado. Esta versión no ofrece acceso tras un reinicio antes del primer inicio de sesión ni acceso mediante puerta de enlace o autenticación de dominio externa.
 - Microsoft valida la cuenta de Windows por separado y puede desconectar al usuario local. Revocar un permiso en Kiwy solo afecta a Kiwy. La aplicación no habilita RDP ni cambia el firewall o las políticas del sistema.
 
 ## Pasar datos
+
+En Windows, **Archivos** muestra los equipos que enviaron archivos a esta PC y la ruta de cada carpeta. Puedes abrirla con Intro o con **Abrir carpeta**. Las nuevas transferencias a Descargas se guardan en **Descargas → Kiwy Remote → Equipo-…**, por identificador de dispositivo. **Abrir Descargas** permite revisar archivos anteriores. Los envíos con destino explícito al escritorio, una carpeta o el portapapeles conservan ese destino. Ningún archivo anterior se mueve ni se borra al retirar un permiso.
 
 Desde la pestaña de Android o la barra del visor de Mac abre **Pasar datos**. Puedes enviar varios archivos o una carpeta comprimida en ZIP a Descargas. Para bajar archivos, copia un archivo local en el Explorador o Finder y elige recibir en el visor. Solo se ofrece el primer archivo regular no vacío. Si son varios, comprímelos antes de copiarlos. Los documentos, fotos, videos, instaladores y ZIP se transfieren como archivos. El portapapeles manual admite texto y enlaces. En una sesión de Windows las transferencias requieren que Kiwy siga compartiendo en la misma cuenta. Para audio y asistencia compartida usa **Conectar**.
 
@@ -30,3 +50,14 @@ Para desinstalar usa **Configuración → Aplicaciones → Aplicaciones instalad
 Compila en Windows x64 con Visual Studio 2022 Build Tools para C++, Windows SDK, CMake 3.24+, .NET SDK 10 y PowerShell 7. Ejecuta `./windows/build-kiwy.ps1` desde la raíz. El resultado queda en `dist/KiwyRemote-Windows-x64`. Los scripts build.ps1 y release.ps1 de windows corresponden a TailRemote. Consulta el flujo Kiwy Windows installer para empaquetar mediante Inno Setup. Conserva las licencias y el código correspondiente al distribuir.
 
 El instalador preliminar carece de firma comercial. Las pruebas automatizadas no cubren una sesión completa de escritorio ni la reproducción de audio entre equipos físicos.
+
+## Pruebas reproducibles
+
+Desde la raíz, ejecuta `dotnet run --project windows/Checks -c Release` para validar direcciones, permisos, recuperación, invitaciones simuladas y carpetas. Con C++20 en Mac puedes ejecutar `clang++ -std=c++20 -Wall -Wextra -Werror windows/tests/test_kiwy_pair.cpp -o "$TMPDIR/kiwy-pair-check" && "$TMPDIR/kiwy-pair-check"`. El build de Windows con `./windows/build-kiwy.ps1` añade la persistencia con DPAPI y la prueba de escritura de archivos en un directorio temporal.
+
+Para comprobar la vinculación nativa desde la raíz con .NET 10 y Node.js 22+, ejecuta `dotnet run --project windows/Checks -- --local-pairing`. Arranca el servicio real en un puerto efímero de 127.0.0.1 y prueba dos clientes de Windows, tanto con el contenido del QR como con los dígitos. La adaptación a HTTP existe únicamente dentro de la prueba. El panel de Windows exige HTTPS.
+
+
+En una PC Windows con Narrador y escala de 200 %, recorre las dos pestañas solo con teclado. En **Compartir esta PC**, autoriza un Android de prueba y comprueba que el QR anuncia el control por Tailscale. Verifica la conexión desde ese teléfono y confirma que otro dispositivo sin autorización no entra. En **Sin VPN**, compara el código con el otro equipo, confirma en ambos y comprueba la selección de fuente. Prueba una ventana en solo vista, luego un único monitor con control autorizado, retirada del permiso y salida por teclado. Verifica que la invitación vencida o cerrada no funciona y que un cambio de monitor retira el control.
+
+La prueba opcional `node windows/Checks/assistance.cjs` usa Playwright y Chromium ya instalados. Admite `PLAYWRIGHT_PATH` y `CHROMIUM_PATH` si están fuera de las rutas normales. Con dos páginas locales aisladas y una animación sintética prueba la transmisión WebRTC, clic, teclado, F8 y revocación sin capturar la pantalla física. El selector de Windows y la aplicación de entradas al escritorio requieren una prueba aparte en Windows real.

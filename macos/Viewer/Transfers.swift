@@ -11,50 +11,121 @@ struct IncomingFile:Decodable,Sendable{
     }
 }
 
-@MainActor final class Transfers:NSObject,RTCDataChannelDelegate {
+@MainActor final class Transfers:NSObject {
     private let api:PrivateEndpoint
     private weak var window:NSWindow?
-    private let menu=NSPopUpButton(frame:NSRect(x:0,y:0,width:142,height:27),pullsDown:true)
-    private var offer:IncomingFile?
+    private let deviceID:String?
+    private var saved:URL?
+    let menu=NSPopUpButton(frame:NSRect(x:0,y:0,width:142,height:27),pullsDown:true)
+    private var remaining:[URL]=[]
+    private var compress=false
+    private var archive:Process?
+    private var retryItem:NSMenuItem?
+    private var cancelItem:NSMenuItem?
     private var work:Task<Void,Never>?
     init(_ api:PrivateEndpoint,_ window:NSWindow,receive:Bool=true){
-        self.api=api;self.window=window
+        self.api=api;self.window=window;self.deviceID=api.fileDeviceID
         super.init()
-        menu.addItem(withTitle:"Pasar datos")
+        menu.addItem(withTitle:"Archivos")
         func add(_ title:String,_ action:Selector){
             menu.addItem(withTitle:title)
             menu.lastItem?.target=self;menu.lastItem?.action=action
         }
         add("Enviar archivos…",#selector(upload))
         add("Enviar carpeta como ZIP…",#selector(folder))
-        if receive{add("Recibir archivo copiado…",#selector(download))}
+        if receive {
+            add("Recibir archivo copiado…",#selector(download))
+            add("Abrir carpeta en esta Mac",#selector(openFolder))
+            add("Cambiar carpeta para este equipo…",#selector(selectFolder))
+        }
         menu.menu?.addItem(.separator())
         add("Enviar texto del portapapeles",#selector(sendText))
         add("Recibir texto del portapapeles",#selector(getText))
-        let accessory=NSTitlebarAccessoryViewController()
-        accessory.view=menu;accessory.layoutAttribute = .right
-        window.addTitlebarAccessoryViewController(accessory)
+        menu.menu?.addItem(.separator())
+        add("Reintentar pendientes…",#selector(retry))
+        retryItem=menu.lastItem
+        retryItem?.isHidden=true
+        add("Cancelar transferencia",#selector(cancelTransfer))
+        cancelItem=menu.lastItem
+        cancelItem?.isHidden=true
+        menu.menu?.autoenablesItems=false
+        menu.setAccessibilityLabel("Archivos")
     }
-    nonisolated func dataChannelDidChangeState(_ dataChannel:RTCDataChannel){}
-    nonisolated func dataChannel(_ dataChannel:RTCDataChannel,didReceiveMessageWith buffer:RTCDataBuffer){
-        guard !buffer.isBinary,buffer.data.count<=4096,
-              let file=try? JSONDecoder().decode(IncomingFile.self,from:buffer.data),file.valid else{return}
-        Task{@MainActor [weak self] in
-            self?.offer=file;self?.menu.item(at:0)?.title="Pasar datos •"
+    @objc private func cancelTransfer() {cancel()}
+    func cancel(){
+        work?.cancel()
+        if let archive,archive.isRunning {archive.terminate()}
+    }
+    private func progress(_ message:String){
+        menu.item(at:0)?.title=message
+        menu.setAccessibilityValue(message)
+        menu.toolTip=message
+    }
+    @objc private func retry() {
+        guard !remaining.isEmpty,let window else{return}
+        let confirm=NSAlert()
+        confirm.messageText="Reintentar \(remaining.count) archivos pendientes"
+        confirm.informativeText="Si la conexión se cortó justo al confirmar un archivo, revisa primero la carpeta de recepción del otro equipo para evitar duplicados."
+        confirm.addButton(withTitle:"Reintentar")
+        confirm.addButton(withTitle:"Cancelar")
+        confirm.beginSheetModal(for:window){[weak self] result in
+            if result == .alertFirstButtonReturn {self?.sendPending()}
         }
     }
-    func cancel(){work?.cancel();offer=nil}
     private func alert(_ text:String){
         guard let window,window.isVisible else{return}
-        let alert=NSAlert();alert.messageText=text;alert.beginSheetModal(for:window)
+        let alert=NSAlert();alert.messageText=text
+        if let saved {
+            self.saved=nil
+            alert.informativeText=saved.path
+            alert.addButton(withTitle:"Mostrar en Finder")
+            alert.addButton(withTitle:"Listo")
+            alert.beginSheetModal(for:window){choice in
+                if choice == .alertFirstButtonReturn {NSWorkspace.shared.activateFileViewerSelecting([saved])}
+            }
+        } else {alert.beginSheetModal(for:window)}
+    }
+    @objc private func openFolder(){
+        do {
+            let folder=try ReceiveFolders.standard.resolve(deviceID)
+            if !NSWorkspace.shared.open(folder){throw ReceiveFolders.Issue.unavailable}
+        } catch {alert(error.localizedDescription)}
+    }
+    @objc private func selectFolder(){
+        guard let window,let deviceID else{return}
+        let panel=NSOpenPanel()
+        panel.canChooseDirectories=true;panel.canChooseFiles=false;panel.canCreateDirectories=true
+        panel.message="En esta Mac, elige la carpeta para los archivos que recibas de este equipo."
+        panel.prompt="Usar esta carpeta"
+        panel.beginSheetModal(for:window){[weak self] choice in
+            guard choice == .OK,let url=panel.url else{return}
+            do {
+                try ReceiveFolders.standard.choose(url,for:deviceID)
+                self?.alert("Nueva carpeta en esta Mac\n"+url.path)
+            }catch {self?.alert(error.localizedDescription)}
+        }
     }
     private func run(_ task:@escaping ()async throws->String){
         guard work==nil else{return}
-        menu.isEnabled=false;menu.item(at:0)?.title="Transfiriendo…"
+        saved=nil
+        for item in menu.itemArray.dropFirst() {item.isEnabled=(item===cancelItem)}
+        cancelItem?.isHidden=false
+        progress("Transfiriendo…")
         work=Task{
-            defer{self.work=nil;menu.isEnabled=true;menu.item(at:0)?.title=offer==nil ? "Pasar datos":"Pasar datos •"}
+            defer {
+                self.work=nil
+                for item in menu.itemArray {item.isEnabled=true}
+                cancelItem?.isHidden=true
+                retryItem?.isHidden=remaining.isEmpty
+                progress(remaining.isEmpty ? "Archivos":"Pendientes: \(remaining.count)")
+            }
             do{let result=try await task();if !Task.isCancelled {alert(result)}}
-            catch{if !Task.isCancelled {alert((error as? AlertMessage)?.errorDescription ?? "No se completó la transferencia. Comprueba el permiso y la conexión.")}}
+            catch {
+                if !Task.isCancelled {
+                    let reason=(error as? AlertMessage)?.errorDescription ?? "No se completó la transferencia. Comprueba el permiso y la conexión."
+                    alert(reason + (remaining.first.map { " Pendiente: " + $0.lastPathComponent } ?? ""))
+                }
+            }
         }
     }
     @objc private func sendText(){
@@ -80,26 +151,34 @@ struct IncomingFile:Decodable,Sendable{
         panel.prompt=folder ? "Enviar como ZIP":"Enviar"
         panel.beginSheetModal(for:window){[weak self] result in
             guard result == .OK,let self else{return}
-            let files=panel.urls
-            self.run{
-                for file in files {
+            self.remaining=panel.urls
+            self.compress=folder
+            self.sendPending()
+        }
+    }
+    private func sendPending() {
+        run {
+            let total=self.remaining.count
+            while let file=self.remaining.first {
+                try Task.checkCancellation()
+                self.progress("\(total-self.remaining.count+1)/\(total) · "+file.lastPathComponent)
+                if self.compress {
+                    let zip=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".zip")
+                    defer{try? FileManager.default.removeItem(at:zip);self.archive=nil}
+                    let tool=Process()
+                    tool.executableURL=URL(fileURLWithPath:"/usr/bin/ditto")
+                    tool.arguments=["-c","-k","--norsrc","--keepParent",file.path,zip.path]
+                    tool.standardError=FileHandle.nullDevice
+                    self.archive=tool
+                    try tool.run()
+                    await Task.detached {tool.waitUntilExit()}.value
                     try Task.checkCancellation()
-                    if folder {
-                        let zip=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".zip")
-                        defer{try? FileManager.default.removeItem(at:zip)}
-                        try await Task.detached{
-                            let tool=Process();tool.executableURL=URL(fileURLWithPath:"/usr/bin/ditto")
-                            tool.arguments=["-c","-k","--norsrc","--keepParent",file.path,zip.path]
-                            tool.standardError=FileHandle.nullDevice
-                            try tool.run();tool.waitUntilExit()
-                            guard tool.terminationStatus==0 else{throw AlertMessage("No se pudo crear el ZIP.")}
-                        }.value
-                        try Task.checkCancellation()
-                        try await self.uploadFile(zip,name:file.lastPathComponent+".zip")
-                    }else{try await self.uploadFile(file,name:file.lastPathComponent)}
-                }
-                return "Envío completado en Descargas del equipo remoto."
+                    guard tool.terminationStatus==0 else{throw AlertMessage("No se pudo crear el ZIP.")}
+                    try await self.uploadFile(zip,name:file.lastPathComponent+".zip")
+                } else {try await self.uploadFile(file,name:file.lastPathComponent)}
+                self.remaining.removeFirst()
             }
+            return "Envío completado. En el equipo receptor abre la sección de archivos de Kiwy para localizarlo."
         }
     }
     private func uploadFile(_ file:URL,name:String)async throws{
@@ -120,14 +199,16 @@ struct IncomingFile:Decodable,Sendable{
     @objc private func download(){
         Task{
             let fresh:IncomingFile?=try? await api.request("api/clipboard-file")
-            guard let file=fresh ?? offer,file.valid else{return alert("Primero copia un archivo local en el Explorador o en Finder.")}
+            guard let file=fresh,file.valid else{return alert("En el otro equipo, copia un archivo en Finder (⌘C) o el Explorador (Ctrl+C). Luego vuelve a elegir Recibir archivo copiado.")}
             save(file)
         }
     }
     private func save(_ file:IncomingFile){
         guard let window,window.isVisible else{return}
         let panel=NSSavePanel();panel.nameFieldStringValue=file.name
-        panel.message="Guardar "+ByteCountFormatter.string(fromByteCount:file.size,countStyle:.file)
+        do{panel.directoryURL=try ReceiveFolders.standard.resolve(deviceID)}
+        catch{alert(error.localizedDescription);return}
+        panel.message="Recibir en esta Mac · "+ByteCountFormatter.string(fromByteCount:file.size,countStyle:.file)+" · Puedes cambiar la carpeta solo para este archivo."
         panel.beginSheetModal(for:window){[weak self] response in
             guard response == .OK,let self,let destination=panel.url else{return}
             self.run{
@@ -143,8 +224,8 @@ struct IncomingFile:Decodable,Sendable{
                 let fm=FileManager.default
                 if fm.fileExists(atPath:destination.path){_ = try fm.replaceItemAt(destination,withItemAt:tmp)}
                 else{try fm.moveItem(at:tmp,to:destination)}
-                if self.offer?.token==file.token{self.offer=nil}
-                return "Archivo guardado en la Mac."
+                self.saved=destination
+                return "Archivo guardado en esta Mac."
             }
         }
     }

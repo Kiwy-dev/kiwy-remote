@@ -21,8 +21,20 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
     private VideoTrack track;
     private AudioTrack sound;
     private boolean muted;
-    long receivedAudioPackets;
-    boolean audioSignal;
+    private final MediaHealth health=new MediaHealth();
+    private String audio="Esperando audio";
+    private boolean lost,readyBefore;
+    private static final java.util.concurrent.ExecutorService cleanup=
+        java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final Runnable expired=this::lostConnection;
+    private void lostConnection(){
+        if(!closed && (lost || !rendered || (control && !ready())))
+            app.retry(this,"La conexión no se recuperó.");
+    }
+    private final Runnable firstFrameTimeout=this::timedOut;
+    private void timedOut(){
+        if(!rendered && !closed)app.retry(this,"No se recibió video. Comprueba los permisos de pantalla y la red.");
+    }
     private String session;
     private volatile boolean closed, rendered;
     private int sequence;
@@ -62,9 +74,10 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
         pc=factory.createPeerConnection(config,this);
         if(pc==null){fail("No se pudo iniciar WebRTC.");return;}
         input=pc.createDataChannel("input",new DataChannel.Init());
+        if(input==null){fail("No se pudo iniciar el control remoto.");return;}
         input.registerObserver(new DataChannel.Observer(){
             public void onBufferedAmountChange(long previous){}
-            public void onStateChange(){}
+            public void onStateChange(){ui(Viewer.this::updateState);}
             public void onMessage(DataChannel.Buffer buffer){
                 if(buffer.binary || buffer.data.remaining()>4096)return;
                 byte[] bytes=new byte[buffer.data.remaining()];
@@ -96,7 +109,7 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
                 },offer));
             }
         },new MediaConstraints());
-        screen.postDelayed(()->{if(!rendered && !closed)fail("No se recibió video. Comprueba los permisos de la pantalla y la conexión UDP en Tailscale.");},24000);
+        screen.postDelayed(firstFrameTimeout,24000);
     }
 
     private void negotiate(String sdp){
@@ -109,6 +122,7 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
                 String id=answer.getString("sessionID");
                 app.runOnUiThread(()->{
                     if(closed){releaseSession(id);return;}
+                    app.status("Conectado. Esperando video…");
                     session=id;
                     pc.setRemoteDescription(new SDP(){},new SessionDescription(SessionDescription.Type.ANSWER,answer.optString("sdp")));
                 });
@@ -118,9 +132,16 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
 
     private void ui(Runnable fn){app.runOnUiThread(()->{if(!closed)fn.run();});}
     private void fail(String reason){ui(()->app.end(reason));}
-    private void releaseSession(String id){app.io.execute(()->{try{host.disconnect(id);}catch(Exception ignored){}});}
+    private void releaseSession(String id){
+        // Never enqueue a late offer on a destroyed Activity's executor. When
+        // switching displays, serialize teardown before the replacement offer.
+        Runnable release=()->{try{host.disconnect(id);}catch(Exception ignored){}};
+        try{app.io.execute(release);}
+        catch(java.util.concurrent.RejectedExecutionException destroyed){cleanup.execute(release);}
+    }
     void close(){
         if(closed)return;
+        stage.removeCallbacks(expired);screen.removeCallbacks(firstFrameTimeout);
         stage.stop();
         closed=true;
         if(session!=null)releaseSession(session);
@@ -135,7 +156,7 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
     }
 
     private void send(ByteBuffer data){
-        if(!closed && input!=null && input.state()==DataChannel.State.OPEN){
+        if(ready()){
             data.flip();input.send(new DataChannel.Buffer(data,true));
         }
     }
@@ -152,7 +173,7 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
         send(packet(15,4,0).put((byte)3).putShort(unit(x)).putShort(unit(y)).putFloat(dx).putFloat(dy));
     }
     public void text(String value){
-        if(closed || input==null || input.state()!=DataChannel.State.OPEN)return;
+        if(!ready())return;
         for(int start=0;start<value.length();){
             int end=Math.min(value.length(),start+512);
             if(end<value.length() && Character.isHighSurrogate(value.charAt(end-1)))end--;
@@ -167,7 +188,7 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
         feedback("Windows no confirmó Ctrl + Alt + Supr.");
     };
     private void feedback(String value){Toast.makeText(app,value,Toast.LENGTH_SHORT).show();}
-    private boolean ready(){return !closed && input!=null && input.state()==DataChannel.State.OPEN;}
+    private boolean ready(){return rendered && control && !lost && !closed && input!=null && input.state()==DataChannel.State.OPEN;}
     void unlockKeyboard(boolean enabled){
         if(!mac || closed)return;
         if(!enabled || !control){
@@ -208,7 +229,38 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
         public void onCreateSuccess(SessionDescription s){}
         public void onSetSuccess(){}
     }
-    public void onFirstFrameRendered(){rendered=true;ui(()->app.videoReady(control));}
+    void resumeChecks(){
+        if(lost || (rendered && control && !ready()))updateState();
+    }
+    private void updateState(){
+        if(closed)return;
+        stage.removeCallbacks(expired);
+        if(lost || (rendered && control && !ready())){
+            app.status(lost?"Reconectando…":"Solo video · Esperando control…");
+            stage.postDelayed(expired,8000);
+        }else if(rendered){
+            if(!readyBefore){readyBefore=true;stage.requestFocus();}
+            app.videoReady(control);
+        }
+    }
+    public void onFirstFrameRendered(){ui(()->{
+        rendered=true;
+        if(sound==null)audio="El anfitrión no ha compartido audio";
+        stage.removeCallbacks(audioStats);stage.post(audioStats);
+        updateState();
+    });}
+    String audioStatus(){return muted?"Silenciado":audio;}
+    void reader(){
+        String target=mac?"VoiceOver (⌘ + F5)":"Narrador (Ctrl + Windows + Intro)";
+        new android.app.AlertDialog.Builder(app).setTitle("Lector del anfitrión")
+            .setMessage("Esto alterna "+target+" también en la computadora. Pide permiso a quien la use. Para oír su voz necesitas audio compartido y activo. Kiwy no recibe el árbol de accesibilidad remoto.")
+            .setNegativeButton("Cancelar",null)
+            .setPositiveButton("Alternar lector",(d,w)->{
+                if(!ready()){feedback("Espera a que el control esté disponible.");return;}
+                if(muted)toggleAudio();
+                key(mac?"F5":"Enter",mac?Shortcut.META:Shortcut.META|Shortcut.CTRL);
+            }).show();
+    }
     public void onFrameResolutionChanged(int width,int height,int rotation){
         ui(()->{
             int w=rotation%180==0?width:height,h=rotation%180==0?height:width;
@@ -222,22 +274,30 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
             pc.getStats(report->{
                 for(RTCStats stat:report.getStatsMap().values()){
                     java.util.Map<String,Object> fields=stat.getMembers();
-                    if(!"inbound-rtp".equals(stat.getType()) || !"audio".equals(fields.get("kind")))continue;
+                    if(!"inbound-rtp".equals(stat.getType()))continue;
                     Object packets=fields.get("packetsReceived"),energy=fields.get("totalAudioEnergy");
-                    ui(()->{
-                        if(packets instanceof Number)receivedAudioPackets=((Number)packets).longValue();
-                        if(energy instanceof Number && ((Number)energy).doubleValue()>0)audioSignal=true;
+                    if("audio".equals(fields.get("kind")))ui(()->{
+                        if(sound==null)return;
+                        long count=packets instanceof Number?((Number)packets).longValue():0;
+                        audio=health.audio(count,energy instanceof Number?((Number)energy).doubleValue():null);
+                        app.updateSound();
                     });
+                    if("video".equals(fields.get("kind")) && packets instanceof Number && fields.get("framesDecoded") instanceof Number){
+                        long count=((Number)packets).longValue(),frames=((Number)fields.get("framesDecoded")).longValue();
+                        ui(()->{if(rendered && !lost && health.stalled(count,frames))
+                            app.retry(Viewer.this,"Se recibe video pero no se pudo actualizar la imagen.");});
+                    }
                 }
             });
             stage.postDelayed(this,4000);
         }
     };
+    boolean muted(){return muted;}
     boolean toggleAudio(){
         muted=!muted;
         if(sound!=null)sound.setEnabled(!muted);
         pc.setAudioPlayout(!muted);
-        return muted;
+        app.updateSound();return muted;
     }
     public void onAddTrack(RtpReceiver receiver,MediaStream[] streams){
         MediaStreamTrack media=receiver.track();
@@ -251,7 +311,14 @@ final class Viewer implements Stage.Endpoint, PeerConnection.Observer, RendererC
         });
     }
     public void onIceConnectionChange(PeerConnection.IceConnectionState s){
-        if(s==PeerConnection.IceConnectionState.FAILED)fail("Se perdió la conexión de video.");
+        ui(()->{
+            if(s==PeerConnection.IceConnectionState.FAILED){lost=true;app.retry(this,"Se perdió la conexión de video.");}
+            else if(s==PeerConnection.IceConnectionState.DISCONNECTED){
+                lost=true;stage.stop();updateState();
+            }else if(s==PeerConnection.IceConnectionState.CONNECTED || s==PeerConnection.IceConnectionState.COMPLETED){
+                lost=false;updateState();
+            }
+        });
     }
     public void onSignalingChange(PeerConnection.SignalingState s){}
     public void onIceConnectionReceivingChange(boolean b){}

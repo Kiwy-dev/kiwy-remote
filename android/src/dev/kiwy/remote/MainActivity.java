@@ -15,9 +15,16 @@ import org.json.*;
 
 public final class MainActivity extends Activity {
     final ExecutorService io=Executors.newSingleThreadExecutor();
-    private final int ink=0xff102e37,green=0xff096658,muted=0xff526c70,mint=0xffdaf7ed;
+    KiwyTheme theme;
+    private int ink,accent,muted,secondary;
     private LinearLayout root,body;
     private TextView notice;
+    private ScrollView scroll;
+    private CheckBox remember;
+    private boolean stopped,manualVisible;
+    private int retries;
+    private float fontScale;
+    private final Runnable reconnect=this::startViewer;
     private Host host, previous;
     private JSONObject account;
     private boolean busy,stars;
@@ -43,18 +50,18 @@ public final class MainActivity extends Activity {
     }
     void fill(LinearLayout parent,View v){parent.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
     TextView text(String s,int size,int color,boolean bold){
-        TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);
+        TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTag(size);t.setTextColor(color);
         if(bold)t.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
         return t;
     }
     Button button(String s,boolean primary,Runnable action){
-        Button b=new Button(this);b.setAllCaps(false);b.setStateListAnimator(null);b.setElevation(0);b.setText(s);b.setTextSize(15);
-        b.setBackground(ripple(primary?green:mint,14));b.setTextColor(primary?Color.WHITE:green);
-        b.setMinWidth(dp(45));b.setMinimumWidth(dp(45));b.setPadding(dp(12),dp(9),dp(12),dp(9));
+        Button b=new Button(this);b.setAllCaps(false);b.setStateListAnimator(null);b.setElevation(0);b.setText(s);b.setTextSize(15);b.setTag(15);b.setMinHeight(dp(48));b.setMinimumHeight(dp(48));
+        b.setBackground(ripple(primary?accent:secondary,14));b.setTextColor(primary?theme.onAccent:ink);
+        b.setMinWidth(dp(48));b.setMinimumWidth(dp(48));b.setPadding(dp(12),dp(9),dp(12),dp(9));
         b.setOnClickListener(v->{if(!busy)action.run();});return b;
     }
     android.graphics.drawable.RippleDrawable ripple(int color,int radius){
-        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x416ebfa5),shape(color,radius),shape(Color.WHITE,radius));
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(theme.dark?0x4affffff:0x34000000),shape(color,radius),shape(Color.WHITE,radius));
     }
     void mark(TextView t,String name,int color){
         Glyph glyph=new Glyph(name,color,dp(18));
@@ -72,12 +79,14 @@ public final class MainActivity extends Activity {
     ImageButton icon(String name,String label,int color,Runnable action){
         ImageButton b=new ImageButton(this);b.setContentDescription(label);
         b.setImageDrawable(new Glyph(name,color,dp(22)));b.setBackground(ripple(0,23));
-        b.setMinimumWidth(dp(46));b.setMinimumHeight(dp(46));b.setPadding(0,0,0,0);
+        b.setMinimumWidth(dp(48));b.setMinimumHeight(dp(48));b.setPadding(0,0,0,0);
         b.setOnClickListener(v->{if(!busy)action.run();});return b;
     }
     private LinearLayout card(){
-        LinearLayout panel=stack(false);panel.setBackground(shape(Color.WHITE,22));
-        panel.setPadding(dp(16),dp(14),dp(16),dp(14));add(body,panel,14);return panel;
+        LinearLayout panel=stack(false);
+        GradientDrawable tile=shape(theme.card,20);tile.setStroke(dp(1),theme.border);
+        panel.setBackground(tile);
+        panel.setPadding(dp(18),dp(18),dp(18),dp(18));add(body,panel,14);return panel;
     }
     // Reflow without recreating the activity or disconnecting when rotating the phone.
     private LinearLayout adaptive(View left,View right,int gap){
@@ -100,12 +109,12 @@ public final class MainActivity extends Activity {
         group.addView(left);group.addView(right);return group;
     }
     private void gradient(View panel){
-        GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff102832,0xff104039,0xff126658});
-        bg.setCornerRadius(dp(22));panel.setBackground(bg);
+        GradientDrawable bg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,theme.dark?new int[]{0xff232529,0xff16171b}:new int[]{0xff242529,0xff090a0b});
+        bg.setCornerRadius(dp(20));bg.setStroke(dp(1),theme.border);panel.setBackground(bg);
     }
     private Button hero(String label,String glyph,Runnable action){
-        Button b=button(label,true,action);b.setBackground(ripple(0xff86f1c5,14));b.setTextColor(ink);
-        mark(b,glyph,ink);return b;
+        Button b=button(label,true,action);b.setBackground(ripple(theme.highlight,14));b.setTextColor(Color.BLACK);
+        mark(b,glyph,Color.BLACK);return b;
     }
     private void immersive(boolean hide){
         if(android.os.Build.VERSION.SDK_INT>=30){
@@ -121,6 +130,9 @@ public final class MainActivity extends Activity {
     }
     public void onCreate(Bundle saved){
         super.onCreate(saved);
+        theme=new KiwyTheme(this);
+        ink=theme.ink;accent=theme.accent;muted=theme.muted;secondary=theme.secondary;
+        fontScale=getResources().getConfiguration().fontScale;
         setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         prefs=getSharedPreferences("kiwy",MODE_PRIVATE);
@@ -129,75 +141,206 @@ public final class MainActivity extends Activity {
             if(android.os.Build.VERSION.SDK_INT>=30){
                 Insets edge=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime()|WindowInsets.Type.displayCutout());
                 v.setPadding(edge.left,edge.top,edge.right,edge.bottom);
-                if(viewer!=null)viewer.stage.ime(i.isVisible(WindowInsets.Type.ime()));
+                if(activeStage()!=null)activeStage().ime(i.isVisible(WindowInsets.Type.ime()));
             }else{
                 v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
-                if(viewer!=null)viewer.stage.ime(i.getSystemWindowInsetBottom()>dp(100));
+                if(activeStage()!=null)activeStage().ime(i.getSystemWindowInsetBottom()>dp(100));
             }
             return i;
         });
         String incoming=getIntent().getStringExtra("host");
         String last=prefs.getString("last",null);
-        if(last==null || incoming!=null)login(incoming==null?"":incoming);
-        else{host=new Host(this,last);login(last);refresh();}
+        if(saved!=null && saved.getBoolean("login")){
+            if(saved.getBoolean("previous") && last!=null)previous=new Host(this,last);
+            login(saved.getString("draft",""));
+            restoreForm(saved);
+            if(saved.getBoolean("settings"))settings();
+            restorePosition(saved);
+        }else if(last==null || incoming!=null)login(incoming==null?"":incoming);
+        else{
+            host=new Host(this,last);login(last);
+            if(saved!=null)stars=saved.getBoolean("stars");
+            run("Consultando equipos…",()->host.get("/kiwy/me"),result->{
+                dashboard(result);
+                if(saved!=null && saved.getBoolean("settings"))settings();
+                if(saved!=null)restorePosition(saved);
+            });
+        }
+    }
+    private Stage activeStage(){return viewer!=null?viewer.stage:windows!=null?windows.stage:null;}
+    private Bundle screenState(Bundle out){
+        out.putBoolean("login",account==null);
+        out.putBoolean("previous",previous!=null);
+        out.putBoolean("settings",configuring);
+        out.putBoolean("stars",stars);
+        out.putInt("scroll",scroll==null?0:scroll.getScrollY());
+        if(account==null && addressField!=null){
+            out.putString("draft",Address.draft(addressField.getText().toString()));
+            out.putBoolean("manual",manualVisible);
+            out.putBoolean("remember",remember!=null && remember.isChecked());
+            out.putInt("caret",addressField.getSelectionStart());
+        }
+        View focus=getCurrentFocus();
+        if(focus==addressField)out.putString("focus","address");
+        else if(focus==remember)out.putString("focus","remember");
+        else if(focus instanceof Button)out.putString("button",((Button)focus).getText().toString());
+        return out;
+    }
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);screenState(out);
+    }
+    private void restoreForm(Bundle state){
+        if(remember!=null)remember.setChecked(state.getBoolean("remember"));
+        if(state.getBoolean("manual"))showManual(false);
+    }
+    private void restorePosition(Bundle state){
+        ScrollView current=scroll;
+        current.post(()->{
+            if(scroll!=current)return;
+            String label=state.getString("button");
+            if(!configuring && account==null && "address".equals(state.getString("focus"))){
+                addressField.requestFocus();
+                addressField.setSelection(Math.max(0,Math.min(state.getInt("caret"),addressField.length())));
+            }else if(!configuring && account==null && "remember".equals(state.getString("focus")))remember.requestFocus();
+            else if(label!=null)for(View view:current.getFocusables(View.FOCUS_FORWARD))
+                if(view instanceof Button && label.contentEquals(((Button)view).getText())){view.requestFocus();break;}
+            current.scrollTo(0,state.getInt("scroll"));
+        });
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration configuration){
+        super.onConfigurationChanged(configuration);
+        if(fontScale==configuration.fontScale)return;
+        fontScale=configuration.fontScale;
+        if(viewer!=null || windows!=null){resizeText(root);return;}
+        Bundle state=screenState(new Bundle());
+        if(account==null){login(state.getString("draft",""));restoreForm(state);}
+        else dashboard(account);
+        if(state.getBoolean("settings"))settings();
+        restorePosition(state);
+    }
+    private void resizeText(View view){
+        if(view instanceof TextView && view.getTag() instanceof Integer)
+            ((TextView)view).setTextSize((Integer)view.getTag());
+        if(view instanceof ViewGroup){
+            ViewGroup group=(ViewGroup)view;
+            for(int i=0;i<group.getChildCount();i++)resizeText(group.getChildAt(i));
+        }
     }
     private void layout(String title){
-        root.removeAllViews();root.setBackgroundColor(0xfff1f6f5);
+        root.removeCallbacks(reconnect);
+        root.removeAllViews();root.setBackgroundColor(theme.page);
         LinearLayout bar=stack(true);bar.setPadding(dp(14),dp(5),dp(10),dp(5));
         if(configuring || previous!=null)bar.addView(icon("back","Volver",ink,this::goBack));
         else{
-            ImageView logo=new ImageView(this);logo.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
-            bar.addView(logo,dp(34),dp(34));
+            ImageView logo=new ImageView(this);
+            int id=getResources().getIdentifier("kiwy_mark","drawable",getPackageName());
+            if(id!=0){logo.setImageResource(id);logo.setColorFilter(theme.accent,PorterDuff.Mode.SRC_IN);}
+            else logo.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+            logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            bar.addView(logo,dp(40),dp(40));
         }
-        fill(bar,text("  Kiwy Remote",19,ink,true));
+        TextView brand=text("Kiwy Remote",19,ink,true);brand.setPadding(dp(10),0,dp(6),0);
+        brand.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));fill(bar,brand);
         if(!configuring){
             if(account!=null)bar.addView(icon("refresh","Actualizar",ink,this::refresh));
-            bar.addView(icon("settings","Configuración",green,this::settings));
+            bar.addView(icon("settings","Configuración",accent,this::settings));
         }
         add(root,bar,0);
-        notice=text("",14,green,true);notice.setPadding(dp(20),0,dp(20),dp(6));add(root,notice,0);
+        notice=text("",14,accent,true);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);notice.setPadding(dp(20),0,dp(20),dp(6));add(root,notice,0);
         status("");
-        ScrollView scroll=new ScrollView(this);body=stack(false);
+        scroll=new ScrollView(this);body=stack(false);
         body.setPadding(dp(18),dp(5),dp(18),dp(30));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        heading=stack(true);fill(heading,text(title,26,ink,true));add(body,heading,0);
+        heading=stack(true);
+        TextView page=text(title,24,ink,true);page.setAccessibilityHeading(true);
+        page.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
+        fill(heading,page);add(body,heading,0);
     }
     void status(String message){ notice.setText(message);notice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE); }
+    private LinearLayout linkBox,manualChoice;
+    private void showManual(boolean focus){
+        manualVisible=true;
+        if(manualChoice!=null)manualChoice.setVisibility(View.GONE);
+        linkBox.setVisibility(View.VISIBLE);
+        if(focus){
+            addressField.requestFocus();
+            linkBox.post(()->scroll.smoothScrollTo(0,linkBox.getTop()));
+        }
+    }
+    private TextView section(String value,int color){
+        TextView heading=text(value,20,color,true);
+        heading.setAccessibilityHeading(true);
+        return heading;
+    }
+    private void tailscaleHelp(){
+        new AlertDialog.Builder(this).setTitle("Preparar acceso privado")
+            .setMessage("1. En el teléfono y la computadora, abre Tailscale e inicia sesión en la misma red privada. Activa la VPN del teléfono. Si Android solicita permiso de conexión, confirma que indica Tailscale.\n\n"+
+                "2. En la computadora abre Kiwy Remote → Compartir. En Mac permite la grabación de pantalla para ver la imagen y Accesibilidad para controlar el equipo. En Windows permite compartir solo con el dispositivo elegido.\n\n"+
+                "3. En Vincular dispositivo, comprueba el nombre del teléfono y autorízalo. Vuelve aquí para escanear el QR privado o pegar el enlace HTTPS.")
+            .setNegativeButton("Cerrar",null).setPositiveButton("Abrir Tailscale",(d,i)->{
+                Intent launch=getPackageManager().getLaunchIntentForPackage("com.tailscale.ipn");
+                if(launch==null){status("Abre o instala Tailscale en el teléfono. Para asistencia temporal, usa Vincular sin VPN.");return;}
+                try{startActivity(launch);}catch(ActivityNotFoundException e){status("Abre Tailscale desde la lista de aplicaciones.");}
+            }).show();
+    }
+    private void screenPermission(boolean video){
+        String purpose=video?"compartir la imagen":"usar el mouse y el teclado";
+        String panel=video?"Grabación de pantalla y audio del sistema":"Accesibilidad";
+        new AlertDialog.Builder(this).setTitle(video?"Permite ver la Mac":"Permite controlar la Mac")
+            .setMessage("Para "+purpose+", realiza estos pasos en la Mac que comparte.\n\n"+
+                "1. Abre Configuración del Sistema → Privacidad y seguridad → "+panel+".\n\n"+
+                "2. Activa Kiwy Remote. Si no aparece, abre Compartir esta Mac en Kiwy y solicita el permiso.\n\n"+
+                "3. Si macOS lo indica, cierra y vuelve a abrir Kiwy. Activa Compartir y comprueba el estado antes de reintentar.")
+            .setNegativeButton(video?"Cerrar":"Seguir en solo vista",null).setPositiveButton("Volver a conectar",(d,i)->{
+                if(viewer!=null)end("");
+                retries=0;startViewer();
+            }).show();
+    }
+    void controlGuide(){screenPermission(false);}
     private void login(String address){
         configuring=false;
         if(account!=null)previous=host;
-        account=null;stars=false;layout(previous!=null?"Agregar equipo":"Acceso privado");
+        account=null;stars=false;layout(previous!=null?"Agregar equipo":"¿Cómo quieres conectarte?");
         LinearLayout intro=card();gradient(intro);
-        add(intro,text("Entra con tu cuenta de Tailscale",20,Color.WHITE,true),2);
-        add(intro,text("1. Inicia sesión en la app Tailscale y activa la VPN.",15,0xffd0e9e4,false),8);
-        add(intro,text("2. En la computadora, abre Kiwy Remote y autoriza este teléfono. En Mac usa Compartir esta Mac → Vincular dispositivo.",15,0xffd0e9e4,false),8);
-        add(intro,hero("Escanear QR","qr",()->startActivityForResult(new Intent(this,ScanActivity.class),8)),16);
-        LinearLayout box=card();
-        add(box,text("Enlace privado del equipo",16,ink,true),0);
+        TextView share=section("Asistencia temporal",Color.WHITE);mark(share,"screen",theme.highlight);add(intro,share,0);
+        add(intro,text("Escanea un QR o comparte tu pantalla. El control requiere permiso del otro equipo.",15,0xffe2e3e6,false),6);
+        add(intro,hero("Vincular sin VPN","connect",()->startActivity(new Intent(this,PairingActivity.class))),14);
+        Button sharePhone=button("Compartir este Android",false,()->startActivity(new Intent(this,ShareActivity.class)));
+        sharePhone.setTextColor(Color.WHITE);sharePhone.setBackground(ripple(0x20ffffff,14));
+        mark(sharePhone,"send",Color.WHITE);add(intro,sharePhone,8);
+        LinearLayout trusted=card();
+        TextView remote=section("Controlar con Tailscale",ink);mark(remote,"lock",accent);add(trusted,remote,0);
+        add(trusted,text("Conecta ambos equipos a Tailscale y autoriza este teléfono en la computadora.",15,muted,false),6);
+        Button qr=button("Escanear QR",true,()->ScanActivity.requestScan(this,false));
+        mark(qr,"qr",theme.onAccent);add(trusted,qr,14);
+        LinearLayout box=linkBox=card();
+        TextView label=text("Enlace privado del equipo",16,ink,true);add(box,label,0);
         EditText url=addressField=new EditText(this);url.setSingleLine();url.setTextSize(15);url.setInputType(17);
+        url.setTextColor(ink);url.setHintTextColor(muted);url.setId(View.generateViewId());label.setLabelFor(url.getId());url.setSaveEnabled(false);
         url.setHint("Pega el enlace de Kiwy Remote");url.setText(address);add(box,url,8);
-        if(address.trim().isEmpty()){
+        manualChoice=null;manualVisible=!address.trim().isEmpty();
+        if(!manualVisible){
             box.setVisibility(View.GONE);
-            LinearLayout manual=stack(false);
-            add(manual,button("Usar enlace en lugar del QR",false,()->{
-                manual.setVisibility(View.GONE);
-                box.setVisibility(View.VISIBLE);
-                url.requestFocus();
-            }),0);
-            add(body,manual,14);
+            LinearLayout manual=manualChoice=stack(false);
+            add(manual,button("Usar enlace en lugar del QR",false,()->showManual(true)),0);
+            add(trusted,manual,8);
         }
-        CheckBox remember=new CheckBox(this);remember.setText("Recordarme durante 30 días");remember.setTextColor(ink);
+        Button guide=button("Cómo dar acceso",false,this::tailscaleHelp);
+        guide.setBackground(ripple(theme.card,12));add(trusted,guide,4);
+        remember=new CheckBox(this);remember.setText("Recordarme si el equipo lo permite");remember.setTextColor(ink);
         add(box,remember,10);
         add(box,button("Continuar con Tailscale",true,()->{
             try{ host=new Host(this,url.getText().toString()); }
-            catch(IllegalArgumentException e){status("Escanea el QR o pega el enlace privado que aparece en la computadora.");return;}
+            catch(IllegalArgumentException e){url.requestFocus();url.setError("Escanea el QR o pega el enlace privado de la computadora.");return;}
             boolean keep=remember.isChecked();
             run("Verificando tu equipo…",()->{
                 JSONObject me=host.get("/kiwy/me");
-                return me.optBoolean("authenticated")?me:host.post("/kiwy/login",new JSONObject().put("remember",keep));
+                boolean allowed=me.optBoolean("canRemember",!me.optBoolean("temporaryHost"));
+                return me.optBoolean("authenticated")?me:host.post("/kiwy/login",new JSONObject().put("remember",keep && allowed));
             },this::dashboard);
         }),15);
-        add(body,text("El QR identifica la computadora. Tu cuenta de Tailscale y el permiso del equipo te dan acceso.",14,muted,false),18);
+        if(manualVisible)scroll.post(()->{if(account==null && !configuring && linkBox==box)scroll.scrollTo(0,box.getTop());});
     }
     private void backToHost(){
         if(previous!=null && !busy){
@@ -217,13 +360,14 @@ public final class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("Quitar "+d.optString("name"))
             .setMessage("Se quitará de este teléfono y se eliminará la sesión local guardada. Los permisos de Tailscale y los favoritos no cambian.")
             .setNegativeButton("Cancelar",null).setPositiveButton("Quitar",(dialog,which)->{
+                new Inbox(this,prefs,scope(active),d.optString("url")).forget();
                 Set<String> added=saved(active);added.remove(deviceKey(d));
                 SharedPreferences.Editor edit=prefs.edit().putStringSet(scope(active),added);
                 if(d.optBoolean("host")){
                     edit.remove("last").apply();
                     host.forget();account=null;previous=null;
                     String next="";
-                    JSONArray rows=active.optJSONArray("devices");
+                    JSONArray rows=directory(active,added);
                     for(int i=0;i<rows.length();i++){
                         JSONObject row=rows.optJSONObject(i);
                         if(row!=null && added.contains(deviceKey(row))){next=row.optString("url");break;}
@@ -238,25 +382,85 @@ public final class MainActivity extends Activity {
     private void selectHost(JSONObject d){
         Host current=host;
         Host target=new Host(this,d.optString("url"));
-        run("Comprobando Kiwy Remote…",()->target.get("/kiwy/me"),result->{
+        run("Comprobando Kiwy Remote…",()->{
+            try{return target.get("/kiwy/me");}
+            catch(Host.Expired e){return new JSONObject().put("authenticated",false);}
+        },result->{
             if(result.optBoolean("authenticated")){
                 host=target;dashboard(result);
             }else {host=current;login(target.origin);}
         });
     }
+    // Persist only public presentation fields, scoped to the verified account. Never
+    // carry host, permission, session or online flags across directory responses.
+    private JSONArray directory(JSONObject active,Set<String> added){
+        String key="cards/"+scope(active);
+        java.util.LinkedHashMap<String,JSONObject> rows=new java.util.LinkedHashMap<>();
+        JSONArray devices=active.optJSONArray("devices");
+        if(devices!=null)for(int i=0;i<devices.length();i++){
+            JSONObject row=devices.optJSONObject(i);
+            if(row==null || row.optBoolean("viewer") || !added.contains(deviceKey(row)))continue;
+            try{
+                if(!Address.normalize(row.optString("url"),null).equals(row.optString("url")))continue;
+                rows.put(deviceKey(row),row);
+            }catch(IllegalArgumentException ignored){}
+        }
+        try{
+            JSONArray cached=new JSONArray(prefs.getString(key,"[]"));
+            for(int i=0;i<cached.length();i++){
+                JSONObject old=cached.optJSONObject(i);
+                if(old!=null && added.contains(deviceKey(old)) && !rows.containsKey(deviceKey(old)) &&
+                   Address.normalize(old.optString("url"),null).equals(old.optString("url")))
+                    rows.put(deviceKey(old),old.put("cached",true));
+            }
+        }catch(JSONException|IllegalArgumentException ignored){}
+        for(String id:added){
+            if(rows.containsKey(id))continue;
+            int boundary=id.indexOf('@');
+            if(boundary<1)continue;
+            try{
+                String url=Address.normalize(id.substring(boundary+1),null);
+                if(!url.equals(id.substring(boundary+1)))continue;
+                rows.put(id,new JSONObject().put("id",id.substring(0,boundary)).put("url",url)
+                    .put("name",Address.windowsName(url)).put("cached",true));
+            }catch(JSONException|IllegalArgumentException ignored){}
+        }
+        JSONArray safe=new JSONArray();
+        for(JSONObject item:rows.values()){
+            JSONObject card=new JSONObject();
+            for(String field:new String[]{"id","url","name","os","favorite"})
+                try{card.put(field,item.opt(field));}catch(JSONException ignored){}
+            safe.put(card);
+        }
+        prefs.edit().putString(key,safe.toString()).apply();
+        return new JSONArray(rows.values());
+    }
+    private String expiry(JSONObject result){
+        JSONArray sessions=result.optJSONArray("sessions");
+        long expires=result.optLong("grantExpires");
+        if(sessions!=null)for(int i=0;i<sessions.length();i++){
+            JSONObject item=sessions.optJSONObject(i);
+            if(item!=null && item.optBoolean("current") && item.optLong("expires")>0){
+                long until=item.optLong("expires");
+                expires=expires>0?Math.min(until,expires):until;
+            }
+        }
+        String text=result.optBoolean("temporaryHost")?"Acceso temporal":"Sesión activa";
+        if(expires>0 && expires<100000000000L)
+            text+=" hasta "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new java.util.Date(expires*1000));
+        return text;
+    }
     private void dashboard(JSONObject result){
         if(!result.optBoolean("authenticated")){account=null;login(host.origin);return;}
-        if(!prefs.contains("quality") && prefs.contains("quality/"+host.origin))
-            prefs.edit().putString("quality",prefs.getString("quality/"+host.origin,Quality.HIGH.name())).apply();
         prefs.edit().putString("last",host.origin).apply();
         previous=null;account=result;layout("Mis equipos");status("");
         Button addHost=button("Agregar",false,()->login(""));
-        mark(addHost,"plus",green);addHost.setContentDescription("Agregar equipo");heading.addView(addHost);
-        LinearLayout filters=stack(true);filters.setBackground(shape(0xffe2ece9,16));filters.setPadding(dp(4),dp(4),dp(4),dp(4));
+        mark(addHost,"plus",accent);addHost.setContentDescription("Agregar equipo");heading.addView(addHost);
+        LinearLayout filters=stack(true);filters.setBackground(shape(secondary,16));filters.setPadding(dp(4),dp(4),dp(4),dp(4));
         for(boolean favorites:new boolean[]{false,true}){
             Button filter=button(favorites?"Favoritos":"Todos",false,()->{stars=favorites;dashboard(account);});
-            filter.setTextColor(stars==favorites?green:muted);filter.setSelected(stars==favorites);
-            filter.setBackground(ripple(stars==favorites?Color.WHITE:0,13));filter.setMinHeight(dp(40));filter.setMinimumHeight(dp(40));
+            filter.setTextColor(stars==favorites?accent:muted);filter.setSelected(stars==favorites);
+            filter.setBackground(ripple(stars==favorites?theme.card:0,13));filter.setMinHeight(dp(48));filter.setMinimumHeight(dp(48));
             filter.setPadding(dp(10),0,dp(10),0);fill(filters,filter);
         }
         body.removeView(heading);
@@ -269,6 +473,7 @@ public final class MainActivity extends Activity {
                 if(added.add(deviceKey(row)))prefs.edit().putStringSet(scope(result),added).apply();
             }
         }
+        devices=directory(result,added);
         if(devices!=null)for(int pass=0;pass<2;pass++)for(int i=0;i<devices.length();i++){
             JSONObject d=devices.optJSONObject(i);if(d==null || !added.contains(deviceKey(d)))continue;
             boolean favorite=d.optBoolean("favorite");
@@ -276,44 +481,54 @@ public final class MainActivity extends Activity {
             count++;LinearLayout box=card();gradient(box);
             LinearLayout top=stack(true);
             boolean online=d.optBoolean("online");
-            int tone=online?0xff86f1c5:0xffcad9d9;
-            TextView badge=text(online?"En línea":"Sin conexión",13,tone,true);
+            int tone=online?theme.highlight:0xffcfd1d6;
+            String device=d.optString("name");
+            boolean cached=d.optBoolean("cached");
+            TextView badge=text(d.optBoolean("host")?"Kiwy disponible":cached?"Guardado · Sin verificar":
+                online?"En VPN · Verificar acceso":"Sin conexión",13,tone,true);
             mark(badge,"screen",tone);fill(top,badge);
-            top.addView(icon(favorite?"saved":"star",favorite?"Quitar favorito":"Agregar favorito",favorite?0xffffdb87:Color.WHITE,
+            if(!cached)top.addView(icon(favorite?"saved":"star",favorite?"Quitar favorito de "+device:"Agregar favorito de "+device,favorite?theme.highlight:Color.WHITE,
                 ()->run("Guardando…",()->host.post("/kiwy/favorite",new JSONObject().put("id",d.getString("id")).put("enabled",!favorite)),this::dashboard)));
-            top.addView(icon("more","Opciones de equipo",Color.WHITE,()->new AlertDialog.Builder(this)
+            top.addView(icon("more","Opciones de "+device,Color.WHITE,()->new AlertDialog.Builder(this)
                 .setTitle(d.optString("name")).setItems(new String[]{"Quitar de mis equipos"},(dialog,index)->removeHost(d)).show()));
             LinearLayout details=stack(false),actions=stack(false);
             add(box,adaptive(details,actions,14),0);
             add(details,top,0);
             add(details,text(d.optString("name"),21,Color.WHITE,true),1);
             String os=d.optString("os");if(os.equalsIgnoreCase("macos"))os="macOS";
-            add(details,text(os+"  ·  "+d.optString("ip"),14,0xffc4e0dc,false),4);
+            if(!os.isEmpty())add(details,text(os+(cached?"":"  ·  "+d.optString("ip")),14,0xffd6d8dd,false),4);
             if(d.optBoolean("host")){
-                add(actions,hero("Conectar","connect",()->run("Preparando escritorio…",()->host.get("/api/status"),this::connect)),0);
+                add(details,text(expiry(result),13,0xffd6d8dd,false),4);
+                Button open=hero("Conectar","connect",()->{retries=0;startViewer();});
+                open.setContentDescription("Conectar a "+device);add(actions,open,0);
                 LinearLayout transfers=stack(true);
                 String[] names={"Pasar datos","Portapapeles"};
                 for(int j=0;j<2;j++){
                     if(j==1)transfers.addView(new Space(this),dp(7),1);
                     Button b=button(names[j],false,j==0?this::transferMenu:this::clipboard);
                     b.setTextSize(13);b.setTextColor(Color.WHITE);b.setBackground(ripple(0x1fffffff,13));
-                    b.setPadding(dp(6),dp(6),dp(6),dp(6));mark(b,j==0?"send":"clipboard",Color.WHITE);fill(transfers,b);
+                    b.setPadding(dp(6),dp(6),dp(6),dp(6));mark(b,j==0?"send":"clipboard",Color.WHITE);b.setContentDescription(names[j]+" de "+device);fill(transfers,b);
                 }
                 add(actions,transfers,8);
                 if("windows".equalsIgnoreCase(os))
                     add(actions,button("Entrar a Windows bloqueado",false,this::openWindows),8);
-            }else if(online && !d.optBoolean("viewer") && !d.optString("url").isEmpty()){
-                add(actions,hero("Seleccionar","connect",()->selectHost(d)),0);
+            }else if((online || cached) && !d.optBoolean("viewer") && !d.optString("url").isEmpty()){
+                Button select=hero("Verificar acceso","connect",()->selectHost(d));
+                select.setContentDescription("Verificar acceso a "+device);add(actions,select,0);
             }else actions.setVisibility(View.GONE);
         }
         if(count==0)add(body,text(stars?"Toca la estrella de un equipo para verlo aquí.":"Agrega un equipo con su código QR.",15,muted,false),24);
     }
     void openWindows(){
-        if(viewer!=null)end("Escritorio compartido desconectado.");
         if(account==null || host==null || windows!=null)return;
         run("Verificando la PC…",()->host.get("/kiwy/me"),info->{
-            if(!info.optBoolean("authenticated")){login(host.origin);return;}
-            JSONObject pc=info.optJSONArray("devices").optJSONObject(0);
+            if(!info.optBoolean("authenticated")){if(viewer!=null)end("");login(host.origin);return;}
+            JSONArray rows=info.optJSONArray("devices");
+            JSONObject pc=null;
+            if(rows!=null)for(int i=0;i<rows.length();i++){
+                JSONObject row=rows.optJSONObject(i);
+                if(row!=null && row.optBoolean("host")){pc=row;break;}
+            }
             String pin=info.optString("windowsCertificate");
             if(pc==null || !pc.optBoolean("host") || !"windows".equalsIgnoreCase(pc.optString("os")) ||
                 !pin.matches("[0-9A-F]{64}")){
@@ -322,54 +537,217 @@ public final class MainActivity extends Activity {
             NativeDesktop.prompt(this,pc.optString("ip"),pin,Address.windowsName(host.origin));
         });
     }
+    int currentRequest(){return generation;}
+    boolean validRequest(int request){return request==generation && !stopped && !isFinishing() && !isDestroyed();}
     void showWindows(NativeDesktop desktop){
+        if(viewer!=null)end("");
         windows=desktop;root.removeAllViews();immersive(true);
         root.addView(desktop,new LinearLayout.LayoutParams(-1,0,1));
         notice=desktop.label;
     }
     void exitWindows(String message){
         if(windows==null)return;
-        offer=null;NativeDesktop old=windows;windows=null;old.close();
+        cancelTransfer();generation++;busy=false;
+        NativeDesktop old=windows;windows=null;old.close();
         immersive(false);dashboard(account);status(message);
     }
-    private IncomingFile offer,saving;
+    private Inbox inbox(){
+        return new Inbox(this,prefs,scope(account),host.origin);
+    }
+    private String computerName(){
+        if(account==null)return "la computadora";
+        JSONArray devices=account.optJSONArray("devices");
+        if(devices!=null)for(int i=0;i<devices.length();i++){
+            JSONObject d=devices.optJSONObject(i);
+            if(d!=null && d.optBoolean("host"))return d.optString("name","la computadora");
+        }
+        return "la computadora";
+    }
+    private void folderOptions(){
+        if(account==null || host==null)return;
+        Inbox folder=inbox();
+        String[] options=folder.configured()?new String[]{"Abrir carpeta","Cambiar carpeta","Preguntar cada vez"}:
+            new String[]{"Elegir carpeta"};
+        new AlertDialog.Builder(this).setTitle("Recepción desde "+computerName())
+            .setItems(options,(dialog,index)->{
+                if(!folder.configured() || index==1){folderGuide();return;}
+                if(index==2){
+                    folder.forget();
+                    if(configuring)settings();
+                    status("Se preguntará dónde guardar cada archivo. Tus archivos se conservan.");
+                    return;
+                }
+                openFolder(folder);
+            }).setNegativeButton("Cerrar",null).show();
+    }
+    private void openFolder(Inbox folder){
+        Runnable launch=()->{
+            Intent open=folder.open();
+            if(open==null)return;
+            try{startActivity(open);}
+            catch(ActivityNotFoundException|SecurityException e){
+                new AlertDialog.Builder(this).setTitle("Ubicación en el teléfono")
+                    .setMessage("Abre la app Archivos y busca esta carpeta.\n\n"+folder.location()+
+                        "\n\nSi se movió o cambió el permiso, selecciona otra carpeta.")
+                    .setNegativeButton("Cerrar",null).setPositiveButton("Elegir otra",(d,i)->folderGuide()).show();
+            }
+        };
+        if(activeStage()==null)launch.run();
+        else new AlertDialog.Builder(this).setTitle("Abrir la carpeta")
+            .setMessage("Al cambiar a la app Archivos se desconectará el visor.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Abrir",(d,i)->launch.run()).show();
+    }
+    private void folderGuide(){
+        new AlertDialog.Builder(this).setTitle("Elige dónde recibir archivos")
+            .setMessage("1. En Archivos, abre Documentos y crea una carpeta exclusiva para "+computerName()+".\n\n"+
+                "2. Entra en ella y toca Usar esta carpeta. Android pedirá permiso para leer y escribir en esa carpeta y sus subcarpetas.\n\n"+
+                "3. Confirma solo si la ubicación es correcta. Kiwy recordará esta carpeta para este equipo y cuenta. Cada transferencia requiere tu confirmación.\n\n"+
+                "Puedes volver a Preguntar cada vez sin borrar tus archivos.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Elegir carpeta",(d,i)->chooseDocument(
+                new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION),11)).show();
+    }
+    private void saveVerified(Host target,IncomingFile current,java.io.File temp){
+        saving=current;staged=temp;
+        Inbox folder=inbox();
+        if(!folder.configured()){
+            chooseDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,current.name),9);
+            return;
+        }
+        String[] name={current.name};
+        transfer(target,"Guardando en "+folder.location()+"…",()->{
+            try{name[0]=folder.save(target,current,temp);return null;}
+            finally{temp.delete();}
+        },ignored->{
+            discardStaged();status("Guardado en "+folder.location());
+            new AlertDialog.Builder(this).setTitle("Archivo guardado")
+                .setMessage(name[0]+"\n"+folder.location()).setNegativeButton("Listo",null)
+                .setPositiveButton("Abrir carpeta",(d,i)->openFolder(folder)).show();
+        },this::discardStaged);
+    }
+    private void sendFolderGuide(){
+        new AlertDialog.Builder(this).setTitle("Enviar una carpeta como ZIP")
+            .setMessage("Selecciona solo la carpeta que quieras compartir. Android pedirá acceso a su contenido y subcarpetas. Se enviarán todos los archivos a "+computerName()+". El ZIP temporal se elimina al terminar.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Seleccionar",(d,i)->chooseDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),10)).show();
+    }
+    private IncomingFile saving;
+    private java.io.File staged;
     private Host pickerHost;
+    private void discardStaged(){
+        if(staged!=null){staged.delete();staged=null;}
+        saving=null;
+    }
     private final Runnable pickerExpired=()->{
-        pickerHost=null;saving=null;
+        pickerHost=null;discardStaged();
         if(viewer!=null)end("Selector cerrado por tiempo de espera.");
         if(windows!=null)exitWindows("Selector cerrado por tiempo de espera.");
     };
     void incoming(IncomingFile file){
-        offer=file;
         Toast.makeText(this,"Archivo disponible en Atajos → Pasar datos",Toast.LENGTH_SHORT).show();
     }
     void transferMenu(){
-        IncomingFile file=offer;
-        String label=file==null?"Recibir archivo de la computadora":"Guardar "+file.name+" · "+android.text.format.Formatter.formatFileSize(this,file.bytes);
-        new AlertDialog.Builder(this).setTitle("Pasar datos")
-            .setItems(new String[]{"Enviar archivos a Descargas",label,"Texto y enlaces","Enviar carpeta como ZIP"},(d,i)->{
-                if(i==0){file();return;}
-                if(i==2){clipboard();return;}
-                if(i==3){chooseDocument(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE),10);return;}
-                if(file!=null){saveFile(file);return;}
-                Host target=host;
-                run("Consultando archivo copiado…",()->target.get("/api/clipboard-file"),item->{
-                    if(target!=host)return;
-                    try{saveFile(new IncomingFile(item.optString("token"),item.optString("name"),item.optLong("size")));}
-                    catch(IllegalArgumentException e){status("Copia un archivo local en Finder o el Explorador.");}
-                });
-            }).show();
+        if(account==null || host==null)return;
+        ScrollView list=new ScrollView(this);
+        LinearLayout group=stack(false);list.addView(group);
+        group.setPadding(dp(20),dp(6),dp(20),dp(8));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Pasar datos · "+computerName())
+            .setView(list).setNegativeButton("Cerrar",null).create();
+        add(group,section("Recibir en Android",ink),0);
+        add(group,text(inbox().location(),14,muted,false),4);
+        add(group,button("Recibir archivo de la computadora",true,()->{dialog.dismiss();receiveFile();}),10);
+        add(group,button("Carpeta de recepción",false,()->{dialog.dismiss();folderOptions();}),8);
+        add(group,section("Enviar desde Android",ink),20);
+        add(group,text("Carpeta de recepción del otro equipo (Descargas por defecto)",14,muted,false),4);
+        add(group,button("Enviar archivos",false,()->{dialog.dismiss();file();}),10);
+        add(group,button("Enviar carpeta como ZIP",false,()->{dialog.dismiss();sendFolderGuide();}),8);
+        add(group,button("Texto y enlaces",false,()->{dialog.dismiss();clipboard();}),8);
+        dialog.show();
     }
-    private void saveFile(IncomingFile file){
-        saving=file;
-        chooseDocument(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,file.name),9);
+    private void receiveFile(){
+        Host target=host;
+        run("Consultando archivo copiado…",()->target.get("/api/clipboard-file"),item->{
+            if(target!=host)return;
+            try{
+                IncomingFile current=new IncomingFile(item.optString("token"),item.optString("name"),item.optLong("size"));
+                new AlertDialog.Builder(this).setTitle("Recibir archivo")
+                    .setMessage(current.name+" · "+android.text.format.Formatter.formatFileSize(this,current.bytes)+"\n\nDestino en Android · "+inbox().location())
+                    .setNegativeButton("Cancelar",null)
+                    .setPositiveButton("Recibir",(alert,which)->{
+                        if(host==target)transfer(target,"Recibiendo y verificando…",()->target.download(current),
+                           temp->saveVerified(target,current,temp),null);
+                    }).show();
+            }catch(IllegalArgumentException e){status("Copia un archivo local en Finder o el Explorador.");}
+        });
+    }
+    private Future<?> transferTask;
+    private AlertDialog progress;
+    private void cancelTransfer(){
+        if(progress==null)return;
+        generation++;busy=false;
+        transferTask.cancel(true);discardStaged();
+        progress.dismiss();progress=null;
+        status("Cancelación solicitada. Verifica el último archivo antes de reenviar.");
+    }
+    private void transfer(Host target,String label,Callable<java.io.File> work,
+                          java.util.function.Consumer<java.io.File> success,Runnable retry){
+        if(busy || target!=host || isFinishing() || isDestroyed())return;
+        root.removeCallbacks(reconnect);
+        int token=++generation;
+        busy=true;
+        progress=new AlertDialog.Builder(this).setTitle("Pasar datos").setMessage(label)
+            .setCancelable(false).setNegativeButton("Cancelar",(d,i)->cancelTransfer()).show();
+        transferTask=io.submit(()->{
+            try{
+                java.io.File temp=work.call();
+                runOnUiThread(()->{
+                    if(token!=generation || target!=host || isDestroyed()){
+                        if(temp!=null)temp.delete();
+                        return;
+                    }
+                    progress.dismiss();progress=null;busy=false;
+                    success.accept(temp);
+                });
+            }catch(Exception e){
+                runOnUiThread(()->{
+                    if(token!=generation || isDestroyed())return;
+                    progress.dismiss();progress=null;busy=false;
+                    if(e instanceof Host.Expired){expired();status(message(e));return;}
+                    status(message(e));
+                    if(retry!=null)retry.run();
+                });
+            }
+        });
+    }
+    private void uploadBatch(Host selected,TransferBatch<android.net.Uri> batch){
+        int token=generation+1;
+        String[] current={""};
+        transfer(selected,"Preparando envío…",()->{
+            batch.submit((uri,index,total)->{
+                String name=current[0]=selected.displayName(uri);
+                runOnUiThread(()->{if(generation==token && progress!=null)
+                    progress.setMessage("Enviando "+index+" de "+total+" · "+name);});
+                selected.upload(uri);
+            });
+            return null;
+        },ignored->status(batch.confirmed()+" enviados · Carpeta de recepción del otro equipo (Descargas por defecto)"),()->{
+            int confirmed=batch.confirmed();
+            String report=confirmed+" de "+batch.size()+" confirmados. Revisa si ya llegó "+current[0]+
+                " antes de repetirlo. Los confirmados no se enviarán de nuevo.";
+            AlertDialog.Builder prompt=new AlertDialog.Builder(this).setTitle("Envío incompleto").setMessage(report)
+                .setNegativeButton("Cerrar",null).setPositiveButton("Reintentar pendientes",(d,i)->uploadBatch(selected,batch));
+            if(confirmed+1<batch.size())prompt.setNeutralButton("Omitir este archivo",(d,i)->{
+                batch.skipUnconfirmed();uploadBatch(selected,batch);
+            });
+            prompt.show();
+        });
     }
     private void chooseDocument(Intent intent,int code){
         pickerHost=host;root.removeCallbacks(pickerExpired);
         root.postDelayed(pickerExpired,120000);
         try{startActivityForResult(intent,code);}
-        catch(ActivityNotFoundException e){pickerHost=null;root.removeCallbacks(pickerExpired);status("No hay selector de archivos.");}
+        catch(ActivityNotFoundException e){pickerHost=null;discardStaged();root.removeCallbacks(pickerExpired);status("No hay selector de archivos.");}
     }
     private void file(){
         Intent picker=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -385,31 +763,35 @@ public final class MainActivity extends Activity {
             }catch(IllegalArgumentException invalid){status("QR no válido.");}
             return;
         }
-        if(code!=7 && code!=9 && code!=10)return;
+        if(code!=7 && code!=9 && code!=10 && code!=11)return;
         root.removeCallbacks(pickerExpired);
         Host selected=pickerHost;pickerHost=null;
-        IncomingFile toSave=saving;saving=null;
-        if(result!=RESULT_OK || data==null || selected==null || selected!=host)return;
-        if(code!=7 && (data.getData()==null || !"content".equals(data.getData().getScheme())))return;
-        if(code==10){
-            run("Comprimiendo y enviando…",()->selected.uploadFolder(data.getData()),r->status("ZIP enviado a Descargas."));
-        }else if(code==9 && toSave!=null && data.getData()!=null){
-            run("Recibiendo archivo…",()->selected.download(toSave,data.getData()),r->{
-                if(offer==toSave)offer=null;
-                status("Guardado · "+toSave.name);
-            });
+        if(result!=RESULT_OK || data==null || selected==null || selected!=host){discardStaged();return;}
+        if(code!=7 && (data.getData()==null || !"content".equals(data.getData().getScheme()))){discardStaged();return;}
+        if(code==11){
+            if(account==null)return;
+            Inbox folder=inbox();
+            run("Verificando la carpeta…",()->{
+                try{folder.choose(data);}
+                catch(SecurityException|IllegalArgumentException e){throw new IOException("Android denegó el acceso. Elige otra carpeta desde Pasar datos.",e);}
+                return new JSONObject();
+            },ignored->{if(configuring)settings();status("Carpeta de recepción · "+folder.location());});
+        }else if(code==10){
+            transfer(selected,"Comprimiendo y enviando…",()->{selected.uploadFolder(data.getData());return null;},
+                ignored->status("ZIP enviado a la carpeta de recepción del otro equipo (Descargas por defecto)."),null);
+        }else if(code==9 && saving!=null && staged!=null){
+            IncomingFile toSave=saving;
+            java.io.File cache=staged;
+            transfer(selected,"Guardando archivo…",()->{
+                try{selected.publish(toSave,cache,data.getData());return null;}
+                finally{cache.delete();}
+            },ignored->{discardStaged();status("Guardado · "+toSave.name);},this::discardStaged);
         }else if(code==7){
             java.util.LinkedHashSet<android.net.Uri> files=new java.util.LinkedHashSet<>();
             if(data.getData()!=null)files.add(data.getData());
             if(data.getClipData()!=null)for(int i=0;i<data.getClipData().getItemCount();i++)files.add(data.getClipData().getItemAt(i).getUri());
             if(files.isEmpty() || files.stream().anyMatch(uri->uri==null || !"content".equals(uri.getScheme()))){status("Elige archivos del teléfono.");return;}
-            run("Enviando a Descargas…",()->{
-                int sent=0;
-                for(android.net.Uri uri:files){
-                    selected.upload(uri);sent++;
-                }
-                return new JSONObject().put("count",sent);
-            },r->status("Enviados a Descargas · "+r.optInt("count")));
+            uploadBatch(selected,new TransferBatch<>(files));
         }
     }
     void clipboard(){
@@ -427,9 +809,8 @@ public final class MainActivity extends Activity {
           })).show();
     }
     private Quality quality(){
-        String last=prefs.getString("last","");
-        String legacy=prefs.getString("quality/"+last,Quality.HIGH.name());
-        try{return Quality.valueOf(prefs.getString("quality",legacy));}
+        String fallback=prefs.getString("quality",Quality.HIGH.name());
+        try{return Quality.valueOf(host==null || account==null?fallback:prefs.getString("quality/"+host.origin,fallback));}
         catch(IllegalArgumentException ex){return Quality.HIGH;}
     }
     java.util.List<Shortcut> selected(boolean mac){
@@ -486,7 +867,7 @@ public final class MainActivity extends Activity {
             tile.setPadding(0,dp(4),0,dp(10));
             PointerLayer demo=new PointerLayer(this,style,true);
             tile.addView(demo,-1,dp(52));
-            TextView label=text(PointerDesign.LABELS[i],14,green,true);
+            TextView label=text(PointerDesign.LABELS[i],14,accent,true);
             label.setGravity(Gravity.CENTER);add(tile,label,0);
             tile.setContentDescription(PointerDesign.LABELS[i]);
             tile.setOnClickListener(v->{
@@ -499,16 +880,16 @@ public final class MainActivity extends Activity {
     private void showCursorSelection(LinearLayout[] tiles){
         int selected=cursorStyle();
         for(int i=0;i<tiles.length;i++){
-            GradientDrawable bg=shape(i==selected?mint:0xffedf3f2,15);
-            if(i==selected)bg.setStroke(dp(2),green);
+            GradientDrawable bg=shape(i==selected?secondary:theme.card,15);
+            if(i==selected)bg.setStroke(dp(2),accent);
             tiles[i].setBackground(bg);tiles[i].setSelected(i==selected);
         }
     }
     private void settings(){
         configuring=true;layout("Configuración");
         LinearLayout qualityCard=card();
-        add(qualityCard,text("Calidad de imagen",18,ink,true),0);
-        add(qualityCard,text("Se aplica a la próxima conexión en cualquier equipo.",14,muted,false),3);
+        add(qualityCard,section("Calidad de imagen",ink),0);
+        add(qualityCard,text(account==null?"Preferencia inicial para equipos nuevos.":"Se aplica a este equipo en la próxima conexión.",14,muted,false),3);
         RadioGroup group=new RadioGroup(this);add(qualityCard,group,6);
         String[] detail={"Máximo detalle","Uso diario","Redes lentas"};
         for(Quality q:Quality.values()){
@@ -519,42 +900,126 @@ public final class MainActivity extends Activity {
         }
         group.check(quality().ordinal()+1);
         group.setOnCheckedChangeListener((g,id)->{
-            if(id>0)prefs.edit().putString("quality",Quality.values()[id-1].name()).apply();
+            if(id>0)prefs.edit().putString(account==null?"quality":"quality/"+host.origin,Quality.values()[id-1].name()).apply();
         });
+        CheckBox keep=new CheckBox(this);keep.setText("Mantener abiertos los atajos hasta cerrarlos");
+        keep.setTextColor(ink);keep.setChecked(keepPanelOpen());
+        keep.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("panel.keep",checked).apply());
+        add(qualityCard,keep,8);
+        LinearLayout help=card();add(help,section("Permisos y conexión",ink),0);
+        add(help,text("Prepara la red privada y autoriza este teléfono en la computadora.",14,muted,false),5);
+        add(help,button("Cómo dar acceso",false,this::tailscaleHelp),10);
         cursorSettings();
         LinearLayout commands=card();
         add(commands,text("Atajos de la pestaña",18,ink,true),0);
-        add(commands,text("Elige de 1 a 6 por sistema. La pestaña se oculta tras 4 segundos sin uso.",14,muted,false),4);
+        add(commands,text("Elige de 1 a 6 por sistema. Puedes mantener la pestaña abierta en los ajustes superiores.",14,muted,false),4);
         for(boolean mac:new boolean[]{true,false}){
-            LinearLayout row=stack(true);row.setPadding(dp(10),dp(12),dp(10),dp(12));row.setBackground(ripple(0xffedf6f3,15));
+            LinearLayout row=stack(true);row.setPadding(dp(10),dp(12),dp(10),dp(12));row.setBackground(ripple(secondary,15));
             LinearLayout content=stack(false);fill(row,content);
-            add(content,text(mac?"macOS":"Windows",16,green,true),0);
+            add(content,text(mac?"macOS":"Windows",16,accent,true),0);
             TextView sample=text(summary(mac),13,muted,false);add(content,sample,3);
-            ImageView arrow=new ImageView(this);arrow.setImageDrawable(new Glyph("next",green,dp(22)));row.addView(arrow);
+            ImageView arrow=new ImageView(this);arrow.setImageDrawable(new Glyph("next",accent,dp(22)));row.addView(arrow);
             row.setContentDescription(mac?"Editar atajos de macOS":"Editar atajos de Windows");
             row.setOnClickListener(v->shortcuts(mac,sample));add(commands,row,10);
         }
         if(account!=null){
+            LinearLayout downloads=card();
+            TextView heading=text("Archivos recibidos",18,ink,true);mark(heading,"folder",accent);add(downloads,heading,0);
+            add(downloads,text("Desde "+computerName(),14,muted,false),6);
+            add(downloads,text(inbox().location(),16,accent,true),3);
+            add(downloads,button("Carpeta de recepción",false,this::folderOptions),12);
             LinearLayout profile=card();add(profile,text("Cuenta de Tailscale",17,ink,true),0);
             add(profile,text(account.optString("login")+"  ·  "+account.optString("tailnet"),14,muted,false),5);
             add(profile,button("Cerrar sesión",false,()->run("Cerrando…",()->host.post("/kiwy/logout",new JSONObject()),
                 ignored->{configuring=false;previous=null;account=null;login(host.origin);})),10);
         }
     }
+    boolean keepPanelOpen(){return prefs.getBoolean("panel.keep",false);}
+    void updateSound(){if(sheet!=null)sheet.updateInfo();}
+    private void startViewer(){
+        if(viewer!=null || windows!=null || stopped || busy || host==null || account==null)return;
+        root.removeCallbacks(reconnect);
+        run("Preparando escritorio…",()->host.get("/api/status"),this::connect);
+    }
+    private String displayName(JSONObject d){
+        if(d==null)return "Pantalla no disponible";
+        int w=d.optInt("pixelWidth",d.optInt("width")),h=d.optInt("pixelHeight",d.optInt("height"));
+        return d.optString("name",d.optString("id"))+" · "+w+" × "+h+(w<h?" · Vertical":"");
+    }
+    void screenOptions(){
+        Viewer target=viewer;
+        if(target==null)return;
+        run("Consultando pantallas…",()->host.get("/api/status"),info->{
+            if(viewer!=target)return;
+            JSONArray displays=info.optJSONArray("displays");
+            if(displays==null || displays.length()==0){status("No hay pantallas disponibles.");return;}
+            String[] labels=new String[displays.length()+1];labels[0]="Cambiar calidad · "+quality().label;
+            for(int i=0;i<displays.length();i++)labels[i+1]=displayName(displays.optJSONObject(i));
+            new AlertDialog.Builder(this).setTitle("Cambiar y reconectar")
+                .setNegativeButton("Cancelar",null).setItems(labels,(d,index)->{
+                    if(viewer!=target)return;
+                    if(index==0){
+                        String[] qualities=new String[Quality.values().length];
+                        for(Quality q:Quality.values())qualities[q.ordinal()]=q.label+" · "+q.mbps+" Mbps";
+                        new AlertDialog.Builder(this).setTitle("Calidad · Este equipo")
+                            .setNegativeButton("Cancelar",null).setItems(qualities,(a,n)->{
+                                if(viewer!=target)return;
+                                prefs.edit().putString("quality/"+host.origin,Quality.values()[n].name()).apply();
+                                replaceViewer(info);
+                            }).show();
+                    }else{
+                        JSONObject chosen=displays.optJSONObject(index-1);
+                        if(chosen==null || chosen.optString("id").isEmpty()){status("Pantalla sin identificador.");return;}
+                        prefs.edit().putString("screen/"+host.origin,chosen.optString("id")).apply();
+                        replaceViewer(info);
+                    }
+                }).show();
+        });
+    }
+    private void replaceViewer(JSONObject info){
+        if(stopped || viewer==null)return;
+        end("");retries=0;connect(info);
+    }
+    void retry(Viewer source,String message){
+        if(stopped || viewer!=source)return;
+        if(busy || pickerHost!=null || retries>=2){end(message+" Vuelve a conectar cuando tengas red.");return;}
+        retries++;
+        end("");status("Reconectando · "+retries+" de 2");
+        Button cancel=button("Cancelar reconexión",false,()->{root.removeCallbacks(reconnect);dashboard(account);});
+        body.addView(cancel,0,new LinearLayout.LayoutParams(-1,-2));
+        root.postDelayed(reconnect,1500L*retries);
+    }
     private void connect(JSONObject info){
-        if(!info.optBoolean("screenRecording",true)){status("En la Mac, permite la grabación de pantalla para Kiwy Remote.");return;}
+        if(stopped || viewer!=null || windows!=null)return;
+        if(!info.optBoolean("screenRecording",true)){
+            if("macos".equalsIgnoreCase(info.optString("platform")))screenPermission(true);
+            else status("El equipo no puede compartir la pantalla. Revisa los permisos del anfitrión.");
+            return;
+        }
         JSONArray displays=info.optJSONArray("displays");
         if(displays==null || displays.length()==0){status("No hay una pantalla disponible.");return;}
         JSONObject display=displays.optJSONObject(0);
+        for(int i=0;i<displays.length();i++){
+            JSONObject candidate=displays.optJSONObject(i);
+            if(candidate!=null && candidate.optBoolean("primary")){display=candidate;break;}
+        }
+        String preferred=prefs.getString("screen/"+host.origin,"");
+        for(int i=0;i<displays.length();i++){
+            JSONObject item=displays.optJSONObject(i);
+            if(item!=null && !preferred.isEmpty() && preferred.equals(item.optString("id")))display=item;
+        }
+        if(display==null || display.optString("id").isEmpty()){status("No se encontró la pantalla.");return;}
         String id=display.optString("id");
+        if(!preferred.isEmpty() && !preferred.equals(id))
+            Toast.makeText(this,"La pantalla guardada no está disponible. Se usará la principal.",Toast.LENGTH_LONG).show();
         viewer=new Viewer(this,host,id,"macos".equalsIgnoreCase(info.optString("platform")),info.optBoolean("accessibility",true),
             quality(),display.optInt("pixelWidth",display.optInt("width")),display.optInt("pixelHeight",display.optInt("height")));
-        root.removeAllViews();root.setBackgroundColor(0xff071519);
+        root.removeAllViews();root.setBackgroundColor(0xff101114);
         immersive(true);
         FrameLayout canvas=new FrameLayout(this);canvas.setMotionEventSplittingEnabled(false);
         root.addView(canvas,new LinearLayout.LayoutParams(-1,0,1));
         canvas.addView(viewer.stage,-1,-1);
-        notice=text("",13,0xffa4ffda,true);notice.setBackground(shape(0xe6112830,14));
+        notice=text("",13,theme.highlight,true);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);notice.setBackground(shape(0xf0101114,14));
         notice.setPadding(dp(12),dp(6),dp(12),dp(6));notice.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL|Gravity.TOP);
         params.topMargin=dp(8);canvas.addView(notice,params);status("Conectando…");
@@ -562,12 +1027,13 @@ public final class MainActivity extends Activity {
         viewer.start();
     }
     void videoReady(boolean control){
-        if(!control){status("Solo vista · Activa Accesibilidad en la Mac");return;}
+        if(!control){status(viewer!=null && viewer.mac?"Solo vista · Activa Accesibilidad en la Mac":"Solo vista · Control no disponible");return;}
         status("");
     }
     void end(String message){
         if(viewer==null)return;
-        offer=null;Viewer old=viewer;viewer=null;sheet=null;old.stage.hideKeyboard();old.close();
+        cancelTransfer();generation++;busy=false;
+        Viewer old=viewer;viewer=null;sheet=null;old.stage.hideKeyboard();old.close();
         immersive(false);dashboard(account);status(message);
     }
     private void goBack(){
@@ -575,7 +1041,10 @@ public final class MainActivity extends Activity {
             if(windows.stage.keyboard)windows.stage.hideKeyboard();else exitWindows("Sesión de Windows desconectada.");
         }else if(configuring){
             configuring=false;
-            if(account==null)login(addressField==null?"":addressField.getText().toString());
+            if(account==null){
+                Bundle state=screenState(new Bundle());
+                login(state.getString("draft",""));restoreForm(state);
+            }
             else dashboard(account);
         }else if(sheet!=null && sheet.expanded())sheet.collapse();
         else if(viewer!=null && viewer.stage.keyboard)viewer.stage.hideKeyboard();
@@ -584,21 +1053,34 @@ public final class MainActivity extends Activity {
         else super.onBackPressed();
     }
     @Override public void onBackPressed(){goBack();}
-    @Override protected void onStop(){super.onStop();if(windows!=null && pickerHost==null)exitWindows("Se cerró la conexión de Windows al salir.");if(viewer!=null && pickerHost==null)end("Escritorio desconectado al salir de la app.");}
-    @Override protected void onDestroy(){root.removeCallbacks(pickerExpired);generation++;if(windows!=null)windows.close();if(viewer!=null)viewer.close();io.shutdown();super.onDestroy();}
+    @Override protected void onStart(){super.onStart();stopped=false;if(viewer!=null)viewer.resumeChecks();}
+    @Override protected void onStop(){
+        stopped=true;root.removeCallbacks(reconnect);
+        cancelTransfer();generation++;busy=false;
+        if(windows!=null && pickerHost==null)exitWindows("Se cerró la conexión de Windows al salir.");
+        if(viewer!=null && pickerHost==null)end("Escritorio desconectado al salir de la app.");
+        super.onStop();
+    }
+    @Override protected void onDestroy(){cancelTransfer();discardStaged();root.removeCallbacks(pickerExpired);generation++;if(windows!=null)windows.close();if(viewer!=null)viewer.close();io.shutdown();super.onDestroy();}
+    private void expired(){
+        if(viewer!=null)end("");
+        if(windows!=null)exitWindows("");
+        login(host.origin);
+    }
     interface Request{JSONObject get() throws Exception;}
     interface Result{void accept(JSONObject result);}
     String message(Exception e){
         return (e.getClass()==IOException.class || e instanceof Host.Expired) && e.getMessage()!=null?e.getMessage():"Revisa la VPN, el enlace y la app de la computadora.";
     }
     private void run(String label,Request work,Result success){
-        if(busy)return;
+        if(busy || isFinishing() || isDestroyed())return;
+        root.removeCallbacks(reconnect);
         busy=true;status(label);int check=++generation;
         io.execute(()->{
             try{
                 JSONObject result=work.get();
                 runOnUiThread(()->{if(check==generation){busy=false;status("");success.accept(result);}});
-            }catch(Exception e){runOnUiThread(()->{if(check==generation){busy=false;if(e instanceof Host.Expired){if(viewer!=null)end("");if(windows!=null)exitWindows("");login(host.origin);}status(message(e));}});}
+            }catch(Exception e){runOnUiThread(()->{if(check==generation){busy=false;if(e instanceof Host.Expired)expired();status(message(e));}});}
         });
     }
 }

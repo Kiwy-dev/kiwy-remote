@@ -1,7 +1,12 @@
 #!/bin/bash
 set -eu
 cd "$(dirname "$0")"
-ndk="${ANDROID_NDK_HOME:-$PWD/../../android/.build/ndk/android-ndk-r27d}"
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/homebrew/share/android-commandlinetools}}"
+ndk="${ANDROID_NDK_HOME:-$sdk/ndk/27.3.13750724}"
+if [[ ! -f "$ndk/source.properties" ]]; then
+    echo "Instala el NDK r27d con sdkmanager 'ndk;27.3.13750724' o define ANDROID_NDK_HOME." >&2
+    exit 1
+fi
 case "$(uname -s)" in
  Darwin) host=darwin-x86_64 ;;
  Linux) host=linux-x86_64 ;;

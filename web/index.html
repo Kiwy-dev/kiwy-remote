@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="color-scheme" content="dark" />
     <meta name="theme-color" content="#09090b" />
     <title>Kiwy Remote</title>
@@ -38,7 +38,7 @@
   </head>
   <body class="view-mode">
     <main id="viewer" hidden>
-      <div id="stage" tabindex="0" aria-label="Remote desktop" data-i18n-aria="stage.aria">
+      <div id="stage" tabindex="0" role="group" aria-describedby="captureHint" aria-label="Remote desktop" data-i18n-aria="stage.aria">
         <div id="desktopExtent" aria-hidden="true" hidden></div>
         <video id="screen" autoplay muted playsinline></video>
         <div id="touchCursor" aria-hidden="true" hidden>
@@ -109,9 +109,9 @@
             <path class="keyShape" d="M.5 56A80.5 55.5 0 0 1 40.99 7.84A15 15 0 0 1 61.5 21.79V60.5A9 9 0 0 1 52.5 69.5H14A13.5 13.5 0 0 1 .5 56Z" />
           </svg>
         </button>
-        <div id="mouseWheel" class="mouseWheel" role="slider" tabindex="0" aria-label="Scroll wheel and middle click" data-i18n-aria="mouse.mid.aria" aria-orientation="vertical">
+        <button type="button" id="mouseWheel" class="mouseWheel" aria-label="Scroll wheel and middle click" data-i18n-aria="capture.wheel">
           <span class="wheelRidges" aria-hidden="true"></span>
-        </div>
+        </button>
         <button type="button" class="mouseKey mouseRight" data-mouse-btn="2" aria-label="Right click or hold to drag" data-i18n-aria="mouse.right.aria">
           <svg class="mouseKeyArt" viewBox="0 0 62 70" width="62" height="70" aria-hidden="true">
             <path class="keyShape" d="M.5 56A80.5 55.5 0 0 1 40.99 7.84A15 15 0 0 1 61.5 21.79V60.5A9 9 0 0 1 52.5 69.5H14A13.5 13.5 0 0 1 .5 56Z" />
@@ -232,7 +232,20 @@
           </svg>
           <span class="btnLabel" data-i18n="toolbar.fullscreen">Full screen</span>
         </button>
+        <button id="releaseKey" aria-controls="releaseDialog">F8</button>
+        <button id="leaveViewer" data-i18n="capture.leave">Disconnect</button>
       </nav>
+      <span id="captureHint" class="srOnly"></span>
+      <span id="localStatus" class="srOnly" role="status"></span>
+      <dialog id="releaseDialog" aria-labelledby="releaseTitle">
+        <form method="dialog">
+          <h2 id="releaseTitle" data-i18n="capture.title">Keyboard control</h2>
+          <label for="keyChoice" data-i18n="capture.select">Return to the toolbar</label>
+          <select id="keyChoice"><option>F8</option><option>F9</option><option>F10</option><option>F12</option></select>
+          <p data-i18n="capture.help">Escape on the toolbar returns to the remote desktop.</p>
+          <button data-i18n="capture.done">Done</button>
+        </form>
+      </dialog>
       <button id="revealBar" aria-label="Show controls" title="Show controls" data-i18n-aria="toolbar.showControls" data-i18n-title="toolbar.showControls"></button>
       <textarea
         id="softKeyboard"

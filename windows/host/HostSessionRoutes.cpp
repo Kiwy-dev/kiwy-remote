@@ -434,6 +434,16 @@ void registerSessionRoutes(http::Server& srv, bool isDirect, const bool& test,
         if (destination != "desktop" && destination != "clipboard" && destination != "folder") destination = "downloads";
         std::string destinationPath = r.get_header_value("X-Destination-Path");
         Transfer::UploadFile upload;
+        if (const auto* pair = transfer.pairing(); pair && destination == "downloads") {
+            auto ip = peerIP(r);
+            std::lock_guard lock(mutex);
+            for (const auto& device : net.peers) {
+                if (std::find(device.ips.begin(), device.ips.end(), ip) == device.ips.end()) continue;
+                if (pair->accepts(net.selfID, device.id)) upload.inboxPeer = device.id;
+                break;
+            }
+            if (upload.inboxPeer.empty()) return replyError(res,"No se pudo confirmar el equipo emisor.",403);
+        }
         std::string uploadErr;
         int uploadStatus = 500;
         if (entryType == "directory") {

@@ -10,7 +10,16 @@ final class QualityTest {
         Quality.Size fhd=Quality.HIGH.fit(1920,1080,modern);
         assert fhd.level==40 && fhd.width==1920 && fhd.height==1080;
         Quality.Size old=Quality.HIGH.fit(3420,2214,(w,h,l)->false);
-        assert old.level==31 && old.width==1280;
+        assert old.level==31 && Quality.blocks(old.width,old.height)<=3600;
+        for(Quality mode:Quality.values()){
+            for(int[] pair:new int[][]{{1920,1080},{1080,1920},{3840,2400},{2400,3840},{1920,1920},{3440,1440}}){
+                Quality.Size fit=mode.fit(pair[0],pair[1],(w,h,l)->false);
+                assert fit.level==31 && Quality.blocks(fit.width,fit.height)<=3600;
+                assert Math.abs((double)fit.width/fit.height - (double)pair[0]/pair[1])<.01;
+                assert fit.width%2==0 && fit.height%2==0;
+                if(pair[0]==1920 && pair[1]==1080)assert fit.width==1280 && fit.height==720;
+            }
+        }
         Quality.Size mid=Quality.BALANCED.fit(3420,2214,modern);
         assert mid.width<=2560 && mid.height<=1600 && mid.level==50;
         Quality.Size limited=Quality.HIGH.fit(3420,2214,(w,h,l)->l<=40 && w<=1920);

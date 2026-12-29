@@ -10,6 +10,8 @@ struct Device: Decodable, Identifiable {
 struct Login: Decodable {
     let authenticated: Bool
     let windowsCertificate:String?
+    let temporaryHost, canRemember: Bool?
+    let grantExpires: Double?
     let name, login, tailnet, url: String?
     let devices: [Device]?
     struct Session: Decodable, Identifiable {
@@ -19,33 +21,34 @@ struct Login: Decodable {
     }
     let sessions: [Session]?
 }
-struct DesktopStatus: Decodable {
-    struct Display: Decodable { let id: String }
-    let displays: [Display]
-    let screenRecording: Bool?
-}
 struct Answer: Decodable { let sessionID, sdp: String }
 struct Empty: Decodable {}
 struct AlertMessage: LocalizedError {
     let errorDescription: String?
     init(_ message: String) { errorDescription=message }
 }
-final class PrivateEndpoint: NSObject, URLSessionTaskDelegate {
+private final class EndpointRedirectGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+
+final class PrivateEndpoint {
     static let local=URL(string:"http://127.0.0.1:17581")!
     let url: URL
-    init(_ url: URL) { self.url=url }
-    lazy var session: URLSession = {
+    let session: URLSession
+    @MainActor var fileDeviceID: String?
+    init(_ url: URL) {
+        self.url = url
         let config=URLSessionConfiguration.default
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
         config.timeoutIntervalForRequest=12
-        return URLSession(configuration:config,delegate:self,delegateQueue:nil)
-    }()
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+        session = URLSession(configuration:config,delegate:EndpointRedirectGuard(),delegateQueue:nil)
+    }
+    deinit { session.finishTasksAndInvalidate() }
     func request<T:Decodable>(_ route:String, _ body:[String:Any]?=nil, delete:Bool=false) async throws -> T {
         var r=URLRequest(url:url.appendingPathComponent(route))
         r.setValue(url.absoluteString, forHTTPHeaderField:"Origin")
-        r.setValue("KiwyMac/0.4", forHTTPHeaderField:"User-Agent")
+        r.setValue("KiwyMac/0.5", forHTTPHeaderField:"User-Agent")
         if let body {
             r.httpMethod="POST"
             r.httpBody=try JSONSerialization.data(withJSONObject:body)
@@ -62,10 +65,18 @@ final class PrivateEndpoint: NSObject, URLSessionTaskDelegate {
 
 @MainActor final class Directory: ObservableObject {
     @Published var account: Login?
-    @Published var message=""
+    @Published var message="" {
+        didSet {
+            guard !message.isEmpty,message != oldValue,let window=NSApp.keyWindow else{return}
+            NSAccessibility.post(element:window,notification:.announcementRequested,
+                                 userInfo:[.announcement:message,.priority:NSAccessibilityPriorityLevel.medium.rawValue])
+        }
+    }
     @Published var pending: Device?
     @Published var busy=false
     @Published var remember=false
+    @Published var temporaryHost=false
+    @Published var grantExpires: Date?
     @Published var pairing=false
     @Published var qr:NSImage?
     @Published var permissionHelp=false
@@ -89,6 +100,7 @@ final class PrivateEndpoint: NSObject, URLSessionTaskDelegate {
     }
     struct Status: Decodable {
         let connections: Int
+        let networkError, displayError, lastSessionError: String?
         let accessibility, screenRecording, remoteUnlock, unlockPending, unlockRegistered, launchAtLogin: Bool
         let url: String?
         struct Direct: Decodable {
@@ -136,6 +148,9 @@ final class PrivateEndpoint: NSObject, URLSessionTaskDelegate {
     }
     private func apply(_ reply:Login){
         if origin == PrivateEndpoint.local && reply.url != account?.url {qr=reply.url.flatMap(Pairing.code)}
+        temporaryHost = reply.canRemember == false || reply.temporaryHost == true
+        grantExpires = reply.grantExpires.flatMap { $0>0 ? Date(timeIntervalSince1970:$0) : nil }
+        if temporaryHost { remember=false }
         account=reply.authenticated ? reply:nil
     }
     func update(_ action:String="me",_ data:[String:Any]?=nil, connectAfter:Bool=false) {
@@ -143,7 +158,7 @@ final class PrivateEndpoint: NSObject, URLSessionTaskDelegate {
             if action=="logout" {
                 self.closeDesktop()
                 let _:Empty=try await self.endpoint.request("kiwy/logout",[:])
-                self.account=nil; self.remember=false; self.qr=nil; self.pairing=false; self.copied=false
+                self.account=nil; self.remember=false;self.grantExpires=nil; self.qr=nil; self.pairing=false; self.copied=false
                 return
             }
             let reply:Login=try await self.endpoint.request("kiwy/"+action,data)
@@ -166,13 +181,12 @@ final class PrivateEndpoint: NSObject, URLSessionTaskDelegate {
         let api=self.endpoint
         let status:DesktopStatus=try await api.request("api/status")
         try Task.checkCancellation()
-        guard let display=status.displays.first,status.screenRecording != false else {
-            throw AlertMessage("Comprueba el permiso de pantalla en el anfitrión.")
-        }
-        self.desktop?.close()
-        let window=DesktopWindow(title:device.name,api:api)
+        let windows = device.os.lowercased() == "windows"
+        if let problem=status.problem(windows:windows) { throw AlertMessage(problem) }
+        self.closeDesktop()
+        api.fileDeviceID=device.id
+        let window=DesktopWindow(title:device.name,api:api,windows:windows,status:status)
         self.desktop=window
-        do {try await window.connect(display:display.id)}
-        catch {window.close();throw error}
+        window.start()
     }
 }

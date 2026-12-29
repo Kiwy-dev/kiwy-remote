@@ -1,0 +1,3 @@
+<resources>
+    <string name="assistance_help">Permite que la persona que confirmes toque y deslice sobre la pantalla compartida. Solo funciona durante una asistencia con control autorizado en Kiwy. No lee el texto de las ventanas. Para cortar el acceso, abre la notificación de Kiwy y toca Detener.</string>
+</resources>

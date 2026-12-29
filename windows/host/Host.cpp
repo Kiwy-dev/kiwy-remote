@@ -64,7 +64,7 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
     std::thread directThread;
     AuthFailures authFailures;
     Rtc rtc;
-    Transfer transfer(options ? options->transferDirectory : std::wstring{});
+    Transfer transfer(options ? options->transferDirectory : std::wstring{},pair);
     SessionMap sessions;
     auto refresh = [&] {
         bool wasConnected = false;
@@ -80,9 +80,8 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             }
             r = readTailnet();
             if (!r.ok()) return r;
-            if (pair && (r.net.selfID != pair->self || std::any_of(pair->grants.begin(),pair->grants.end(),
-                    [&](const auto& p){return !pair->accepts(r.net.selfID,p.peer) ||
-                        std::none_of(r.net.peers.begin(),r.net.peers.end(),[&](const auto& n){return n.id==p.peer;});}))) {
+            if (pair && !pair->canShare(r.net.selfID, r.net.peers, std::time(nullptr))) {
+                r.errKind=TailnetErrKind::Fatal;
                 quitting=true;
                 r.error="Pairing ended";
                 return r;
@@ -104,7 +103,15 @@ bool serve(bool test, std::atomic_bool& quitting, void* fixtureWindow, const cha
             current.error = res.error;
         }
         std::lock_guard lock(mutex);
-        if(pair && current.authority.empty()) quitting=true;
+        if (pair && current.authority.empty()) {
+            // Only a confirmed transient VPN error may trigger a bounded retry
+            // by the UI. Account changes, bad configuration and EOF stay final.
+            if (!quitting && res.errKind == TailnetErrKind::Transient) {
+                std::puts("VPN_RETRY");
+                std::fflush(stdout);
+            }
+            quitting=true;
+        }
         if(pair && !current.authority.empty() && net.authority.empty()){
             std::puts("READY"); std::fflush(stdout);
         }

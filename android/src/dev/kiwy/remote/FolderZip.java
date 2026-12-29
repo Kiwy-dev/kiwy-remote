@@ -28,6 +28,7 @@ final class FolderZip {
         try(Cursor rows=resolver.query(children,projection,null,null,null)){
             if(rows==null)throw new IOException("No se pudo leer la carpeta.");
             while(rows.moveToNext()){
+                TransferBatch.checkCancelled();
                 if(++count>20000)throw new IOException("Selecciona una carpeta con menos archivos.");
                 String id=rows.getString(0),name=rows.getString(1);
                 if(name==null || name.isEmpty() || name.equals(".") || name.equals("..") ||
@@ -39,7 +40,7 @@ final class FolderZip {
                     try(InputStream input=resolver.openInputStream(DocumentsContract.buildDocumentUriUsingTree(tree,id))){
                         if(input==null)throw new IOException("No se pudo abrir un archivo.");
                         int n;
-                        while((n=input.read(block))!=-1)out.write(block,0,n);
+                        while((n=input.read(block))!=-1){TransferBatch.checkCancelled();out.write(block,0,n);}
                     }
                 }
                 out.closeEntry();

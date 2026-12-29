@@ -279,7 +279,8 @@ std::function<bool(const std::string&)> registerTailnetAuth(http::Server& server
             }
             auto doc=MutJsonDoc::object();
             auto root=doc.root();
-            root.set("authenticated",valid).set("local",false).set("temporaryHost",!grant->persistent());
+            root.set("authenticated",valid).set("local",false).set("temporaryHost",!grant->persistent())
+                .set("canRemember",grant->persistent()).set("grantExpires",grant->until);
             if(valid){
                 auto url="https://"+net.authority;
                 if(pair->windowsCertificate.size()==64)

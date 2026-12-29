@@ -54,7 +54,7 @@ function showDevices() {
     star.setAttribute('aria-label',(d.favorite?'Quitar de favoritos ':'Guardar en favoritos ')+d.name+' '+d.ip);
     star.title = star.getAttribute('aria-label');
     const details = create('div','details');
-    details.append(create('b','',d.name),create('span',d.online?'online':'offline',d.online?'En línea':'Sin conexión'));
+    details.append(create('b','',d.name),create('span',d.online?'online':'offline',d.online?(d.host?'Kiwy disponible':'En VPN'):'Sin conexión'));
     const labels = [osName(d.os), d.ip, d.viewer ? 'Este equipo' : d.mine ? 'Propio' : 'Compartido'];
     if (mobile) labels.push('Visor');
     details.append(create('small','',labels.join(' · ')));
@@ -74,6 +74,7 @@ function showDevices() {
       if (!d.host) {
         link.target = '_blank'; link.rel = 'noopener noreferrer';
       }
+      link.setAttribute('aria-label',link.textContent+' · '+d.name);
       controls.append(link);
     }
     row.append(star,icon(mobile),details,controls);
@@ -82,9 +83,13 @@ function showDevices() {
 }
 function showDashboard() {
   const logged = !!state?.authenticated;
-  if (state?.temporaryHost) {
-    byId('remember').parentElement.lastChild.textContent = ' Recordar mientras Windows siga compartiendo (máximo 30 días)';
-  }
+  const remember = byId('remember');
+  remember.disabled = state?.temporaryHost === true || state?.canRemember === false;
+  if (remember.disabled) remember.checked = false;
+  const until = state?.grantExpires ? new Date(state.grantExpires*1000).toLocaleString('es-MX') : '';
+  remember.parentElement.lastChild.textContent = (remember.disabled
+    ? ' Autorización temporal. Sesión de hasta 8 horas, sin guardar.'
+    : ' Recordar este navegador hasta 30 días.') + (until ? ' El permiso vence el '+until+'.' : '');
   byId('welcome').hidden = logged;
   byId('dashboard').hidden = byId('logout').hidden = !logged;
   if (!logged) {

@@ -47,7 +47,7 @@ final class HostHTTPServerTests: XCTestCase {
                 "clientIP": request.clientIP ?? "", "host": request.hostHeader ?? "",
                 "token": request.directToken ?? ""
             ])
-        }, createUpload: { name, destination, relPath, transferId, isDirectory, destinationPath in
+        }, createUpload: { name, destination, relPath, transferId, isDirectory, destinationPath, _ in
             try await HTTPFileIO.run {
                 try transfer.createUploadFileWithLease(
                     filename: name,
@@ -132,7 +132,7 @@ final class HostHTTPServerTests: XCTestCase {
             webRoot: root.appendingPathComponent("Web"),
             port: 0,
             handler: { _ in try .json(["ok": true]) },
-            createUpload: { name, _, _, _, _, _ in
+            createUpload: { name, _, _, _, _, _, _ in
                 try await HTTPFileIO.run {
                     let url = directory.appendingPathComponent(name)
                     FileManager.default.createFile(atPath: url.path, contents: nil)

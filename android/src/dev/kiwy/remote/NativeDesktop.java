@@ -24,7 +24,7 @@ final class NativeDesktop extends FrameLayout implements Stage.Endpoint {
         column.setPadding(pad,pad,pad,0);
         column.setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         TextView target=new TextView(app);
-        target.setText(name+"\nCódigo de la PC   "+pin.substring(0,12)+"\n\nCompara el código en Ajustes de Kiwy en la PC. Entrar puede bloquear su pantalla local.");
+        target.setText(name+"\nCódigo de la PC   "+pin.substring(0,12)+"\n\nCompara el código en Ajustes de Kiwy en la PC. Requiere una edición compatible con Escritorio remoto, NLA y Kiwy activo. Entrar puede bloquear la pantalla local y reemplazará la asistencia. Sin audio en este modo.");
         column.addView(target);
         EditText user=new EditText(app),password=new EditText(app);
         user.setSingleLine();user.setHint("Usuario de Windows");column.addView(user);
@@ -37,8 +37,10 @@ final class NativeDesktop extends FrameLayout implements Stage.Endpoint {
             .setNegativeButton("Cancelar",null).setPositiveButton("Entrar",null).create();
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         dialog.setOnDismissListener(d->password.getText().clear());
+        int request=app.currentRequest();
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!app.validRequest(request)){dialog.dismiss();return;}
             String account=user.getText().toString().trim();
             if(account.isEmpty()){user.setError("Escribe tu usuario");return;}
             if(password.length()==0){password.setError("Escribe tu contraseña");return;}
@@ -87,20 +89,24 @@ final class NativeDesktop extends FrameLayout implements Stage.Endpoint {
     };
     NativeDesktop(MainActivity a,int session){
         super(a);app=a;id=session;
-        setKeepScreenOn(true);setBackgroundColor(0xff071519);
+        setKeepScreenOn(true);setBackgroundColor(0xff101114);
         display=new ImageView(a);display.setScaleType(ImageView.ScaleType.FIT_XY);
         stage=new Stage(a,this,display);
         addView(stage,-1,-1);
         label=a.text("Conectando a Windows…",14,Color.WHITE,true);
+        label.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
         addView(label,new LayoutParams(-2,-2,Gravity.CENTER));
         Button tab=a.button("›",false,()->controls());tab.setPadding(0,0,0,0);
-        addView(tab,new LayoutParams(a.dp(32),a.dp(56),Gravity.LEFT|Gravity.CENTER_VERTICAL));
-        post(refresh);
+        tab.setContentDescription("Controles de Windows y desconexión");
+        addView(tab,new LayoutParams(a.dp(48),a.dp(56),Gravity.LEFT|Gravity.CENTER_VERTICAL));
+        stage.requestFocus();post(refresh);
     }
     void close(){closed=true;removeCallbacks(refresh);stage.stop();stop(id);display.setImageBitmap(null);bitmap=null;}
     private void controls(){
-        String[] list={"Teclado","Intro","Ctrl + C","Ctrl + V","Ctrl + Alt + Fin","Pasar datos","Salir"};
-        new AlertDialog.Builder(app).setTitle("Windows · Kiwy Remote").setItems(list,(d,i)->{
+        if(closed)return;
+        String[] list={stage.keyboard?"Ocultar teclado":"Teclado","Intro","Ctrl + C","Ctrl + V","Ctrl + Alt + Fin","Pasar datos","Puntero y zoom","Tab","Esc","Desconectar sin cerrar sesión"};
+        new AlertDialog.Builder(app).setTitle("Windows · Sin audio").setItems(list,(d,i)->{
+            if(closed)return;
             switch(i){
                 case 0:post(()->stage.toggleKeyboard());break;
                 case 1:key("Enter",0);break;
@@ -108,7 +114,10 @@ final class NativeDesktop extends FrameLayout implements Stage.Endpoint {
                 case 3:chord(29,47);break;
                 case 4:chord(29,56,0xe053);break;
                 case 5:app.transferMenu();break;
-                case 6:app.exitWindows("Escritorio desconectado.");break;
+                case 6:stage.showControls();break;
+                case 7:key("Tab",0);break;
+                case 8:key("Escape",0);break;
+                case 9:app.exitWindows("RDP desconectado. No se cerró la sesión de Windows.");break;
             }
         }).show();
     }
@@ -120,16 +129,9 @@ final class NativeDesktop extends FrameLayout implements Stage.Endpoint {
         send(id,1,Math.round(x*65535),Math.round(y*65535));
         if(type!=1)send(id,type,button,0);
     }
-    public void wheel(float x,float y,float px,float py){send(id,4,Math.round(y*3),0);}
+    public void wheel(float x,float y,float px,float py){if(y!=0)send(id,4,Math.round(-y*3),0);if(x!=0)send(id,8,Math.round(x*3),0);}
     public void text(String text){text.codePoints().forEach(c->{if(c==10)key("Enter",0);else send(id,7,c,0);});}
     public void key(String code,int mods){
-        switch(code){
-            case "Enter":chord(28);break;
-            case "Tab":chord(15);break;
-            case "Backspace":chord(14);break;
-            case "Delete":chord(0xe053);break;
-            case "ArrowLeft":chord(0xe04b);break;
-            case "ArrowRight":chord(0xe04d);break;
-        }
+        chord(RemoteKey.chord(code,mods));
     }
 }

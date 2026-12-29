@@ -20,6 +20,17 @@ struct KiwyPair {
         return !id.empty() && id.size() <= 96 &&
             id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")==std::string::npos;
     }
+    // Use only the authenticated stable peer ID, never a client-provided path.
+    // Escape uppercase so IDs differing only by case stay distinct on NTFS.
+    static std::string inboxName(const std::string& peer) {
+        if (!valid(peer)) return {};
+        std::string name = "Equipo-";
+        for (char c : peer) {
+            if (c >= 'A' && c <= 'Z') name += '~';
+            name += c;
+        }
+        return name;
+    }
     bool add(std::string line, int64_t now) {
         auto a=line.find(' ');
         auto b=line.rfind(' ');
@@ -39,6 +50,15 @@ struct KiwyPair {
                            int64_t now=std::time(nullptr)) const {
         if(selfID==self) for(const auto& g:grants) if(g.peer==peerID && now<g.until) return &g;
         return nullptr;
+    }
+    // A permission expiring must not disconnect a second authorized device.
+    // Per-request and per-session decisions still use lookup() for the actual peer.
+    template<class Peers>
+    bool canShare(const std::string& selfID, const Peers& peers, int64_t now) const {
+        if (selfID != self) return false;
+        for (const auto& peer : peers)
+            if (lookup(selfID, peer.id, now)) return true;
+        return false;
     }
     bool accepts(const std::string& selfID,const std::string& peerID) const {
         return lookup(selfID,peerID)!=nullptr;

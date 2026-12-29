@@ -1,0 +1,40 @@
+<UserControl x:Class="KiwyRemote.PairingPanel" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Foreground="{DynamicResource Ink}">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="14">
+      <TextBlock FontSize="22" FontWeight="SemiBold" Text="Asistencia sin VPN"/>
+      <TextBlock Margin="0,5,0,8" Foreground="{DynamicResource Hint}"
+                 Text="Crea un QR para compartir esta PC o introduce la invitación del otro dispositivo. Ambos deben confirmar el código. El anfitrión elige la pantalla y decide si concede control por esta sesión."/>
+      <TextBlock Name="Feedback" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8"
+                 FontWeight="SemiBold" Foreground="{DynamicResource StatusInk}"/>
+      <StackPanel Name="Entry">
+        <TextBlock Text="Servidor de vinculación" FontWeight="SemiBold"/>
+        <TextBox Name="Server" AutomationProperties.Name="Dominio HTTPS del servidor de vinculación" Padding="8" Margin="0,4" MaxLength="300"/>
+        <TextBlock Text="Usa el mismo dominio HTTPS de confianza en los dos equipos. El servidor recibe tu alias y el código." Foreground="{DynamicResource Hint}"/>
+        <TextBlock Text="Tu alias" FontWeight="SemiBold" Margin="0,12,0,0"/>
+        <TextBox Name="Alias" AutomationProperties.Name="Alias que verá el otro equipo" Padding="8" Margin="0,4" MaxLength="40" Text="Equipo Windows"/>
+        <Button Content="Crear QR para compartir esta PC" Click="CreateRoom" HorizontalAlignment="Left"/>
+        <Separator Margin="0,14"/>
+        <TextBlock Text="¿Recibiste una invitación?" FontWeight="SemiBold"/>
+        <TextBlock Text="Pega el enlace o escribe los 12 dígitos." Foreground="{DynamicResource Hint}"/>
+        <PasswordBox Name="Invitation" AutomationProperties.Name="Código de 12 dígitos o invitación" Padding="8" Margin="0,4" MaxLength="512"/>
+        <Button Content="Abrir el visor con código" Click="JoinRoom" HorizontalAlignment="Left"/>
+      </StackPanel>
+      <StackPanel Name="InRoom" Visibility="Collapsed">
+        <Button Name="Cancel" Click="CancelRoom" Content="Terminar asistencia" HorizontalAlignment="Left" Background="{DynamicResource Danger}" Foreground="{DynamicResource DangerInk}"/>
+        <TextBlock Name="Details" Margin="0,8"/>
+        <StackPanel Name="PresentCode" Visibility="Collapsed">
+          <TextBlock Text="Asistencia sin VPN" FontWeight="SemiBold"/>
+          <TextBlock Text="Escanear el QR solicita acceso. La pantalla solo se comparte tras confirmar el código y elegir qué mostrar. El control requiere un permiso adicional."/>
+          <TextBox Name="Code" IsReadOnly="True" AutomationProperties.Name="Código de invitación" FontSize="25" FontWeight="SemiBold" Padding="8"/>
+          <Image Name="Qr" AutomationProperties.Name="Invitación para solicitar asistencia. El QR por sí solo no otorga control." HorizontalAlignment="Left" Width="180" Height="180" Margin="0,8" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+        </StackPanel>
+        <StackPanel Name="Compare" Visibility="Collapsed">
+          <TextBlock Text="Comprueba el alias y compara estos seis dígitos por otro medio. Si difieren, cierra la vinculación. Quien comparte decide si permite el control."/>
+          <TextBlock Name="Check" FontSize="28" FontWeight="SemiBold" Margin="0,8"/>
+          <Button Name="Approve" Click="ApproveRoom" Content="Los códigos coinciden" HorizontalAlignment="Left"/>
+        </StackPanel>
+      </StackPanel>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

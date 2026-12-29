@@ -1,4 +1,5 @@
 #include "Transfer.h"
+#include "../KiwyPair.h"
 #include "TransferInternal.h"
 #include "I18n.h"
 #include "WinFs.h"
@@ -318,8 +319,8 @@ bool canonicalizeRealDirectory(const std::wstring& raw, std::wstring& outCanonic
 
 } // namespace
 
-Transfer::Transfer(const std::wstring& fixtureDirectory)
-    : fixtureDirectory_(fixtureDirectory), lastSeq_(GetClipboardSequenceNumber()) {
+Transfer::Transfer(const std::wstring& fixtureDirectory, const KiwyPair* pair)
+    : fixtureDirectory_(fixtureDirectory), pair_(pair), lastSeq_(GetClipboardSequenceNumber()) {
     if (!fixtureDirectory_.empty()) {
         downloads_.emplace_back("known", DownloadEntry{fs::join(fixtureDirectory_, L"文件 café.png"), "文件 café.png"});
     } else cleanupStaleClipboardTempFiles();
@@ -480,11 +481,22 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
         dirSegments.insert(dirSegments.begin(), transferId);
     }
 
-    auto resolveBaseAndCreate = [&](const std::wstring& baseDir) -> bool {
+    auto resolveBaseAndCreate = [&](const std::wstring& root) -> bool {
+        std::wstring baseDir = root;
+        std::string bucket = destination;
+        std::string prefix;
+        if (pair_ && destination == "downloads") {
+            const auto folder = KiwyPair::inboxName(out.inboxPeer);
+            if (folder.empty()) return fail(403, "Missing sender");
+            if (!ensureSafeSubdirectories(root, {"Kiwy Remote",folder}, baseDir, err))
+                return fail(500,"No se pudo preparar la carpeta de Kiwy Remote en Descargas.");
+            bucket += "/" + folder;
+            prefix = "Kiwy Remote/" + folder + "/";
+        }
         if (reserveTopDir) {
             std::lock_guard lock(dirReservationMutex_);
             auto resolved = dirReservations_.resolveOrReserve(
-                destination,
+                bucket,
                 transferId,
                 dirSegments[0],
                 [&](const std::string& candidate) -> transfer_path::DirReserveResult {
@@ -512,7 +524,7 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
         if (isDirectory) {
             out.handle = INVALID_HANDLE_VALUE;
             out.path = std::move(targetDir);
-            out.relativePath = transfer_path::joinPosixRelativePath(dirSegments);
+            out.relativePath = prefix + transfer_path::joinPosixRelativePath(dirSegments);
             return true;
         }
         if (!createExclusiveFile(targetDir, leafWide, out, err)) {
@@ -520,7 +532,7 @@ bool Transfer::createUploadEntry(bool isDirectory, const std::string& rawFilenam
             return false;
         }
         dirSegments.push_back(i18n::toUtf8(fs::filename(out.path)));
-        out.relativePath = transfer_path::joinPosixRelativePath(dirSegments);
+        out.relativePath = prefix + transfer_path::joinPosixRelativePath(dirSegments);
         return true;
     };
 

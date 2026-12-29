@@ -502,7 +502,8 @@ function startViewer() {
       if (!hasPlayedFirstFrame) {
         hasPlayedFirstFrame = true;
         initialHideUntil = performance.now() + 2800;
-        reveal(2800);
+        reveal(4500);
+        transfer.showToast($('captureHint').textContent, 4500);
       } else {
         scheduleHide();
       }
@@ -543,12 +544,53 @@ function startViewer() {
       button.disabled = false;
     }
   };
+  const keyChoice = $('keyChoice');
+  const keyDialog = $('releaseDialog');
+  const syncRelease = () => {
+    const key = keyChoice.value;
+    const hint = t('capture.hint', { key });
+    stage.setAttribute('aria-keyshortcuts', key);
+    $('captureHint').textContent = hint;
+    $('releaseKey').textContent = key;
+    $('releaseKey').title = hint;
+    $('releaseKey').setAttribute('aria-label', t('capture.title') + ' · ' + hint);
+  };
+  const storedKey = localStorage.getItem('kiwy.release');
+  if (Array.from(keyChoice.options).some(option => option.value === storedKey)) keyChoice.value = storedKey;
+  syncRelease();
+  onLanguageChange(syncRelease);
+  $('releaseKey').onclick = () => keyDialog.showModal();
+  keyChoice.onchange = () => {
+    localStorage.setItem('kiwy.release', keyChoice.value);
+    syncRelease();
+  };
+  keyDialog.onclose = () => { reveal(); $('releaseKey').focus(); };
+  toolbar.addEventListener('focusin', () => reveal());
+  toolbar.addEventListener('focusout', () => scheduleHide());
+  stage.addEventListener('keydown', e => {
+    if (e.code !== keyChoice.value || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    reveal();
+    $('pinBarButton').focus({preventScroll:true});
+    $('localStatus').textContent = t('capture.free');
+  }, true);
+  $('leaveViewer').onclick = () => {
+    beginSelection();
+    setSuppressAutoReconnect(true);
+    stopSession();
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    showConnection(t('capture.ended'), true);
+    $('reconnect').hidden = false;
+    $('reconnect').focus();
+  };
   toolbar.onpointerenter = () => clearTimeout(hideTimer);
   toolbar.onpointerleave = () => scheduleHide();
   toolbar.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !panel.open) {
       e.preventDefault();
       stage.focus({ preventScroll: true });
+      $('localStatus').textContent = $('captureHint').textContent;
       collapse();
     }
   });
@@ -576,6 +618,7 @@ function startViewer() {
     getHost,
     send: (data) => current?.sendInput(data) ?? false,
     cancelPending: () => current?.sendInput.cancelPending?.(),
+    onSasUnavailable: () => transfer.showToast(t('capture.noSas'), 6500),
     onBeforePaste: transfer.syncClipboardBeforePaste,
     onRemoteClipboardAction: transfer.noteRemoteClipboardAction,
   });

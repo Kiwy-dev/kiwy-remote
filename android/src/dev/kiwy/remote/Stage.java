@@ -24,29 +24,42 @@ final class Stage extends FrameLayout {
     private float lastFocusX,lastFocusY;
     private final PointerLayer cursor;
     private final Runnable hold=()->beginDrag();
-    boolean keyboard;
+    boolean keyboard,touchOnly;
     private boolean passwordMode;
     Consumer<Boolean> changed;
-    Stage(MainActivity context,Endpoint owner,View display){
+    private boolean enabled=true;
+    Stage(MainActivity context,Endpoint owner,View display){this(context,owner,display,context.cursorStyle());}
+    Stage(android.app.Activity context,Endpoint owner,View display,int style){
         super(context);viewer=owner;screen=display;
         density=getResources().getDisplayMetrics().density;
         slop=ViewConfiguration.get(context).getScaledTouchSlop();
         pad=new Trackpad(owner,slop);
-        setBackgroundColor(0xff071519);setFocusableInTouchMode(true);
+        setBackgroundColor(0xff101114);setFocusableInTouchMode(true);
         setImportantForAutofill(IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        setContentDescription(summary());
         screen.setClickable(false);
         screen.setPivotX(0);screen.setPivotY(0);
         addView(screen,new FrameLayout.LayoutParams(1,1,Gravity.TOP|Gravity.LEFT));
         level=new TextView(context);
         level.setTextSize(15);level.setTextColor(Color.WHITE);level.setGravity(Gravity.CENTER);
         android.graphics.drawable.GradientDrawable background=new android.graphics.drawable.GradientDrawable();
-        background.setColor(0xdf102e37);background.setCornerRadius(18*density);level.setBackground(background);
+        background.setColor(0xef101114);background.setCornerRadius(18*density);level.setBackground(background);
         LayoutParams badge=new LayoutParams(Math.round(76*density),Math.round(36*density),Gravity.TOP|Gravity.CENTER_HORIZONTAL);
         badge.topMargin=Math.round(10*density);
         level.setVisibility(INVISIBLE);addView(level,badge);
         hideLevel=()->level.setVisibility(INVISIBLE);
-        cursor=new PointerLayer(context,context.cursorStyle(),false);
+        cursor=new PointerLayer(context,style,false);
         addView(cursor,new FrameLayout.LayoutParams(-1,-1));
+    }
+    void cancelGesture(){removeCallbacks(hold);pad.cancel();multiple=true;locate();}
+    void control(boolean active){
+        enabled=active;
+        if(!active){cancelGesture();if(isAttachedToWindow())hideKeyboard();}
+        cursor.setVisibility(active?VISIBLE:INVISIBLE);
+        setFocusableInTouchMode(active);setFocusable(active);
+        setContentDescription(active?summary():"Asistencia remota · Solo video");
+        if(active)requestFocus();
     }
     private void locate(){
         if(vw>0 && vh>0)cursor.locate(screen.getTranslationX()+pad.x*vw*fitScale*zoom,
@@ -91,7 +104,7 @@ final class Stage extends FrameLayout {
     private void beginDrag(){pad.hold();if(pad.dragging()){performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);locate();}}
     @Override public boolean onInterceptTouchEvent(MotionEvent e){return true;}
     @Override public boolean onTouchEvent(MotionEvent e){
-        if(vw<=0)return true;
+        if(!enabled || vw<=0)return true;
         int count=e.getPointerCount(),a=e.getActionMasked();
         float x=e.getX(),y=e.getY();
         float span=0;
@@ -102,7 +115,7 @@ final class Stage extends FrameLayout {
         if(a!=MotionEvent.ACTION_MOVE)removeCallbacks(hold);
         if(count>2 || a==MotionEvent.ACTION_CANCEL){multiple=true;pad.cancel();locate();return true;}
         if(a==MotionEvent.ACTION_DOWN){
-            multiple=false;pad.down(x,y,e.getEventTime());postDelayed(hold,450);
+            multiple=false;pad.down(x,y,e.getEventTime());postDelayed(hold,ViewConfiguration.getLongPressTimeout());
         }else if(a==MotionEvent.ACTION_POINTER_DOWN){
             multiple=true;lastFocusX=x;lastFocusY=y;pad.second(x,y);pinch.start(span,x,y,zoom);
         }else if(a==MotionEvent.ACTION_UP || a==MotionEvent.ACTION_POINTER_UP){
@@ -140,10 +153,126 @@ final class Stage extends FrameLayout {
         screen.setTranslationY(Pinch.anchor(0,top,1,getHeight(),h));
     }
 
+    private static final int ACTION_BASE=0x01020000;
+    private boolean precise;
+    private String[] controls(){
+        String[] labels={touchOnly?"Tocar":"Clic","Clic derecho",pad.dragging()?"Soltar objeto":"Iniciar arrastre",
+            "Mover arriba","Mover abajo","Mover a la izquierda","Mover a la derecha",
+            "Desplazar arriba","Desplazar abajo","Desplazar a la izquierda","Desplazar a la derecha",
+            "Ampliar","Reducir","Ajustar al 100 %",precise?"Usar pasos normales":"Usar pasos pequeños"};
+        if(!touchOnly)return labels;
+        labels[1]=labels[0];
+        return java.util.Arrays.copyOfRange(labels,1,labels.length);
+    }
+    void showControls(){
+        if(!enabled)return;
+        String[] labels=controls();
+        android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(getContext())
+            .setTitle("Puntero y zoom").setItems(labels,null).setPositiveButton("Cerrar",null).create();
+        dialog.show();
+        android.widget.ListView list=dialog.getListView();
+        list.setOnItemClickListener((parent,item,index,id)->{
+            command(index);
+            String label=controls()[index];
+            if(!labels[index].equals(label)){
+                labels[index]=label;
+                ((android.widget.BaseAdapter)list.getAdapter()).notifyDataSetChanged();
+            }
+            list.announceForAccessibility(summary());
+        });
+    }
+    private String summary(){
+        return "Escritorio remoto. Zoom "+Math.round(zoom*100)+" %. Puntero al "+
+            Math.round(pad.x*100)+" % horizontal y "+Math.round(pad.y*100)+" % vertical. "+
+            (pad.dragging()?"Arrastrando. ":"")+(precise?"Paso pequeño. ":"");
+    }
+    private void command(int i){
+        if(!enabled)return;
+        if(vw<=0 || vh<=0){announceForAccessibility("Espera a que aparezca el escritorio.");return;}
+        float dx=precise?1f/vw:.025f,dy=precise?1f/vh:.025f;
+        if(touchOnly && i>0)i++;
+        switch(i){
+            case 0:case 1:pad.click(i==0?0:2);cursor.click(i==1);break;
+            case 2:pad.toggleDrag();break;
+            case 3:pad.step(0,-dy);break;
+            case 4:pad.step(0,dy);break;
+            case 5:pad.step(-dx,0);break;
+            case 6:pad.step(dx,0);break;
+            case 7:viewer.wheel(0,-40,pad.x,pad.y);break;
+            case 8:viewer.wheel(0,40,pad.x,pad.y);break;
+            case 9:viewer.wheel(-40,0,pad.x,pad.y);break;
+            case 10:viewer.wheel(40,0,pad.x,pad.y);break;
+            case 11:case 12:case 13:
+                lastFocusX=screen.getTranslationX()+pad.x*vw*fitScale*zoom;
+                lastFocusY=screen.getTranslationY()+pad.y*vh*fitScale*zoom;
+                scale(i==13?1:zoom+(i==11?.25f:-.25f),lastFocusX,lastFocusY);
+                break;
+            case 14:precise=!precise;break;
+        }
+        follow();locate();setContentDescription(summary());
+    }
+    @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo node){
+        super.onInitializeAccessibilityNodeInfo(node);
+        if(!enabled)return;
+        String[] labels=controls();
+        for(int i=0;i<labels.length;i++)
+            node.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(ACTION_BASE+i,labels[i]));
+    }
+    @Override public boolean performAccessibilityAction(int action,android.os.Bundle arguments){
+        int index=action-ACTION_BASE;
+        if(enabled && index>=0 && index<controls().length){command(index);announceForAccessibility(summary());return true;}
+        return super.performAccessibilityAction(action,arguments);
+    }
+    // Keep Tab and Back available to Android. Remote Tab is also in the command menu.
+    @Override public boolean onKeyDown(int code,KeyEvent event){
+        if(!enabled || code==KeyEvent.KEYCODE_TAB || code==KeyEvent.KEYCODE_BACK)return super.onKeyDown(code,event);
+        if(code==KeyEvent.KEYCODE_ESCAPE && event.isCtrlPressed() && event.isAltPressed()){
+            if(event.getRepeatCount()==0)showControls();
+            return true;
+        }
+        if(touchOnly){
+            switch(code){
+                case KeyEvent.KEYCODE_DPAD_UP:command(2);return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:command(3);return true;
+                case KeyEvent.KEYCODE_DPAD_LEFT:command(4);return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:command(5);return true;
+                case KeyEvent.KEYCODE_ENTER:case KeyEvent.KEYCODE_DPAD_CENTER:
+                    if(event.getRepeatCount()==0)command(0);
+                    return true;
+                default:return super.onKeyDown(code,event);
+            }
+        }
+        String key=null;
+        switch(code){
+            case KeyEvent.KEYCODE_ESCAPE:key="Escape";break;
+            case KeyEvent.KEYCODE_ENTER:case KeyEvent.KEYCODE_NUMPAD_ENTER:key="Enter";break;
+            case KeyEvent.KEYCODE_DEL:key="Backspace";break;
+            case KeyEvent.KEYCODE_FORWARD_DEL:key="Delete";break;
+            case KeyEvent.KEYCODE_DPAD_UP:key="ArrowUp";break;
+            case KeyEvent.KEYCODE_DPAD_DOWN:key="ArrowDown";break;
+            case KeyEvent.KEYCODE_DPAD_LEFT:key="ArrowLeft";break;
+            case KeyEvent.KEYCODE_DPAD_RIGHT:key="ArrowRight";break;
+            case KeyEvent.KEYCODE_PAGE_UP:key="PageUp";break;
+            case KeyEvent.KEYCODE_PAGE_DOWN:key="PageDown";break;
+            case KeyEvent.KEYCODE_MOVE_HOME:key="Home";break;
+            case KeyEvent.KEYCODE_MOVE_END:key="End";break;
+            case KeyEvent.KEYCODE_INSERT:key="Insert";break;
+        }
+        int mods=(event.isShiftPressed()?1:0)|(event.isCtrlPressed()?2:0)|
+                 (event.isAltPressed()?4:0)|(event.isMetaPressed()?8:0);
+        if(code>=KeyEvent.KEYCODE_F1 && code<=KeyEvent.KEYCODE_F12)key="F"+(code-KeyEvent.KEYCODE_F1+1);
+        if((mods&10)!=0 && code>=KeyEvent.KEYCODE_A && code<=KeyEvent.KEYCODE_Z)
+            key="Key"+(char)('A'+code-KeyEvent.KEYCODE_A);
+        if(key!=null){viewer.key(key,mods);return true;}
+        int value=event.getUnicodeChar();
+        if(value>=32 && Character.isValidCodePoint(value)){viewer.text(new String(Character.toChars(value)));return true;}
+        return super.onKeyDown(code,event);
+    }
+
     void ime(boolean showing){
         if(!showing && keyboard)passwordMode=false;
         if(keyboard==showing)return;
-        keyboard=showing;if(changed!=null)changed.accept(showing);
+        keyboard=showing;announceForAccessibility(showing?"Teclado abierto":"Teclado oculto");if(changed!=null)changed.accept(showing);
     }
     void passwordKeyboard(){
         passwordMode=true;
@@ -164,8 +293,9 @@ final class Stage extends FrameLayout {
         getContext().getSystemService(InputMethodManager.class).restartInput(this);
         post(()->getContext().getSystemService(InputMethodManager.class).showSoftInput(this,InputMethodManager.SHOW_IMPLICIT));
     }
-    @Override public boolean onCheckIsTextEditor(){return true;}
+    @Override public boolean onCheckIsTextEditor(){return enabled && !touchOnly;}
     @Override public InputConnection onCreateInputConnection(EditorInfo info){
+        if(!onCheckIsTextEditor())return null;
         final boolean secure=passwordMode;
         info.inputType=InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|
             (secure?InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
@@ -196,6 +326,8 @@ final class Stage extends FrameLayout {
                     case KeyEvent.KEYCODE_ENTER:enter();break;
                     case KeyEvent.KEYCODE_DEL:viewer.key("Backspace",0);break;
                     case KeyEvent.KEYCODE_TAB:viewer.key("Tab",0);break;
+                    case KeyEvent.KEYCODE_DPAD_UP:viewer.key("ArrowUp",0);break;
+                    case KeyEvent.KEYCODE_DPAD_DOWN:viewer.key("ArrowDown",0);break;
                     case KeyEvent.KEYCODE_DPAD_LEFT:viewer.key("ArrowLeft",0);break;
                     case KeyEvent.KEYCODE_DPAD_RIGHT:viewer.key("ArrowRight",0);break;
                     default:if(e.getUnicodeChar()>0)viewer.text(new String(Character.toChars(e.getUnicodeChar())));

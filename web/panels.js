@@ -176,6 +176,12 @@ export function installPanels({
     activeTrigger = trigger || null;
     if (activeTrigger) activeTrigger.setAttribute('aria-expanded', 'true');
     if (!panel.open) panel.show();
+    queueMicrotask(() => {
+      if (panel.open && activeTrigger === trigger) {
+        panel.tabIndex = -1;
+        (content.querySelector('button:not(:disabled),input:not(:disabled),select:not(:disabled)') || panel).focus();
+      }
+    });
     clearHideTimer();
     return true;
   }
@@ -186,11 +192,14 @@ export function installPanels({
     syncDataSaverUi = null;
     syncOpenDisplayPanel = null;
     clearInterval(statTimer);
+    const back = activeTrigger;
     if (activeTrigger) {
       activeTrigger.setAttribute('aria-expanded', 'false');
       activeTrigger = null;
     }
-    stage.focus({ preventScroll: true });
+    if (document.activeElement === document.body || document.activeElement === panel || panel.contains(document.activeElement)) {
+      (back && !back.hidden && !back.disabled ? back : $('pinBarButton')).focus({preventScroll:true});
+    }
     scheduleHide();
   });
   document.addEventListener('pointerdown', (e) => {
@@ -201,7 +210,11 @@ export function installPanels({
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && panel.open) {
       e.preventDefault();
+      const trigger = activeTrigger;
       closePanel();
+      // A non-modal dialog can restore a previously focused toolbar item.
+      // Escape always goes back to the control that opened this panel.
+      if (trigger && !trigger.hidden && !trigger.disabled) trigger.focus({preventScroll:true});
     }
   });
 
@@ -527,7 +540,9 @@ export function installPanels({
         refreshHud();
       },
     );
-    if (getHost()?.platform === 'windows') {
+    if (getHost()?.platform === 'windows' && !getHost()?.remoteUnlock) {
+      content.append(el('p', t('capture.noSas'), 'sub'));
+    } else if (getHost()?.platform === 'windows') {
       const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
       cadBtn.type = 'button';
       cadBtn.onclick = () => {

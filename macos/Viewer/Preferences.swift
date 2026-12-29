@@ -5,23 +5,47 @@ struct Preferences: View {
     @ObservedObject var store:Directory
     let unlock:(Bool)throws->Void
     final class Options: ObservableObject {
+        @Published var showFolders=false
         @Published var port=""
         @Published var saved=false
         @Published var sessions=false
         @Published var network=false
     }
+
     @StateObject private var options=Options()
+    @AppStorage("KiwyReleaseF9") private var useF9=false
+    @AppStorage("KiwyMapCommand") private var mapCommand=false
 
     var body: some View {
-        Text("Ajustes").font(.title.bold())
+        PageHeading("Ajustes","Personaliza el visor, los archivos recibidos y el acceso a esta Mac.")
+        HStack(spacing:12) {
+            RoleIcon(symbol:"folder")
+            VStack(alignment:.leading,spacing:4) {
+                Text("Archivos recibidos").font(.headline)
+                Guidance(text:"Revisa el destino de los archivos enviados desde cada equipo o elige otra carpeta.")
+            }
+            Spacer()
+            Button {options.showFolders=true} label:{Label("Carpetas de recepción…",systemImage:"folder")}
+                .sheet(isPresented:$options.showFolders){ReceiveFoldersView()}
+        }.card()
         if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
+        VStack(alignment:.leading,spacing:10) {
+            SectionCaption("Control remoto y accesibilidad")
+            Picker("Volver a los controles locales",selection:$useF9) {
+                Text("F8").tag(false)
+                Text("F9").tag(true)
+            }.pickerStyle(.segmented)
+            Text("Si las teclas controlan multimedia, mantén Fn al pulsar la tecla elegida. Para leer la pantalla remota activa su lector de pantalla y el audio de la sesión de asistencia. RDP funciona sin audio.").fixedSize(horizontal:false,vertical:true)
+            Toggle("Usar ⌘ como Ctrl en Windows en la próxima conexión",isOn:$mapCommand)
+        }.card()
         if let status=store.status {
             VStack(alignment:.leading,spacing:14) {
+                SectionCaption("Acceso a esta Mac")
                 if status.unlockPending {
                     HStack {
                         VStack(alignment:.leading, spacing:4) {
                             Text("Desbloqueo remoto").font(.headline)
-                            Text("Pendiente de aprobación en macOS.").foregroundStyle(.secondary)
+                            Text("En Configuración del Sistema → General → Elementos de inicio, permite la actividad en segundo plano de Kiwy Remote.").foregroundStyle(.secondary)
                         }
                         Spacer()
                         Button("Cancelar solicitud") {
@@ -30,7 +54,7 @@ struct Preferences: View {
                                 await store.refreshStatus()
                             }
                         }
-                        Button("Abrir Ajustes"){ SMAppService.openSystemSettingsLoginItems() }
+                        Button("Abrir Configuración"){ SMAppService.openSystemSettingsLoginItems() }
                     }
                 } else {
                     Toggle("Desbloqueo remoto",isOn:Binding(get:{status.unlockRegistered},set:{ enabled in
@@ -46,7 +70,7 @@ struct Preferences: View {
                 } else if status.remoteUnlock {
                     Label("Servicio de desbloqueo listo",systemImage:"checkmark.circle.fill").foregroundStyle(.green)
                 }
-                Text("Permite usar el teclado en la pantalla de bloqueo. Tu Mac debe estar despierta y seguirá pidiendo tu contraseña.")
+                Text("Permite usar el teclado en la pantalla de bloqueo. Requiere una sesión iniciada y una Mac despierta. No desbloquea FileVault tras un reinicio. macOS seguirá pidiendo tu contraseña.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                 Divider()
                 Toggle("Abrir Kiwy Remote al iniciar sesión",isOn:Binding(get:{status.launchAtLogin},set:{ enabled in
@@ -56,6 +80,7 @@ struct Preferences: View {
                         await store.refreshStatus()
                     }
                 }))
+                Guidance(text:"Al iniciar sesión, Kiwy queda disponible en la barra de menús. Para ver la ventana, pulsa el icono de Kiwy Remote.")
             }.toggleStyle(.switch).card().disabled(store.busy)
             if let info=store.account {
                 VStack(alignment:.leading,spacing:14) {
@@ -71,7 +96,7 @@ struct Preferences: View {
                                 Spacer()
                                 Text(Date(timeIntervalSince1970:session.expires),style:.date).foregroundStyle(.secondary)
                                 if session.current {Text("En uso")} else {
-                                    Button("Cerrar"){store.update("revoke",["id":session.id])}
+                                    Button("Cerrar"){store.update("revoke",["id":session.id])}.accessibilityLabel("Cerrar la sesión de "+session.name+" · "+session.browser)
                                 }
                             }.padding(.top,8)
                         }
@@ -80,7 +105,7 @@ struct Preferences: View {
             }
             DisclosureGroup("Red local avanzada",isExpanded:$options.network) {
                 VStack(alignment:.leading,spacing:12) {
-                    Text("Para Tailscale, deja esta opción apagada. El acceso directo también acepta conexiones en tu red local mediante un enlace secreto.")
+                    Text("Para Tailscale, deja esta opción apagada. El acceso directo también acepta conexiones en tu red local mediante un enlace secreto exclusivo para navegador. Para el visor nativo, copia el enlace HTTPS en Vincular dispositivo.")
                         .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     Toggle("Permitir acceso directo",isOn:Binding(get:{status.direct.enabled},set:{ direct(["enabled":$0]) }))
                     HStack {
@@ -89,7 +114,7 @@ struct Preferences: View {
                             .disabled(!(1024...65535).contains(Int(options.port) ?? 0) || Int(options.port)==status.direct.port)
                         Spacer()
                         if status.direct.enabled {
-                            Button(options.saved ? "Copiado":"Copiar enlace local") {
+                            Button(options.saved ? "Copiado":"Copiar para navegador") {
                                 store.run {
                                     struct Details: Decodable {
                                         struct Direct: Decodable { let urls:[String]? }

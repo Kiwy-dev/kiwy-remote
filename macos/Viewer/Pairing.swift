@@ -24,16 +24,17 @@ struct LinkedDevices: View {
     var body:some View {
         VStack(alignment:.leading,spacing:12) {
             HStack {
-                Text("Quién puede entrar").font(.title3.bold())
+                SectionCaption("Quién puede entrar")
                 Spacer()
                 Button(store.pairing ? "Listo":"Vincular dispositivo") {
                     store.pairing.toggle()
                     store.copied=false
-                }.controlSize(.large)
+                }.buttonStyle(KiwyAction())
             }
             if store.pairing {
                 VStack(alignment:.leading,spacing:12) {
-                    Text("1. Autoriza tu dispositivo").font(.headline)
+                    SectionCaption("1. Autoriza tu dispositivo")
+                    Guidance(text:"Comprueba el nombre y la IP antes de autorizarlo. Puedes retirar el acceso desde esta misma lista.")
                     if devices.allSatisfy(\.allowed) {
                         Text("Si falta un equipo, conecta Tailscale con tu misma cuenta.").foregroundStyle(.secondary)
                     }
@@ -42,11 +43,11 @@ struct LinkedDevices: View {
                     HStack(spacing:18) {
                         if let qr=store.qr {
                             Image(nsImage:qr).interpolation(.none).resizable().frame(width:150,height:150)
-                                .accessibilityLabel("QR privado de esta Mac")
+                                .accessibilityLabel("QR de Tailscale. Ver y controlar esta Mac con autorización")
                         }
                         VStack(alignment:.leading,spacing:10) {
-                            Text("2. Agrega esta Mac").font(.headline)
-                            Text("En tu celular toca Agregar equipo → Escanear QR. En una computadora, usa el enlace privado.")
+                            SectionCaption("2. Ver y controlar · Tailscale")
+                            Text("En Android, abre Controlar con Tailscale → Escanear QR. En otra Mac, ve a Mis equipos → Usar enlace y pega la dirección privada.")
                                 .fixedSize(horizontal:false,vertical:true)
                             if let raw=info.url, let address=PrivateAddress.parse(raw) {
                                 Button(store.copied ? "Enlace copiado":"Copiar enlace") {
@@ -59,7 +60,7 @@ struct LinkedDevices: View {
                 }.card()
             }
             if !devices.contains(where: \.allowed) {
-                Text("Todavía no hay dispositivos autorizados.").foregroundStyle(.secondary)
+                Guidance(text:"Todavía nadie tiene acceso. Pulsa Vincular dispositivo para elegir qué equipo puede entrar.")
             } else {
                 VStack(spacing:10) {
                     ForEach(devices.filter(\.allowed)){ d in item(d) }
@@ -69,13 +70,13 @@ struct LinkedDevices: View {
     }
     func item(_ d:Device)->some View {
         HStack(spacing:12) {
-            Image(systemName:d.os.lowercased()=="android" ? "iphone":"desktopcomputer").font(.title3).frame(width:26)
+            RoleIcon(symbol:d.os.lowercased()=="android" ? "iphone":"desktopcomputer")
             VStack(alignment:.leading,spacing:3){
                 Text(d.name).font(.headline).lineLimit(1).truncationMode(.middle)
                 Text(d.allowed ? (d.online ? "En VPN":"Sin conexión") : d.os+" · "+d.ip).foregroundStyle(.secondary)
             }.help(d.details)
             Spacer()
-            Button(d.allowed ? "Retirar acceso":"Autorizar"){store.pending=d}
+            Button(d.allowed ? "Retirar acceso":"Autorizar"){store.pending=d}.accessibilityLabel((d.allowed ? "Retirar acceso de ":"Autorizar a ")+d.name)
         }
     }
 }

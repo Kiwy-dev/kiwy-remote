@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#102934">
+<meta name="theme-color" content="#101114">
 <title>Mis equipos · Kiwy Remote</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/equipos.css">
@@ -30,10 +30,10 @@
 <div class="filters"><div id="tabs"><button data-tab="all" aria-pressed="true">Todos</button><button data-tab="star" aria-pressed="false">★ Favoritos</button><button data-tab="shared" aria-pressed="false">Compartidos</button></div>
 <input type="search" id="search" placeholder="Buscar equipo o IP" aria-label="Buscar equipo o IP"></div>
 <div id="devices"></div>
-<p class="tip">En línea indica conexión a la VPN. Para controlar otra computadora también debe estar ejecutando un anfitrión compatible y permitir tu acceso.</p>
+<p class="tip">En VPN indica conexión a la VPN. Para controlar otra computadora también debe estar ejecutando un anfitrión compatible y permitir tu acceso.</p>
 <h2>Sesiones de navegador</h2><div id="sessions"></div>
 <p class="tip" id="revocation"></p>
 </section>
-<dialog id="confirm"><h2 id="actionTitle"></h2><p id="actionText"></p><div class="bar"><button id="cancel">Cancelar</button><button class="primary" id="accept">Confirmar</button></div></dialog>
+<dialog id="confirm" aria-labelledby="actionTitle" aria-describedby="actionText"><h2 id="actionTitle"></h2><p id="actionText"></p><div class="bar"><button id="cancel">Cancelar</button><button class="primary" id="accept">Confirmar</button></div></dialog>
 </main>
 </body></html>

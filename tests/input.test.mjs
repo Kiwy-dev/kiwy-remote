@@ -637,7 +637,7 @@ test('mouse side buttons handle outside-viewport release, letterbox, blur/close,
 
 test('Windows SAS hotkey Ctrl+Alt+End / Ctrl+Alt+Delete releases modifiers and sends sas', () => {
   const { sent, dispatchKey } = createStageHarness({
-    getHost: () => ({ platform: 'windows' }),
+    getHost: () => ({ platform: 'windows', remoteUnlock: true }),
   });
 
   dispatchKey('keydown', { code: 'ControlLeft', ctrlKey: true });
@@ -681,5 +681,18 @@ test('Non-Windows host passes Ctrl+Alt+End and Ctrl+Alt+Delete through as normal
       ['key', 'down', 'End'],
       ['key', 'down', 'Delete'],
     ]);
+  }
+});
+
+test('Windows without SAS capability never gets an unsupported security command', () => {
+  for (const remoteUnlock of [false, undefined]) {
+    let unavailable = 0;
+    const { sent, dispatchKey } = createStageHarness({
+      getHost: () => ({ platform: 'windows', remoteUnlock }),
+      onSasUnavailable: () => unavailable++,
+    });
+    dispatchKey('keydown', { code: 'End', ctrlKey:true, altKey:true });
+    assert.equal(unavailable, 1);
+    assert.equal(sent.some(m => m.type === 'sas'), false);
   }
 });

@@ -1,0 +1,51 @@
+name: Kiwy Remote - verificación
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  cliente:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: node --test tests/*.test.mjs
+      - run: python3 tests/web_smoke.py
+      - run: bash android/tests/run.sh
+      - run: clang++ -std=c++20 -Wall -Wextra -Werror windows/tests/test_kiwy_pair.cpp -o "$RUNNER_TEMP/kiwy-pair" && "$RUNNER_TEMP/kiwy-pair"
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo test --locked --manifest-path native/rdp/Cargo.toml
+      - run: swift package --package-path macos resolve
+      - run: bash macos/Tests/test-viewer.sh
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project windows/Checks -c Release -- --local-pairing
+      - run: ./windows/build-kiwy.ps1 -Cache "$env:RUNNER_TEMP/KiwyBuild"
+        shell: pwsh

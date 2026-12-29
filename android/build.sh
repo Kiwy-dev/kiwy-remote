@@ -6,6 +6,7 @@ sdk="${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}"
 export PATH="$JAVA_HOME/bin:$sdk/build-tools/35.0.0:$PATH"
 platform="$sdk/platforms/android-35/android.jar"
 mkdir -p .build/{lib/arm64-v8a,resources/drawable,assets} dist
+cp ../shared/kiwy-mark.png .build/resources/drawable/kiwy_mark.png
 cp ../web/icon-180.png .build/resources/drawable/kiwy.png
 cp ../LICENSE ../THIRD_PARTY_LICENSES.md .build/assets/
 bash ../native/rdp/android.sh
@@ -35,10 +36,15 @@ aapt2 link -o unsigned.apk -I "$platform" --manifest ../AndroidManifest.xml -A a
 zip -q -0 unsigned.apk lib/arm64-v8a/*.so
 (cd dex && zip -q ../unsigned.apk classes*.dex)
 zipalign -P 16 -f 4 unsigned.apk aligned.apk
-if [[ ! -f debug.keystore ]]; then
- (umask 077; keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 3650)
+keystore="${KIWY_ANDROID_DEBUG_KEYSTORE:-$PWD/debug.keystore}"
+if [[ ! -f "$keystore" && -n "${KIWY_ANDROID_DEBUG_KEYSTORE:-}" ]]; then
+ echo "Falta el almacén de desarrollo indicado." >&2
+ exit 1
+fi
+if [[ ! -f "$keystore" ]]; then
+ (umask 077; keytool -genkeypair -keystore "$keystore" -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 3650)
 fi
 apk=../dist/Kiwy-Remote-Android-arm64.apk
-apksigner sign --ks debug.keystore --ks-pass pass:android --out "$apk" aligned.apk
+apksigner sign --ks "$keystore" --ks-pass pass:android --out "$apk" aligned.apk
 apksigner verify --verbose "$apk"
 shasum -a 256 "$apk"

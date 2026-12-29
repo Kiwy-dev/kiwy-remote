@@ -9,12 +9,12 @@ final class Trackpad {
     final Output out;
     float x=.5f,y=.5f;
     private float startX,startY,lastX,lastY;
-    private boolean moving,multi,drag,finished;
+    private boolean moving,multi,drag,finished,latched;
     private final float slop;
     private long began;
     Trackpad(Output out,float slop){this.out=out;this.slop=slop;}
     void down(float u,float v,long time){
-        cancel();moving=false;multi=false;finished=false;began=time;
+        releaseGesture();moving=false;multi=false;finished=false;began=time;
         startX=lastX=u;startY=lastY=v;
     }
     void second(float u,float v){
@@ -23,9 +23,22 @@ final class Trackpad {
         startX=lastX=u;startY=lastY=v;
     }
     void hold(){
-        if(!finished && !moving && !multi){drag=true;out.pointer(2,0,x,y);}
+        if(!finished && !moving && !multi && !latched){drag=true;out.pointer(2,0,x,y);}
     }
-    boolean dragging(){return drag;}
+    boolean dragging(){return drag || latched;}
+    void toggleDrag(){
+        releaseGesture();
+        latched=!latched;
+        out.pointer(latched?2:3,0,x,y);
+    }
+    void click(int button){
+        if(dragging()){cancel();return;}
+        out.pointer(2,button,x,y);out.pointer(3,button,x,y);
+    }
+    void step(float dx,float dy){
+        x=clamp(x+dx);y=clamp(y+dy);
+        out.pointer(1,0,x,y);
+    }
     private static float clamp(float value){return Math.min(1,Math.max(0,value));}
     void rebase(float left,float top,float w,float h,float availableWidth,float availableHeight){
         if(w<=0 || h<=0)return;
@@ -47,13 +60,18 @@ final class Trackpad {
     int up(long time){
         if(finished)return -1;
         int button=-1;
-        if(!moving && !drag && time-began<500){
+        if(!moving && !dragging() && time-began<500){
             button=multi?2:0;
             out.pointer(2,button,x,y);out.pointer(3,button,x,y);
         }
-        cancel();return button;
+        releaseGesture();return button;
     }
     void cancel(){
+        releaseGesture();
+        if(latched)out.pointer(3,0,x,y);
+        latched=false;
+    }
+    private void releaseGesture(){
         if(drag)out.pointer(3,0,x,y);
         finished=true;drag=false;
     }

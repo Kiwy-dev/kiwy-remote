@@ -1,0 +1,21 @@
+<Window x:ClassModifier="internal" x:Class="KiwyRemote.AssistanceWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+    Title="Kiwy Remote · Asistencia" Width="1000" Height="720" MinWidth="480" MinHeight="330"
+    FontFamily="Segoe UI" FontSize="15" Background="{DynamicResource Page}" Foreground="{DynamicResource Ink}"
+    WindowStartupLocation="CenterScreen">
+  <DockPanel Margin="12">
+    <StackPanel DockPanel.Dock="Top">
+      <DockPanel>
+        <Rectangle Fill="{DynamicResource Brand}" OpacityMask="{StaticResource KiwyMark}" Width="30" Height="30" Margin="0,0,8,0"/>
+        <TextBlock Name="Peer" FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center"/>
+      </DockPanel>
+      <TextBlock Name="State" AutomationProperties.LiveSetting="Polite" Margin="0,5"/>
+      <WrapPanel>
+        <Button Name="Stop" Click="StopSession" Content="Terminar asistencia" Foreground="{DynamicResource DangerInk}" Background="{DynamicResource Danger}"/>
+        <Button Name="Revoke" Content="Retirar control" Click="RevokeInput" Visibility="Collapsed"/>
+        <Button Name="FocusVideo" Content="Ir a la pantalla" Click="EnterVideo" Visibility="Collapsed"/>
+      </WrapPanel>
+    </StackPanel>
+    <wv:WebView2 Name="Surface" Margin="0,8,0,0" AutomationProperties.Name="Asistencia de Kiwy Remote" AllowExternalDrop="False"/>
+  </DockPanel>
+</Window>

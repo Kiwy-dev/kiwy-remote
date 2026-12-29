@@ -5,12 +5,13 @@ struct DirectoryView: View {
     let sharing: Bool
     let open: (String) -> Void
     let back: () -> Void
-    let permission: (String) -> Void
+    let permissions, folders:()->Void
     var local: Bool { store.origin == PrivateEndpoint.local }
 
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
             if !local {
+                PageHeading("Conexión privada","Comprueba el nombre del equipo antes de conectarte.")
                 HStack {
                     Button("Volver",action:back)
                     Text(store.origin.host ?? "").lineLimit(1).truncationMode(.middle)
@@ -21,11 +22,11 @@ struct DirectoryView: View {
                 }
             }
             if sharing {
-                Text("Acceso a esta Mac").font(.title.bold())
-                ShareGuide(store:store, permission:permission)
+                PageHeading("Compartir esta Mac","Autoriza solo equipos de confianza en tu red de Tailscale. Las personas autorizadas también podrán intercambiar archivos y texto.")
+                ShareGuide(store:store,permissions:permissions,folders:folders)
             }
             if !store.message.isEmpty {
-                Text(store.message).foregroundStyle(.secondary).textSelection(.enabled)
+                Notice(message:store.message)
             }
             if !store.loaded || store.busy {
                 HStack {
@@ -37,16 +38,30 @@ struct DirectoryView: View {
                 if sharing {
                     LinkedDevices(store:store,info:info).disabled(store.busy)
                 } else {
+                    if !local,let session=info.sessions?.first(where:{$0.current}) {
+                        Text("Sesión hasta "+Date(timeIntervalSince1970:session.expires).formatted())
+                            .foregroundStyle(.secondary)
+                    }
                     devices(info).disabled(store.busy)
                 }
             } else if store.loaded && !store.busy {
                 VStack(alignment:.leading,spacing:14) {
-                    Text(local ? "Inicia sesión para ver tus equipos." : "El otro equipo debe autorizar a esta Mac.")
-                        .font(.headline)
-                    Toggle("Recordarme durante 30 días",isOn:$store.remember)
+                    SectionCaption(local ? "Inicia sesión en Kiwy" : "Autoriza esta Mac en el otro equipo")
+                    if local {
+                        Guidance(text:"Usa la cuenta activa de Tailscale. Al iniciar sesión podrás ver tus equipos y elegir quién puede conectarse.")
+                    } else {
+                        StepLine(1,"En el equipo remoto abre Kiwy Remote → Compartir. Busca esta Mac y autoriza su acceso.")
+                        StepLine(2,"Vuelve aquí y pulsa Continuar con Tailscale.")
+                    }
+                    if store.temporaryHost {
+                        Text("Autorización temporal · sesión de hasta 8 horas. Pide al anfitrión que renueve el permiso si vence.")
+                        if let expiry=store.grantExpires {Text("Permiso hasta "+expiry.formatted())}
+                    } else {
+                        Toggle("Recordarme hasta 30 días",isOn:$store.remember)
+                    }
                     Button("Continuar con Tailscale"){
                         store.update("login",["remember":store.remember],connectAfter:!local)
-                    }.controlSize(.large).buttonStyle(.borderedProminent)
+                    }.buttonStyle(KiwyAction())
                 }.card()
             }
         }
@@ -61,7 +76,7 @@ struct DirectoryView: View {
             !d.viewer && !d.url.isEmpty && (local || d.host)
         }.sorted { $0.favorite && !$1.favorite }
         if local {
-            Text("Elige una computadora para controlarla desde esta Mac. Debe tener Kiwy Remote abierto y darte acceso.")
+            Text("Elige un equipo de la red. Abre Kiwy Remote en el otro equipo y autoriza esta Mac.")
                 .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
         if rows.isEmpty {
@@ -73,73 +88,75 @@ struct DirectoryView: View {
                     .font(.title2).foregroundStyle(.tint).frame(width:36,height:36)
                 VStack(alignment:.leading,spacing:4){
                     Text(d.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                    Text(d.os+" · "+(d.online ? "En VPN":"Sin conexión")).foregroundStyle(.secondary)
+                    Text(d.os+" · "+(d.online ? (local ? "En VPN · acceso sin comprobar" : "Kiwy autorizado"):"Sin conexión")).foregroundStyle(.secondary)
+                        .fixedSize(horizontal:false,vertical:true)
                 }.help(d.details)
                 Spacer()
                 Button { store.update("favorite",["id":d.id,"enabled":!d.favorite]) } label:{
                     Image(systemName:d.favorite ? "star.fill":"star").foregroundStyle(.orange)
-                }.buttonStyle(.plain).accessibilityLabel("Favorito "+d.name).help("Mostrar favoritos primero")
+                }.buttonStyle(.plain).accessibilityLabel("Favorito "+d.name).accessibilityValue(d.favorite ? "Sí":"No").help("Mostrar favoritos primero")
                 if d.host && d.os.lowercased()=="windows" && !local {
-                    Button("Entrar a Windows"){store.enterWindows(d)}.disabled(!d.online)
+                    Button("Entrar a Windows"){store.enterWindows(d)}.disabled(!d.online).accessibilityLabel("Entrar a Windows en "+d.name)
                 }
                 Button("Conectar") {
                     if d.host {store.connect(d)} else {open(d.url)}
-                }.controlSize(.large).buttonStyle(.borderedProminent).disabled(!d.online)
+                }.buttonStyle(KiwyAction()).disabled(!d.online).accessibilityLabel(("Conectar a ")+d.name)
             }.card()
         }
     }
 }
 
 struct ShareGuide: View {
-    @ObservedObject var store: Directory
-    let permission:(String)->Void
-    var step: SharingStep {
-        SharingStep.next(screen:store.status?.screenRecording, control:store.status?.accessibility,
-                         connected:store.status?.url.flatMap(PrivateAddress.parse) != nil)
-    }
-    var body: some View {
-        VStack(alignment:.leading,spacing:12) {
-            switch step {
-            case .waiting:
-                Text("Comprobando permisos…").foregroundStyle(.secondary)
-            case .screen, .control:
-                let screen = step == .screen
-                HStack(spacing:14) {
-                    Image(systemName:screen ? "rectangle.on.rectangle":"cursorarrow.click")
-                        .font(.title2).foregroundStyle(.orange).frame(width:30)
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(screen ? "1 de 2 · Permite ver la pantalla" : "2 de 2 · Permite usar el mouse y el teclado")
-                            .font(.headline)
-                        Text(screen ? "Activa Kiwy Remote en Grabación de audio del sistema y pantalla." : "Activa Kiwy Remote en Accesibilidad.")
-                            .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                    }
+    @ObservedObject var store:Directory
+    let permissions,folders:()->Void
+    var body:some View {
+        VStack(alignment:.leading,spacing:13) {
+            if let status=store.status {
+                let connected=status.url.flatMap(PrivateAddress.parse) != nil
+                HStack {
+                    SectionCaption(ComputerName.local)
                     Spacer()
-                    Button("Abrir Ajustes") { permission(screen ? "screen":"control") }
-                        .controlSize(.large).buttonStyle(.borderedProminent).fixedSize()
+                    StateBadge(text:status.connections == 1 ? "1 conexión":"\(status.connections) conexiones",symbol:"display")
                 }
-                DisclosureGroup("¿Ya está activado?",isExpanded:$store.permissionHelp) {
-                    VStack(alignment:.leading,spacing:8) {
-                        Text("Si ya está azul, quita la entrada anterior de Kiwy Remote con el botón − y agrega la app de Aplicaciones con +. Cierra con ⌘Q y vuelve a abrirla.").fixedSize(horizontal:false,vertical:true)
-                        HStack {
-                            Button("Mostrar en Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL]) }
-                            Button("Volver a comprobar") { Task { await store.refreshStatus() } }
-                        }
-                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
-                }.font(.callout)
-            case .network:
-                Label("Conecta Tailscale en esta Mac para compartirla.",systemImage:"network")
-            case .ready:
-                Label("Lista para conectarte", systemImage:"checkmark.circle.fill").font(.headline).foregroundStyle(.green)
-                if let account=store.account {
-                    let linked = account.devices?.contains { $0.mine && !$0.host && $0.allowed } == true
-                    Text(linked ? "En el celular abre Kiwy Remote → Mis equipos → esta Mac → Conectar." :
-                         "Pulsa Vincular dispositivo y escanea el QR desde Kiwy Remote en tu celular.")
-                        .fixedSize(horizontal:false,vertical:true)
+                Divider()
+                check("Pantalla y control",icon:"desktopcomputer",ready:status.screenRecording && status.accessibility,
+                      detail:status.screenRecording ? (status.accessibility ? "Tus equipos autorizados pueden ver y controlar la pantalla." : "Solo pantalla. Permite Accesibilidad para usar el mouse y el teclado.") : "Permite grabar la pantalla para que el otro equipo pueda verla.",
+                      button:"Permisos",action:permissions)
+                Divider()
+                check("Red privada",icon:"network",ready:connected,
+                      detail:connected ? (store.account == nil ? "Tailscale conectado. Inicia sesión en Kiwy para administrar el acceso.":"Tailscale conectado. Puedes vincular un equipo de esta cuenta."):"Abre Tailscale e inicia sesión en esta Mac y en el otro equipo con la misma cuenta.",
+                      button:connected ? nil:"Abrir Tailscale",action:{
+                          if let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macos") ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macsys") {
+                              NSWorkspace.shared.open(app)
+                          } else {store.message="Instala Tailscale o ábrelo desde Aplicaciones. Para compartir imagen con un código, elige Asistencia sin VPN."}
+                      })
+                Divider()
+                check("Archivos entrantes",icon:"folder",ready:nil,
+                      detail:"La carpeta predeterminada es Descargas. Puedes definir otra por equipo.",button:"Ver carpetas",action:folders)
+                if let message=status.networkError,!message.isEmpty {Notice(message:message)}
+                if let message=status.displayError,!message.isEmpty {Notice(message:message)}
+                if let message=status.lastSessionError,!message.isEmpty {Notice(message:"Última sesión · "+message)}
+            } else {
+                ProgressView("Comprobando esta Mac…")
+            }
+        }.card()
+        Guidance(text:"Con ⌘W cierras la ventana y sigues disponible. Para terminar todas las conexiones de Kiwy Remote, usa ⌘Q.")
+    }
+    private func check(_ title:String,icon:String,ready:Bool?,detail:String,button:String?,action:@escaping()->Void)->some View {
+        HStack(spacing:14) {
+            RoleIcon(symbol:icon)
+            VStack(alignment:.leading,spacing:4) {
+                HStack(spacing:6) {
+                    Text(title).font(.headline)
+                    if let ready {
+                        Label(ready ? "Listo":"Pendiente",systemImage:ready ? "checkmark.circle.fill":"circle.dashed")
+                            .foregroundStyle(ready ? KiwyStyle.tint:Color.secondary).font(.callout)
+                    }
                 }
+                Guidance(text:detail)
             }
-            if let n=store.status?.connections,n>0 {
-                Label("Conexiones activas · \(n)",systemImage:"display").font(.headline)
-            }
-        }.card().onChange(of:step) { _ in store.permissionHelp=false }
+            Spacer()
+            if let button {Button(button,action:action)}
+        }
     }
 }

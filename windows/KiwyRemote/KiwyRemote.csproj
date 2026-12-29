@@ -15,6 +15,8 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
-    <Resource Include="../../web/icon-180.png" Link="Kiwy.png" />
+    <EmbeddedResource Include="Assistance.html" LogicalName="Kiwy.Assistance.html"/>
+    <EmbeddedResource Include="Assistance.js" LogicalName="Kiwy.Assistance.js"/>
+    <Resource Include="../../shared/kiwy-mark.png" Link="KiwyMark.png" />
   </ItemGroup>
 </Project>

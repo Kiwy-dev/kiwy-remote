@@ -21,6 +21,10 @@ final class Glyph extends Drawable {
     public void draw(Canvas c){
         c.save();Rect b=getBounds();c.translate(b.left,b.top);c.scale(b.width()/24f,b.height()/24f);
         switch(kind){
+            case "folder":
+                Path folder=new Path();folder.moveTo(2,19);folder.lineTo(2,5);folder.lineTo(9,5);
+                folder.lineTo(12,8);folder.lineTo(22,8);folder.lineTo(22,19);folder.close();c.drawPath(folder,p);
+                lines(c,3,11,21,11);break;
             case "qr":
                 square(c,3,3);square(c,15,3);square(c,3,15);
                 lines(c,15,15,18,15,15,15,15,18,21,16,21,21,18,21,21,21);break;

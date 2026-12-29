@@ -209,8 +209,8 @@ fn actions((kind, a, b): Event, w: u16, h: u16) -> Vec<Op> {
         })],
         2 => vec![MouseButtonPressed(button)],
         3 => vec![MouseButtonReleased(button)],
-        4 => vec![Op::WheelRotations(ironrdp::input::WheelRotations {
-            is_vertical: true,
+        4 | 8 => vec![Op::WheelRotations(ironrdp::input::WheelRotations {
+            is_vertical: kind == 4,
             rotation_units: a.clamp(-1200, 1200) as i16,
         })],
         5 => vec![KeyPressed(Scancode::from_u16(a as u16))],
@@ -550,6 +550,15 @@ mod tests {
         assert!(
             c.enable_credssp && !c.enable_tls && !c.enable_standard_rdp_security && !c.autologon
         );
+    }
+    #[test]
+    fn independent_scroll_axes() {
+        for (kind, units, expected) in [(4, -1500, -1200), (8, 80, 80), (8, 5000, 1200)] {
+            let ops = actions((kind, units, 0), 1600, 900);
+            let [Op::WheelRotations(wheel)] = ops.as_slice() else { panic!("missing wheel input") };
+            assert_eq!(wheel.is_vertical, kind == 4);
+            assert_eq!(wheel.rotation_units, expected);
+        }
     }
     #[test]
     fn pointer_bounds() {

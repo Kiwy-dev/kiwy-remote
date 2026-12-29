@@ -71,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actions.addItem(withTitle: "Conectarme", action: #selector(openDirectory), keyEquivalent: "e").target = self
         actions.addItem(withTitle: "Compartir esta Mac", action: #selector(openSharing), keyEquivalent: "2").target = self
         actions.addItem(withTitle: "Ajustes…", action: #selector(openMainWindow), keyEquivalent: ",").target = self
+        actions.addItem(withTitle: "Buscar actualizaciones…", action: #selector(checkKiwyUpdates), keyEquivalent: "").target = self
         actions.addItem(withTitle: "Cerrar ventana", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         actions.addItem(.separator())
         actions.addItem(withTitle: "Salir de Kiwy Remote", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q").target = NSApp
@@ -178,7 +179,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     catch { host.displayError = error.localizedDescription }
                     mainWindow?.model.refreshLocal()
                 }
-                // Local builds are updated from source.
+                // GitHub release checks are initiated by the user.
                 startTailnetObservers()
                 await connectTailnet()
             } catch {
@@ -302,6 +303,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if host.networkError != nil {
             menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
         }
+        menu.addItem(withTitle: "Buscar actualizaciones…", action: #selector(checkKiwyUpdates), keyEquivalent: "").target = self
+        #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         let updateTitle: String?
         switch updater.state {
         case .available(let release):
@@ -318,10 +321,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let updateTitle {
             menu.addItem(withTitle: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
         }
+        #endif
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
+    @objc private func checkKiwyUpdates() {
+        showHome(settings: true)
+        KiwyUpdates.shared.check()
+    }
+
+    #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
     @objc private func checkForUpdates() {
         switch updater.state {
         case .available(let release):
@@ -333,6 +343,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         showHome(settings: true)
     }
+
+    #endif
 
     @objc func openMainWindow() { showHome(settings: true) }
 

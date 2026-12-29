@@ -40,7 +40,9 @@ public final class AttendedGestures extends AccessibilityService {
         AttendedGestures s=service;
         if(s==null || source!=ShareSession.current || !source.control || !source.connected || !source.sharing)return;
         String app=s.foreground;
-        if(app.isEmpty() || app.equals(s.getPackageName()) || app.equals("android") ||
+        // Both installed editions can grant access. Neither may accept a remote gesture.
+        if(app.isEmpty() || app.equals(s.getPackageName()) || app.equals("dev.kiwy.remote") ||
+            app.equals("dev.kiwy.remote.trial") || app.equals("android") ||
             app.startsWith("com.android.systemui") || app.contains("permissioncontroller") ||
             app.contains("packageinstaller") || app.contains(".settings") ||
             app.contains(".documentsui") || app.contains(".intentresolver") ||

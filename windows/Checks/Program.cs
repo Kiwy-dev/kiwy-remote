@@ -1,5 +1,38 @@
 using KiwyRemote;
 
+using System.Text.Json;
+using System.Security.Cryptography;
+
+const string setup="KiwyRemote-Setup-x64.exe";
+var bytes="Kiwy installer fixture"u8.ToArray();
+string hash="sha256:"+Convert.ToHexStringLower(SHA256.HashData(bytes));
+object Release(string tag,bool draft=false,string asset=setup,string? digest=null,string? url=null)=>new{
+    tag_name=tag,draft,prerelease=true,assets=new[]{new{
+        name=asset,digest=digest??hash,
+        browser_download_url=url??$"https://github.com/Kiwy-dev/kiwy-remote/releases/download/{tag}/{asset}"
+    }}
+};
+var feed=JsonSerializer.SerializeToElement(new[]{Release("windows-v0.8.0"),Release("android-v2.1.0"),
+    Release("windows-v0.9.0",draft:true),Release("windows-v0.8.1"),Release("windows-v1.0.0",asset:"Portable.zip")});
+var update=WindowsUpdate.Latest(feed,new Version(0,6,0,0));
+if(update?.Version!=new Version(0,8,1) || update.Digest!=hash ||
+   !update.Url.EndsWith("/windows-v0.8.1/KiwyRemote-Setup-x64.exe") ||
+   WindowsUpdate.Latest(feed,new Version(0,8,1,0))!=null)throw new Exception("Windows update selection");
+foreach(var invalid in new[]{Release("windows-v0.8.1",digest:"sha256:bad"),
+    Release("windows-v0.8.1",url:"https://example.org/KiwyRemote-Setup-x64.exe")}){
+    try{WindowsUpdate.Latest(JsonSerializer.SerializeToElement(new[]{invalid}),new Version(0,6,0));
+        throw new Exception("Unexpected Windows installer accepted");}
+    catch(InvalidDataException){}
+}
+string fixture=Path.GetTempFileName();
+try{
+    await File.WriteAllBytesAsync(fixture,bytes);
+    if(!await WindowsUpdate.Verified(fixture,hash,default))throw new Exception("Installer digest");
+    await File.AppendAllTextAsync(fixture,"changed");
+    if(await WindowsUpdate.Verified(fixture,hash,default))throw new Exception("Changed installer accepted");
+}finally{File.Delete(fixture);}
+Console.WriteLine("Windows 0.6.0 to 0.8.1 update tag, installer URL, digest and tamper checks passed");
+
 var origin=AddressPolicy.Parse("desktop.example.ts.net");
 if(origin.AbsoluteUri!="https://desktop.example.ts.net:7443/")throw new Exception();
 foreach(var path in new[]{"","/","/equipos","/conectar"}){
@@ -16,6 +49,9 @@ Console.WriteLine("Windows private address checks passed");
 long now=1900000000;
 var trusted=Grant.Create("pc","phone","POCO",true,now);
 var once=Grant.Create("pc","mac","Mac",false,now);
+var folder=once with{FilesOnly=true};
+if((trusted with{FilesOnly=true}).Valid("pc",now) || new Recovery("pc",[folder]).Schedule(0,now)!=0 ||
+   folder.Remember || !folder.Line.StartsWith("mac files ") || !folder.Valid("pc",now))throw new Exception("Folder scope");
 if(!trusted.Remember || once.Remember || trusted.Generation==Grant.Create("pc","phone","POCO",true,now).Generation)
     throw new Exception("Grant lifetime or reuse");
 if(trusted.Valid("other",now) || trusted.Valid("pc",now+30*86400) ||

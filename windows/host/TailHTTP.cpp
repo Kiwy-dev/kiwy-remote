@@ -364,11 +364,16 @@ void Response::set_content(std::string data, std::string type) {
     body = std::move(data);
     set_header("Content-Type", std::move(type));
 }
-bool Response::file(const std::wstring& path, std::string type) {
+bool Response::file(const std::wstring& path, std::string type,bool restricted) {
     HANDLE raw = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
-                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+                             FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN | (restricted?FILE_FLAG_OPEN_REPARSE_POINT:0), nullptr);
     if (raw == INVALID_HANDLE_VALUE) return false;
     std::shared_ptr<void> handle(raw, [](void* h) { if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h); });
+    if(restricted){
+        BY_HANDLE_FILE_INFORMATION info{};
+        if(!GetFileInformationByHandle(raw,&info) || info.nNumberOfLinks!=1 ||
+           (info.dwFileAttributes&(FILE_ATTRIBUTE_REPARSE_POINT|FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM)))return false;
+    }
     LARGE_INTEGER sz{};
     if (!GetFileSizeEx(raw, &sz) || sz.QuadPart < 0) return false;
     fileSize = static_cast<uint64_t>(sz.QuadPart);

@@ -1,12 +1,18 @@
-Kiwy Remote para Windows x64 · 0.5.0 preliminar
+Kiwy Remote para Windows x64 · 0.8.1 preliminar
 
 Extrae todo el ZIP y abre Instalar.exe o Portatil\KiwyRemote.exe.
-Usa Tailscale y Microsoft Edge WebView2 Runtime. Comprueba SHA256SUMS.txt.
+Usa Microsoft Edge WebView2 Runtime. Comprueba SHA256SUMS.txt.
+Por código y Directo permiten conectarte sin VPN. Verifica el otro equipo
+antes de compartir pantalla o autorizar el control. Tailscale solo se
+requiere para los modos clásicos Conectarme y Compartir esta PC.
 El instalador no tiene firma comercial.
 
 En Compartir esta PC elige un dispositivo, revisa nombre e IP y confírmalo.
 Puedes recordarlo durante 30 días. El acceso permite control, audio y archivos.
+Solo carpeta permite intercambiar archivos sin mostrar el escritorio.
 En Ajustes puedes activar el arranque al iniciar sesión de Windows.
+Kiwy busca actualizaciones al abrir y cada seis horas. Tras verificar el
+instalador, te pedirá confirmación para instalarlo.
 Dejar de compartir detiene el acceso y desactiva el inicio automático.
 En Android 0.14 y Mac 0.5, Entrar a Windows usa RDP dentro de Kiwy.
 Compara el código de la PC en Ajustes y usa una cuenta de Windows autorizada.

@@ -16,8 +16,23 @@ final class GestureAndAddressTest {
             catch(IllegalArgumentException expected){}
         }
         assert Address.fromQR(previous+"/").equals(previous);
+        for(String qr:new String[]{"https://MAC.network.ts.net","https://mac.network.ts.net:7443/","https://mac.network.ts.net/equipos"})
+            assert Address.fromQR(qr).equals(previous);
         for(String invalid:new String[]{null,"mac.network.ts.net","http://mac.network.ts.net",previous+"#bad",previous+"?key=1",previous+"/other"}){
             try{Address.fromQR(invalid);throw new AssertionError(invalid);}
+            catch(IllegalArgumentException expected){}
+        }
+        assert Address.fromReverse("mac.network.ts.net.").equals(previous);
+        assert Address.tailIP(new byte[]{100,64,0,1});
+        assert Address.tailIP(new byte[]{100,127,0,1});
+        assert !Address.tailIP(new byte[]{100,63,0,1});
+        assert !Address.tailIP(new byte[]{100,(byte)128,0,1});
+        assert !Address.tailIP(new byte[]{100,100,100,100});
+        assert !Address.tailIP(new byte[]{10,0,0,1});
+        assert Address.kiwyPortal("<title>Mis equipos · Kiwy Remote</title> /equipos.js /equipos.css");
+        assert !Address.kiwyPortal("<title>Kiwy Remote</title>");
+        for(String invalid:new String[]{"100.64.0.1","mac","mac.tail.ts.net:7443","mac.network.ts.net/path","mac.example.com"}){
+            try{Address.fromReverse(invalid);throw new AssertionError(invalid);}
             catch(IllegalArgumentException expected){}
         }
         Pinch p=new Pinch();

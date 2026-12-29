@@ -2,6 +2,14 @@
 
 Aplicación nativa para teléfonos ARM64 con Android 9 o posterior. La APK de prueba usa una firma local de desarrollo. La app abre el escritorio con WebRTC sin WebView y solicita la cámara solo al escanear un QR. No requiere permiso de micrófono ni de almacenamiento general.
 
+## Actualizar la aplicación
+
+Desde 0.20.0 se publica **Kiwy Remote** (`dev.kiwy.remote`) en [GitHub Releases](https://github.com/Kiwy-dev/kiwy-remote/releases). Elige `Kiwy-Remote-Android-arm64.apk`. Si la app principal anterior no tiene buscador, abre la APK desde Descargas y pulsa **Actualizar**. Conserva tu instalación y tus datos.
+
+**Kiwy Remote Prueba** 0.18.0 y 0.19.0 (`dev.kiwy.remote.trial`) consultan ese mismo archivo. El aviso permite instalar la app principal por separado. Prueba conserva sus propios permisos, datos y sesiones. Los equipos de Prueba se deben vincular de nuevo en la app principal. Si tienes las dos aplicaciones, usa **Kiwy Remote** para las siguientes actualizaciones. Prueba puede repetir el aviso porque conserva su versión.
+
+En la app principal abre **Configuración → Buscar actualizaciones**. Si hay una nueva versión, elige **Descargar** y confirma **Actualizar** en Android. Kiwy verifica el SHA-256 publicado antes de abrir el instalador. Si Android solicita permiso para instalar desde esta fuente, puedes retirarlo al terminar.
+
 ## Por código
 
 Este modo usa un número estable de 12 dígitos por instalación y servidor. Se sugiere `https://kiwy-remote-quick.kiwystudio.workers.dev` al abrir esta sección. La aplicación espera a que apruebes la conexión. Si no conoces un servidor HTTPS de Kiwy compatible con [Quick v2](../pairing/QUICK.md), elige **Directo · QR o código** para conectar sin este servicio.
@@ -62,14 +70,26 @@ La asistencia muestra una sola pantalla sin audio ni transferencia de archivos. 
 
 1. Elige **Compartir este Android**, escribe el servidor HTTPS y pulsa **Crear invitación**. Muestra el QR a la persona indicada o dale el servidor y el código. Confirma los seis dígitos.
 2. Elige **Solo ver** para mostrar la imagen. Acepta las notificaciones para mantener visible el botón **Detener**. Si lo denegaste, abre **Ajustes → Apps → Kiwy Remote → Notificaciones**. En el aviso de captura de Android elige una sola app si el sistema ofrece esa opción. La ventana de Kiwy y las apps con contenido protegido pueden verse negras.
-3. Si necesitas ayuda con toques o deslizamientos, usa **Configurar gestos** y abre **Accesibilidad → Apps descargadas o instaladas → Kiwy · Gestos de asistencia**. Si Android restringe este ajuste, usa **Solo ver**. Regresa a Kiwy, elige **Ver y controlar → Permitir esta vez** y autoriza la captura de pantalla completa. Cierra el contenido privado antes de comenzar. El servicio comprueba el nombre de la app activa para evitar gestos en Kiwy y en ventanas del sistema. No lee el texto de las ventanas. Los gestos excluyen los bordes y el teclado remoto.
+3. Si necesitas ayuda con toques o deslizamientos, usa **Configurar gestos** y abre **Accesibilidad → Apps descargadas o instaladas → Kiwy Remote · Gestos de asistencia**. Si Android restringe este ajuste, usa **Solo ver**. Regresa a Kiwy, elige **Ver y controlar → Permitir esta vez** y autoriza la captura de pantalla completa. Cierra el contenido privado antes de comenzar. El servicio comprueba el nombre de la app activa para evitar gestos en Kiwy y en ventanas del sistema. No lee el texto de las ventanas. Los gestos excluyen los bordes y el teclado remoto.
 4. **Retirar control** vuelve a solo imagen. Para finalizar, pulsa **Detener** en la notificación o **Terminar sesión** en Kiwy. La sesión activa no tiene límite de tiempo. Puedes desactivar el servicio de gestos en **Ajustes → Accesibilidad** cuando acabes.
+
+## Encontrar computadoras automáticamente
+
+Con Tailscale conectado abre **Kiwy Remote**. En **En tu red Tailscale** aparecen las computadoras que responden con el portal HTTPS de Kiwy. Toca **Abrir** para verificar el permiso de este teléfono. La búsqueda no inicia sesiones por su cuenta.
+
+La app escucha los cambios de red y repite la búsqueda cada 30 segundos mientras la lista está visible. Usa las rutas individuales de la VPN, MagicDNS y las direcciones conocidas. Si Android solo expone una ruta general, usa un QR o enlace la primera vez. Cuando la computadora está apagada, Kiwy está cerrado o el anfitrión bloquea el acceso, no se puede comprobar la instalación.
+
+### ¿Dónde encuentro mi MagicDNS?
+
+1. Entra en [Machines de Tailscale](https://login.tailscale.com/admin/machines) con la cuenta de tu red privada. Busca la computadora que quieres controlar y abre su ficha.
+2. Copia el nombre DNS completo que termina en **.ts.net**, por ejemplo **mi-pc.ejemplo.ts.net**. Si no puedes acceder a Machines, en Kiwy Remote de la computadora abre **Compartir → Copiar enlace**.
+3. En Android toca **Usar enlace en lugar del QR** y pega el nombre o enlace. También puedes abrir la guía desde **¿Dónde encuentro mi MagicDNS?** en la propia app. Si la red no tiene MagicDNS habilitado, consulta al administrador de Tailscale.
 
 ## Conectar con Tailscale
 
 1. En la Mac inicia Kiwy Remote, con Tailscale conectado. Activa Grabación de pantalla y Accesibilidad para el anfitrión instalado. Una firma local nueva puede requerir volver a autorizar la app.
 2. En **Kiwy Remote → Compartir esta Mac → Vincular dispositivo**, comprueba el nombre y la IP del teléfono de tu cuenta y autorízalo. El QR muestra la dirección privada de la Mac sin credenciales. Retira el acceso desde la misma sección.
-3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En Kiwy Remote toca **Escanear QR** y confirma la computadora. Puedes elegir **Usar enlace en lugar del QR** si no tienes la cámara disponible. Marca **Recordarme si el equipo lo permite** si es tu teléfono y toca **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. La ficha del equipo muestra el vencimiento local cuando el anfitrión lo informa. Este QR de Tailscale evita escribir el nombre de red y no contiene credenciales.
+3. Inicia sesión en la app Tailscale del teléfono con la misma cuenta de la Mac y activa la VPN. En **Controlar con Tailscale**, **Recordar mi sesión si el equipo lo permite** viene activado. Desmárcalo en un teléfono prestado. Toca **Escanear QR** para verificar el permiso y agregar el equipo automáticamente. También puedes elegir **Usar enlace en lugar del QR**, pegar la dirección y tocar **Continuar con Tailscale**. Kiwy usa la identidad de la VPN y comprueba la autorización del teléfono. La ficha del equipo muestra el vencimiento local cuando el anfitrión lo informa. Este QR de Tailscale evita escribir el nombre de red y no contiene credenciales.
 4. **Mis equipos** conserva los equipos agregados por cuenta y red. **Guardado · Sin verificar** indica una ficha local. Pulsa **Verificar acceso** para volver a comprobarla. Estar en la VPN no garantiza que Kiwy esté compartiendo. El primer inicio de sesión agrega la Mac. Para agregar otro anfitrión, toca **Agregar** y escanea el QR o introduce su nombre corto en la misma red, su nombre MagicDNS completo o el enlace HTTPS. La app verifica el acceso antes de registrarlo. Usa **★** para ordenarlo como favorito. Un nombre DNS no autoriza el acceso. **⋯ → Quitar de mis equipos** borra la ficha y la cookie local. Puedes revocar una sesión o un dispositivo desde la Mac.
 5. **Conectar** abre video H.264 con un objetivo de 30 fps y recibe el audio del sistema por WebRTC cuando el anfitrión lo proporciona. La velocidad real varía con el equipo, el movimiento y la red. Ante una interrupción de red o ausencia de video inicial, el visor permite hasta dos intentos automáticos de reconexión. Puedes cancelarlos desde la lista de equipos. Al salir se desconecta el video. La Mac debe permanecer despierta. **Cerrar sesión** invalida el acceso guardado para ese inicio de sesión.
 
@@ -112,7 +132,7 @@ La app mantiene las proporciones del escritorio y consulta el decodificador H.26
 
 ## Cursor
 
-En **Configuración → Cursor** toca Dardo, Pluma o Aero para previsualizar el clic y guardar tu elección en el teléfono. Dardo viene seleccionado. El cambio se aplica al abrir el escritorio. Las animaciones distinguen clic, clic derecho, inicio de arrastre y suelta. La punta permanece en las coordenadas del mouse. La app respeta la desactivación de animaciones de Android.
+En **Configuración → Cursor** toca Menta, Clásico u Órbita para previsualizar el clic y guardar tu elección en el teléfono. Menta viene seleccionado. El cambio se aplica al abrir el escritorio. Las animaciones distinguen clic, clic derecho, inicio de arrastre y suelta. El clic coincide con la punta de la flecha o el centro de Órbita. Un detalle naranja indica el arrastre. La app respeta la desactivación de animaciones de Android.
 
 Los trazos y tiempos se generaron con Gemini y se adaptaron a Canvas en `PointerDesign.java` y `PointerMotion.java`. El teléfono dibuja el cursor localmente sin conectarse a Gemini ni necesitar credenciales.
 
@@ -152,8 +172,11 @@ Se necesita JDK 17, Android SDK 35 y Build Tools 35.0.0. Configura JAVA_HOME y A
 ```sh
 ./android/build.sh
 ./android/tests/run.sh
-adb -d install -r android/dist/Kiwy-Remote-Android-arm64.apk
 ```
+
+Para actualizar la aplicación existente, usa el mismo almacén de firma mediante `KIWY_ANDROID_DEBUG_KEYSTORE`.
+
+Para publicar ambas APK bajo la misma etiqueta, usa `android-vX.Y.Z` y aumenta el código de versión. El actualizador consulta las últimas 100 publicaciones de GitHub, incluidas las preliminares. Cada archivo debe conservar el nombre exacto de la tabla y tener un digest SHA-256 en la API de GitHub.
 
 El script descarga WebRTC para Android de io.github.webrtc-sdk y [ZXing Core](https://github.com/zxing/zxing) 3.5.3 ([Apache 2.0](ZXing-LICENSE.txt)) para el QR, verifica sus hashes SHA-256 y firma la APK de desarrollo en la carpeta ignorada .build. Conserva el almacén de firma local para poder actualizar una instalación de prueba. No lo publiques. Para distribución se requiere una firma de producción, revisar las licencias y ofrecer el código fuente correspondiente.
 

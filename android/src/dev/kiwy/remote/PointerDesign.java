@@ -2,96 +2,62 @@ package dev.kiwy.remote;
 
 import android.graphics.Path;
 
-/** Kiwy Remote vector shapes. Gemini artwork adapted to Android Canvas, in dp from the tip. */
+/** All coordinates are dp relative to the remote click at (0, 0). */
 final class PointerDesign {
-    static final String[] LABELS={"Dardo","Pluma","Aero"};
-    final Path body=new Path(),fold=new Path(),glint=new Path();
-    final int base,accent,shine;
+    static final String[] LABELS={"Menta","Clásico","Órbita"};
+    final Path body=new Path(), detail=new Path();
+    final int base,accent;
+    final float centerX,centerY;
+    final boolean radial;
+
     PointerDesign(int style){
+        radial=style==2;
         switch(style){
-            default:
-                base=0xff00e699;
-                body.moveTo(0,0);
-                body.lineTo(20,12);
-                body.quadTo(22,13,21,15);
-                body.lineTo(17,18);
-                body.lineTo(12,16);
-                body.lineTo(7,25);
-                body.quadTo(5,27,4,25);
-                body.lineTo(1,14);
-                body.quadTo(0,7,0,0);
-                body.close();
-                accent=0xff049669;
-                fold.moveTo(0,0);
-                fold.lineTo(20,12);
-                fold.quadTo(22,13,21,15);
-                fold.lineTo(17,18);
-                fold.lineTo(12,16);
-                fold.close();
-                shine=0xffe6fffa;
-                glint.moveTo(2,3);
-                glint.lineTo(18,12);
-                glint.lineTo(16,14);
-                glint.lineTo(2,5);
-                glint.close();
-                break;
             case 1:
-                base=0xfff4ffff;
+                centerX=8;centerY=12;
+                base=0xffffffff;accent=0xffd7e2ee;
                 body.moveTo(0,0);
-                body.cubicTo(8,2,17,6,22,13);
-                body.quadTo(23,15,20,16);
-                body.quadTo(15,17,14,18);
-                body.lineTo(12,25);
-                body.quadTo(11,27,9,27);
-                body.quadTo(7,27,7,25);
-                body.lineTo(6,19);
-                body.quadTo(3,12,0,0);
+                body.lineTo(16,15);
+                body.quadTo(17,16,15.5f,16);
+                body.lineTo(9.7f,16);
+                body.lineTo(13,23);
+                body.quadTo(13.4f,24,12.4f,24.4f);
+                body.lineTo(10,25.5f);
+                body.quadTo(9,26,8.6f,25);
+                body.lineTo(5.4f,18);
+                body.lineTo(1,22.3f);
+                body.quadTo(0,23,0,21.7f);
                 body.close();
-                accent=0xff047857;
-                fold.moveTo(0,0);
-                fold.cubicTo(8,2,17,6,22,13);
-                fold.quadTo(23,15,20,16);
-                fold.quadTo(15,17,14,18);
-                fold.lineTo(12,25);
-                fold.quadTo(11,27,9,27);
-                fold.lineTo(9,18);
-                fold.close();
-                shine=0xff4beec5;
-                glint.moveTo(2,2);
-                glint.cubicTo(5,4,11,6,15,10);
-                glint.lineTo(10,9);
-                glint.cubicTo(6,7,4,5,2,2);
-                glint.close();
+                detail.moveTo(5.4f,18);
+                detail.lineTo(6,15);
+                detail.lineTo(11,25);
+                detail.lineTo(9.6f,25.5f);
+                detail.close();
                 break;
             case 2:
-                base=0xff00f5a0;
-                body.moveTo(0,0);
-                body.cubicTo(6,1,16,6,22,14);
-                body.quadTo(23,16,20,17);
-                body.lineTo(14,17);
-                body.lineTo(12,23);
-                body.quadTo(11,24,10,23);
-                body.lineTo(9,18);
-                body.lineTo(5,25);
-                body.quadTo(3,26,3,24);
-                body.cubicTo(2,16,1,8,0,0);
-                body.close();
-                accent=0xff00b377;
-                fold.moveTo(0,0);
-                fold.lineTo(12,23);
-                fold.quadTo(11,24,10,23);
-                fold.lineTo(9,18);
-                fold.lineTo(5,25);
-                fold.quadTo(3,26,3,24);
-                fold.cubicTo(2,16,1,8,0,0);
-                fold.close();
-                shine=0xffffffff;
-                glint.moveTo(2,2);
-                glint.lineTo(19,13);
-                glint.lineTo(15,15);
-                glint.lineTo(2,4);
-                glint.close();
+                centerX=centerY=0;
+                base=0xff8ac7ff;accent=0xff327aff;
+                body.setFillType(Path.FillType.EVEN_ODD);
+                body.addCircle(0,0,11,Path.Direction.CW);
+                body.addCircle(0,0,8.5f,Path.Direction.CW);
+                body.addCircle(0,0,2.1f,Path.Direction.CW);
+                detail.addCircle(0,0,2.1f,Path.Direction.CW);
                 break;
+            default:
+                centerX=10;centerY=11;
+                base=0xff59ffca;accent=0xff00b893;
+                body.moveTo(0,0);
+                body.lineTo(21,11);
+                body.quadTo(23,12.2f,20.6f,13);
+                body.lineTo(12,15);
+                body.lineTo(8,23);
+                body.quadTo(6.8f,25,6,22.5f);
+                body.close();
+                detail.moveTo(1.6f,2);
+                detail.lineTo(12,15);
+                detail.lineTo(8,23);
+                detail.quadTo(6.8f,25,6,22.5f);
+                detail.close();
         }
     }
 }

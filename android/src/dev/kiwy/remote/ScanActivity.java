@@ -145,6 +145,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
                 handler.post(()->{
                     if(source!=camera || !resumed)return;
                     if(link!=null && !link.isEmpty()){
+                        hint.setText("QR leído. Verificando equipo…");
                         stop();setResult(RESULT_OK,new Intent().putExtra("host",link));finish();return;
                     }
                     if(link!=null)hint.setText(direct?"Usa la invitación o respuesta QR de Directo.":pairing?"Usa el QR de Vincular sin VPN.":"Usa el QR privado de Tailscale que muestra Kiwy Remote.");

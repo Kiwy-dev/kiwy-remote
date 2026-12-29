@@ -13,6 +13,10 @@ bash ../native/rdp/android.sh
 python3 ../native/rdp/notices.py aarch64-linux-android > .build/assets/Native-Licenses.txt
 cp ../native/rdp/target/aarch64-linux-android/release/libkiwy_desktop.so .build/lib/arm64-v8a/
 cd .build
+manifest=../AndroidManifest.xml
+apk=../dist/Kiwy-Remote-Android-arm64.apk
+# Never package the main release under the separate trial application ID.
+grep -Fq 'package="dev.kiwy.remote"' "$manifest"
 v=150.7871.10
 if ! test -s rtc.aar; then
  curl --retry 2 -fsSL "https://repo.maven.apache.org/maven2/io/github/webrtc-sdk/android/$v/android-$v.aar" -o rtc.aar
@@ -43,7 +47,7 @@ jar cf app.jar -C classes .
 d8 --min-api 28 --lib "$platform" --output dex app.jar classes.jar zxing.jar "${extra[@]}"
 aapt2 compile --dir ../res -o res.zip
 aapt2 compile --dir resources -o icon.zip
-aapt2 link -o unsigned.apk -I "$platform" --manifest ../AndroidManifest.xml -A assets res.zip icon.zip
+aapt2 link -o unsigned.apk -I "$platform" --manifest "$manifest" -A assets res.zip icon.zip
 zip -q unsigned.apk META-INF/services/org.slf4j.spi.SLF4JServiceProvider
 zip -q -0 unsigned.apk lib/arm64-v8a/*.so
 (cd dex && zip -q ../unsigned.apk classes*.dex)
@@ -56,7 +60,6 @@ fi
 if [[ ! -f "$keystore" ]]; then
  (umask 077; keytool -genkeypair -keystore "$keystore" -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 3650)
 fi
-apk=../dist/Kiwy-Remote-Android-arm64.apk
 apksigner sign --ks "$keystore" --ks-pass pass:android --out "$apk" aligned.apk
 apksigner verify --verbose "$apk"
 shasum -a 256 "$apk"

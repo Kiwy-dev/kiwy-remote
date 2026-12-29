@@ -1,6 +1,6 @@
-# Kiwy Remote para Windows x64 · 0.5.0
+# Kiwy Remote para Windows x64 · 0.8.1
 
-En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyRemote-Setup-x64.exe** y cierra la versión anterior. El instalador funciona por usuario. La alternativa portátil está dentro del ZIP. Instala Microsoft Edge WebView2 Runtime. Para el modo Tailscale instala también la VPN y habilita MagicDNS y HTTPS en tu red. Las funciones nuevas descritas aquí corresponden a la rama de desarrollo y requieren compilarla.
+En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyRemote-Setup-x64.exe** y cierra la versión anterior. El instalador funciona por usuario. La alternativa portátil está dentro del ZIP. Instala Microsoft Edge WebView2 Runtime. Para el modo Tailscale instala también la VPN y habilita MagicDNS y HTTPS en tu red. La versión completa incluye los modos sin VPN y el anfitrión de Tailscale. La vista previa independiente de asistencia solo incluye los modos sin VPN.
 
 ## Elige cómo conectar
 
@@ -49,6 +49,10 @@ Consulta la [especificación y las pruebas entre plataformas](../pairing/DIRECT.
 4. Minimiza la ventana para seguir compartiendo. Al cerrar, el proceso auxiliar se detiene. En **Ajustes**, la copia instalada permite iniciar la app minimizada al entrar en Windows y compartir con los equipos recordados. Esta opción requiere confirmación y viene desactivada. Para reanudar manualmente pulsa **Compartir con autorizados**. Tras un fallo temporal de la VPN, el anfitrión reintenta hasta seis veces con pausas de 2, 4, 8, 16, 30 y 60 segundos. Solo recupera permisos recordados y vigentes del mismo equipo y perfil. **Dejar de compartir** cancela los reintentos.
 5. **Dejar de compartir** termina la transmisión, descarta permisos temporales y desactiva el inicio automático. **Cerrar sesiones** invalida los inicios recordados. **Retirar acceso** elimina el permiso del dispositivo seleccionado. Tailscale Serve puede conservar la ruta privada del puerto 7443 hacia 127.0.0.1:17581. Reserva ese puerto para Kiwy.
 
+En **Conectarme** se muestran los equipos que Tailscale detecta y su disponibilidad en Kiwy. Puedes guardarlos en Favoritos, abrir el visor y elegir **Guardar captura…** para guardar el contenido visible en PNG.
+
+Para compartir archivos sin mostrar el escritorio, en **Ajustes** elige una **Carpeta de intercambio** dedicada. En **Compartir esta PC** pulsa **Solo carpeta**. Es temporal y no permite control. Todos los equipos autorizados con ese permiso ven los archivos del primer nivel de la misma carpeta. La carpeta de intercambio es distinta de los envíos a **Descargas** organizados por equipo.
+
 ## Recibir asistencia desde una Mac
 
 En **Compartir esta PC → Guía para entrar desde una Mac** encontrarás los pasos para verificar el dispositivo antes de autorizarlo. Abre Kiwy en la Mac, pulsa **Conectarme → Usar enlace**, pega el enlace de Windows e inicia sesión. Para asistencia sobre el escritorio abierto selecciona **Conectar**. No hace falta activar Escritorio remoto para compartir una sesión de Windows que ya está abierta y desbloqueada.
@@ -68,6 +72,10 @@ En Windows, **Archivos** muestra los equipos que enviaron archivos a esta PC y l
 
 Desde la pestaña de Android o la barra del visor de Mac abre **Pasar datos**. Puedes enviar varios archivos o una carpeta comprimida en ZIP a Descargas. Para bajar archivos, copia un archivo local en el Explorador o Finder y elige recibir en el visor. Solo se ofrece el primer archivo regular no vacío. Si son varios, comprímelos antes de copiarlos. Los documentos, fotos, videos, instaladores y ZIP se transfieren como archivos. El portapapeles manual admite texto y enlaces. En una sesión de Windows las transferencias requieren que Kiwy siga compartiendo en la misma cuenta. Para audio y asistencia compartida usa **Conectar**.
 
+## Actualizaciones de Windows
+
+La edición completa consulta las publicaciones de GitHub al abrirse y cada seis horas. En **Ajustes → Buscar actualizaciones** también puedes comprobarlo manualmente. Descarga el instalador de Windows correspondiente, comprueba su SHA-256 y vuelve a verificarlo antes de ejecutarlo. Cierra los visores, termina las sesiones y desconecta tu número antes de aceptar la instalación. La actualización conserva el identificador de la instalación anterior.
+
 ## Instalación y desarrollo
 
 Para desinstalar usa **Configuración → Aplicaciones → Aplicaciones instaladas → Kiwy Remote**. Se eliminan el inicio automático, los permisos y las sesiones del anfitrión. Se conservan los enlaces y el perfil del visor. Cierra las sesiones del visor antes de desinstalar.
@@ -77,6 +85,8 @@ Compila en Windows x64 con Visual Studio 2022 Build Tools para C++, Windows SDK,
 El instalador preliminar carece de firma comercial. Las pruebas automatizadas no cubren una sesión completa de escritorio ni la reproducción de audio entre equipos físicos.
 
 ## Pruebas reproducibles
+
+Con .NET 10, `dotnet run --project windows/Checks -c Release` valida sin red una actualización simulada desde 0.6.0 a `windows-v0.8.1`. Verifica la selección de `KiwyRemote-Setup-x64.exe`, su URL, el rechazo de versiones anteriores y el rechazo de un instalador modificado.
 
 Desde la raíz, ejecuta `dotnet run --project windows/Checks -c Release` para validar direcciones, permisos, recuperación, invitaciones simuladas y carpetas. Con C++20 en Mac puedes ejecutar `clang++ -std=c++20 -Wall -Wextra -Werror windows/tests/test_kiwy_pair.cpp -o "$TMPDIR/kiwy-pair-check" && "$TMPDIR/kiwy-pair-check"`. El build de Windows con `./windows/build-kiwy.ps1` añade la persistencia con DPAPI y la prueba de escritura de archivos en un directorio temporal.
 

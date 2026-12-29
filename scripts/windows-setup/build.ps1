@@ -8,8 +8,13 @@ param(
 $ErrorActionPreference='Stop'
 $Payload=(Resolve-Path $Payload).Path
 $Output=(New-Item -ItemType Directory -Force $Output).FullName
-foreach($item in 'KiwyRemote.exe','KiwyHost.exe','Web/equipos.html','LICENSE','THIRD_PARTY_LICENSES.md'){
+foreach($item in 'KiwyRemote.exe','KiwyRemote.dll','KiwyHost.exe','Web/equipos.html','Web/equipos.js','WebView2Loader.dll','ZXing.Net-LICENSE.txt','LICENSE','THIRD_PARTY_LICENSES.md'){
     if(!(Test-Path -LiteralPath "$Payload/$item")){throw "Falta $item"}
+}
+$assembly=[Reflection.AssemblyName]::GetAssemblyName((Join-Path $Payload 'KiwyRemote.dll'))
+$version=$assembly.Version.ToString(3)
+if(!(Select-String -LiteralPath "$PSScriptRoot/KiwyRemote.iss" -Pattern "^AppVersion=$([regex]::Escape($version))$" -Quiet)){
+    throw 'La versión del instalador no coincide con Kiwy Remote'
 }
 & $Compiler '/Qp' "/DPayload=$Payload" "/O$Output" "$PSScriptRoot/KiwyRemote.iss"
 if($LASTEXITCODE -ne 0){throw 'No se pudo compilar el instalador'}
@@ -25,6 +30,7 @@ function Invoke-Wizard($File) {
 }
 Invoke-Wizard $installer
 if(!(Test-Path $key)){throw 'Falta el registro de desinstalación'}
+if((Get-ItemPropertyValue -LiteralPath $key -Name DisplayVersion) -ne $version){throw 'Versión instalada incorrecta'}
 foreach($file in Get-ChildItem $Payload -File -Recurse){
     $relative=[IO.Path]::GetRelativePath($Payload,$file.FullName)
     if((Get-FileHash -LiteralPath $file.FullName).Hash -ne (Get-FileHash -LiteralPath (Join-Path $folder $relative)).Hash){

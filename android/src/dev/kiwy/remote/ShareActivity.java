@@ -130,7 +130,7 @@ public final class ShareActivity extends Activity {
     private void permission(){
         boolean enabled=AttendedGestures.available();
         String help=enabled?"Al confirmar, el equipo podrá tocar y deslizar hasta que retires el control o termine esta sesión.":
-            "Para habilitarlos, abre Accesibilidad → Apps descargadas o instaladas → Kiwy · Gestos de asistencia. Activa el servicio y regresa aquí. Si Android restringe el ajuste, usa Solo ver.";
+            "Para habilitarlos, abre Accesibilidad → Apps descargadas o instaladas → "+getApplicationInfo().loadLabel(getPackageManager())+" · Gestos de asistencia. Activa el servicio y regresa aquí. Si Android restringe el ajuste, usa Solo ver.";
         new AlertDialog.Builder(this).setTitle(enabled?"¿Autorizar gestos en esta sesión?":"Accesibilidad para control remoto")
             .setMessage("La otra persona verá la pantalla completa y podrá interactuar con tus apps usando tus permisos. El servicio de accesibilidad procesa el nombre de la app activa en el teléfono para excluir ventanas del sistema. No lee el texto de tus ventanas.\n\n"+help+"\n\nPara cortar el acceso, toca Retirar control en Kiwy. Puedes apagar el servicio en Accesibilidad.")
             .setNegativeButton("Cancelar",null).setPositiveButton(enabled?"Permitir esta vez":"Abrir Accesibilidad",(d,i)->{

@@ -16,7 +16,20 @@ internal sealed class Viewer : Window
         Width=1220; Height=800; MinWidth=480; MinHeight=320;
         AutomationProperties.SetName(view,"Escritorio remoto de "+origin.Host);
         AutomationProperties.SetHelpText(view,"Usa la tecla de salida configurada en el visor para volver a la barra. Por defecto es F8.");
-        Content=view;
+        SetResourceReference(BackgroundProperty,"Page");
+        var panel=new System.Windows.Controls.DockPanel();
+        var shot=new System.Windows.Controls.Button{Content="Guardar captura…",IsEnabled=false,HorizontalAlignment=HorizontalAlignment.Right};
+        System.Windows.Controls.DockPanel.SetDock(shot,System.Windows.Controls.Dock.Top);
+        panel.Children.Add(shot);panel.Children.Add(view);Content=panel;
+        shot.Click+=async (_,_)=>{
+            var save=new Microsoft.Win32.SaveFileDialog{FileName=$"Kiwy-{DateTime.Now:yyyyMMdd-HHmmss}.png",Filter="PNG|*.png"};
+            if(save.ShowDialog(this)!=true)return;
+            try{
+                using var png=new MemoryStream();
+                await view.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,png);
+                await File.WriteAllBytesAsync(save.FileName,png.ToArray());
+            }catch(Exception){MessageBox.Show("No se pudo guardar la captura.");}
+        };
         Closed+=(_,_)=>{closed=true;view.Dispose();};
         Loaded+=async (_,_)=>{
             try{
@@ -44,6 +57,7 @@ internal sealed class Viewer : Window
                 };
                 core.NavigationCompleted+=(_,e)=>{
                     if(closed)return;
+                    shot.IsEnabled=e.IsSuccess;
                     if(e.IsSuccess){
                         if(IsActive)view.Focus();
                         return;

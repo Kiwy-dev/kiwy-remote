@@ -18,6 +18,14 @@
 | Windows x64 | Visor y anfitrión con equipos de confianza, QR e inicio opcional | [Compilar y probar](windows/README.md) |
 | Navegador | Visor para Safari, Edge y Chrome | Abre el enlace privado del anfitrión |
 
+## Actualizaciones desde GitHub
+
+Los paquetes preliminares se publican por plataforma en [Releases de Kiwy Remote](https://github.com/Kiwy-dev/kiwy-remote/releases). Comprueba el nombre del archivo y su SHA-256. Los paquetes de esta etapa son para pruebas.
+
+- **Android ARM64**. Abre **Configuración → Buscar actualizaciones**. La APK principal `Kiwy-Remote-Android-arm64.apk` actualiza la app original y se instala por separado de **Kiwy Remote Prueba**. [Cómo mantener los datos de cada edición](android/README.md).
+- **macOS Apple Silicon**. En 0.8.2 o posterior, abre **Kiwy Remote → Buscar actualizaciones…**. El aviso enlaza a la publicación de `KiwyRemote-macOS-arm64.dmg`. La instalación es manual. La versión preliminar tiene firma local y carece de notarización de Apple.
+- **Windows x64**. En la aplicación completa, usa **Ajustes** para revisar el estado. El cliente verifica `KiwyRemote-Setup-x64.exe` y pide confirmación antes de abrir el instalador.
+
 ## Windows x64
 
 En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) elige **KiwyRemote-Setup-x64.exe** para instalar en tu usuario. El ZIP completo incluye el mismo asistente como **Instalar.exe**, el acceso **Desinstalar.cmd** y una copia portátil en **Portatil**. Extrae el ZIP antes de abrirlo. Tailscale y Microsoft Edge WebView2 Runtime se instalan por separado.

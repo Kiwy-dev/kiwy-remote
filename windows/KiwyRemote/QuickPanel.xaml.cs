@@ -13,6 +13,7 @@ public partial class QuickPanel:UserControl
     const string DefaultServer="https://kiwy-remote-quick.kiwystudio.workers.dev";
     enum Phase {Off,Connecting,Available,Calling,Ringing,Accepting,Negotiating}
     Phase phase;
+    internal bool InUse=>phase!=Phase.Off;
     QuickClient? client;
     QuickCall? session;
     QuickPeer? peer;

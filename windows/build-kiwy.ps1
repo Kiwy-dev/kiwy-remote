@@ -12,10 +12,11 @@ function Invoke-Checked {
     if($LASTEXITCODE -ne 0){ throw "Falló $Command" }
 }
 & "$root/tailrtc/scripts/build_mbedtls_min.ps1" -Architecture x64
-Invoke-Checked cmake -S $PSScriptRoot -B $build -A x64 '-DTAILREMOTE_VERSION=0.5.0'
-Invoke-Checked cmake --build $build --config Release --target KiwyHost kiwy-pair-test kiwy-inbox-test --parallel 3
+Invoke-Checked cmake -S $PSScriptRoot -B $build -A x64 '-DTAILREMOTE_VERSION=0.8.1'
+Invoke-Checked cmake --build $build --config Release --target KiwyHost kiwy-pair-test kiwy-inbox-test kiwy-exchange-test --parallel 3
 Invoke-Checked "$build/Release/kiwy-pair-test.exe"
 Invoke-Checked "$build/Release/kiwy-inbox-test.exe"
+Invoke-Checked "$build/Release/kiwy-exchange-test.exe"
 Invoke-Checked dotnet run --project "$PSScriptRoot/Checks" --configuration Release
 Invoke-Checked dotnet restore "$PSScriptRoot/KiwyRemote" --locked-mode -r win-x64
 Invoke-Checked dotnet publish "$PSScriptRoot/KiwyRemote" --configuration Release -r win-x64 --no-restore --self-contained true -o $out

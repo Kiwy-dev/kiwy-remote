@@ -20,6 +20,15 @@ public final class MainActivity extends Activity {
     private LinearLayout root,body;
     private TextView notice;
     private ScrollView scroll;
+    private final Updates updates=new Updates();
+    private ProgressBar connecting;
+    private Runnable waiting;
+    private Button retryAccess;
+    private boolean pairing,foreground;
+    private Discovery discovery;
+    private TextView discoveryState;
+    private LinearLayout discovered;
+    private Set<String> listed=java.util.Collections.emptySet();
     private CheckBox remember;
     private boolean stopped,manualVisible;
     private int retries;
@@ -149,6 +158,8 @@ public final class MainActivity extends Activity {
             }
             return i;
         });
+        discovery=new Discovery(getSystemService(android.net.ConnectivityManager.class),this::showDiscovery);
+        if(saved==null)updates.check(this,false);
         String incoming=getIntent().getStringExtra("host");
         String last=prefs.getString("last",null);
         if(saved!=null && saved.getBoolean("login")){
@@ -159,13 +170,8 @@ public final class MainActivity extends Activity {
             restorePosition(saved);
         }else if(last==null || incoming!=null)login(incoming==null?"":incoming);
         else{
-            host=new Host(this,last);login(last);
-            if(saved!=null)stars=saved.getBoolean("stars");
-            run("Consultando equipos…",()->host.get("/kiwy/me"),result->{
-                dashboard(result);
-                if(saved!=null && saved.getBoolean("settings"))settings();
-                if(saved!=null)restorePosition(saved);
-            });
+            login("");
+            if(prefs.getBoolean("resume/"+last,prefs.contains(last)))access(last,true,false,saved);
         }
     }
     private Stage activeStage(){return viewer!=null?viewer.stage:windows!=null?windows.stage:null;}
@@ -227,8 +233,64 @@ public final class MainActivity extends Activity {
             for(int i=0;i<group.getChildCount();i++)resizeText(group.getChildAt(i));
         }
     }
+    private void magicGuide(){
+        new AlertDialog.Builder(this)
+            .setTitle("¿Dónde encuentro mi MagicDNS?")
+            .setMessage("Es el nombre completo de la computadora en Tailscale. Ejemplo\nmi-pc.ejemplo.ts.net\n\n"+
+                "1. Abre Tailscale en el teléfono y en la computadora. Usa la misma red privada.\n\n"+
+                "2. En la lista Machines (Equipos) de Tailscale, elige la computadora que quieres abrir. Copia su nombre completo, incluido .ts.net.\n\n"+
+                "3. Vuelve a Kiwy, toca Usar enlace y pega el nombre. También sirve el enlace que aparece en Compartir → Copiar enlace en la computadora.\n\n"+
+                "Si no aparece el nombre, pide al administrador que active MagicDNS en DNS. Para conectar, la computadora debe autorizar tu teléfono.")
+            .setPositiveButton("Entendido",null)
+            .setNeutralButton("Abrir Machines",(d,i)->{
+                try{startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://login.tailscale.com/admin/machines")));}
+                catch(ActivityNotFoundException unavailable){status("Abre login.tailscale.com/admin/machines en tu navegador.");}
+            }).show();
+    }
+    private void discoveryCard(Set<String> visible){
+        listed=new HashSet<>(visible);
+        LinearLayout panel=card();
+        add(panel,section("En tu red Tailscale",ink),0);
+        discoveryState=text("Buscando Kiwy Remote…",14,muted,false);
+        discoveryState.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        add(panel,discoveryState,5);
+        discovered=stack(false);add(panel,discovered,0);
+        add(panel,button("¿Dónde encuentro mi MagicDNS?",false,this::magicGuide),8);
+        if(foreground)startDiscovery();
+    }
+    private void startDiscovery(){
+        if(discovered==null || viewer!=null || windows!=null || configuring)return;
+        Set<String> hints=new HashSet<>(prefs.getStringSet("computers",java.util.Collections.emptySet()));
+        if(account!=null){
+            JSONArray rows=account.optJSONArray("devices");
+            if(rows!=null)for(int i=0;i<rows.length();i++){
+                JSONObject d=rows.optJSONObject(i);
+                if(d!=null && d.optBoolean("online") && !d.optBoolean("viewer") && !d.optString("url").isEmpty())
+                    hints.add(d.optString("url"));
+            }
+        }
+        discovery.start(hints);
+    }
+    private void showDiscovery(String label,java.util.List<String> origins){
+        if(discovered==null || !foreground)return;
+        discoveryState.setText(label);
+        if(label.startsWith("Buscando Kiwy"))return;
+        discovered.removeAllViews();
+        for(String origin:origins){
+            if(listed.contains(origin))continue;
+            String name=Address.windowsName(origin).split("[.]")[0];
+            add(discovered,button(name+"  ·  Abrir",true,()->access(origin,account==null?remember.isChecked():prefs.getBoolean("resume/"+origin,true),true)),7);
+        }
+    }
+    @Override protected void onResume(){
+        super.onResume();foreground=true;startDiscovery();
+    }
+    @Override protected void onPause(){
+        foreground=false;discovery.stop();super.onPause();
+    }
     private void layout(String title){
         root.removeCallbacks(reconnect);
+        discovery.stop();discovered=null;
         root.removeAllViews();root.setBackgroundColor(theme.page);
         LinearLayout bar=stack(true);bar.setPadding(dp(14),dp(5),dp(10),dp(5));
         if(configuring || previous!=null)bar.addView(icon("back","Volver",ink,this::goBack));
@@ -248,8 +310,13 @@ public final class MainActivity extends Activity {
             bar.addView(icon("settings","Configuración",accent,this::settings));
         }
         add(root,bar,0);
+        connecting=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        connecting.setIndeterminate(true);connecting.setVisibility(busy?View.VISIBLE:View.GONE);
+        root.addView(connecting,-1,dp(8));
         notice=text("",14,accent,true);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);notice.setPadding(dp(20),0,dp(20),dp(6));add(root,notice,0);
         status("");
+        retryAccess=button("Reintentar",false,()->{});
+        retryAccess.setVisibility(View.GONE);add(root,retryAccess,0);
         scroll=new ScrollView(this);body=stack(false);
         body.setPadding(dp(18),dp(5),dp(18),dp(30));scroll.addView(body);
         root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
@@ -322,13 +389,17 @@ public final class MainActivity extends Activity {
         LinearLayout trusted=card();
         TextView remote=section("Controlar con Tailscale",ink);mark(remote,"lock",accent);add(trusted,remote,0);
         add(trusted,text("Conecta ambos equipos a Tailscale y autoriza este teléfono en la computadora.",15,muted,false),6);
+        remember=new CheckBox(this);remember.setText("Recordar mi sesión si el equipo lo permite");remember.setTextColor(ink);
+        remember.setChecked(true);remember.setEnabled(!pairing);remember.setMinimumHeight(dp(48));
+        add(trusted,remember,8);
+        add(trusted,text("Al escanear, Kiwy verifica el permiso y agrega la computadora automáticamente.",14,muted,false),4);
         Button qr=button("Escanear QR",true,()->ScanActivity.requestScan(this,false));
         mark(qr,"qr",theme.onAccent);add(trusted,qr,14);
         LinearLayout box=linkBox=card();
-        TextView label=text("Enlace privado del equipo",16,ink,true);add(box,label,0);
+        TextView label=text("Enlace privado o nombre MagicDNS",16,ink,true);add(box,label,0);
         EditText url=addressField=new EditText(this);url.setSingleLine();url.setTextSize(15);url.setInputType(17);
         url.setTextColor(ink);url.setHintTextColor(muted);url.setId(View.generateViewId());label.setLabelFor(url.getId());url.setSaveEnabled(false);
-        url.setHint("Pega el enlace de Kiwy Remote");url.setText(address);add(box,url,8);
+        url.setHint("mi-pc.ejemplo.ts.net");url.setText(address);add(box,url,8);
         manualChoice=null;manualVisible=!address.trim().isEmpty();
         if(!manualVisible){
             box.setVisibility(View.GONE);
@@ -338,19 +409,78 @@ public final class MainActivity extends Activity {
         }
         Button guide=button("Cómo dar acceso",false,this::tailscaleHelp);
         guide.setBackground(ripple(theme.card,12));add(trusted,guide,4);
-        remember=new CheckBox(this);remember.setText("Recordarme si el equipo lo permite");remember.setTextColor(ink);
-        add(box,remember,10);
-        add(box,button("Continuar con Tailscale",true,()->{
-            try{ host=new Host(this,url.getText().toString()); }
-            catch(IllegalArgumentException e){url.requestFocus();url.setError("Escanea el QR o pega el enlace privado de la computadora.");return;}
-            boolean keep=remember.isChecked();
-            run("Verificando tu equipo…",()->{
-                JSONObject me=host.get("/kiwy/me");
-                boolean allowed=me.optBoolean("canRemember",!me.optBoolean("temporaryHost"));
-                return me.optBoolean("authenticated")?me:host.post("/kiwy/login",new JSONObject().put("remember",keep && allowed));
-            },this::dashboard);
-        }),15);
+        add(box,button("Continuar con Tailscale",true,()->access(url.getText().toString(),remember.isChecked(),true)),15);
+        discoveryCard(java.util.Collections.emptySet());
+        savedButtons(java.util.Collections.emptySet());
         if(manualVisible)scroll.post(()->{if(account==null && !configuring && linkBox==box)scroll.scrollTo(0,box.getTop());});
+    }
+    private void savedButtons(Set<String> visible){
+        Set<String> origins=new java.util.TreeSet<>(prefs.getStringSet("computers",java.util.Collections.emptySet()));
+        String last=prefs.getString("last",null);
+        if(last!=null)origins.add(last);
+        origins.removeAll(visible);
+        if(origins.isEmpty())return;
+        LinearLayout panel=card();
+        add(panel,text(account==null?"Equipos guardados":"Otros equipos guardados",17,ink,true),0);
+        for(String origin:origins){
+            String name=Address.windowsName(origin).split("[.]")[0];
+            add(panel,button(name,false,()->access(origin,account!=null ? prefs.getBoolean("resume/"+origin,true) : remember.isChecked(),true)),6);
+        }
+    }
+    private void stage(int check,String text){
+        runOnUiThread(()->{if(check==generation && busy)status(text);});
+    }
+    private void access(String address,boolean keep,boolean explicit){
+        access(address,keep,explicit,null);
+    }
+    private void access(String address,boolean keep,boolean explicit,Bundle restore){
+        if(busy || isFinishing() || isDestroyed())return;
+        final String origin;
+        try{origin=Address.normalize(address,prefs.getString("last",null));}
+        catch(IllegalArgumentException invalid){
+            String error="El enlace no es válido. Escanea el QR de Kiwy Remote.";
+            if(account==null && manualVisible){addressField.requestFocus();addressField.setError(error);}
+            status(error);return;
+        }
+        String name=Address.windowsName(origin).split("[.]")[0];
+        retryAccess.setOnClickListener(v->{if(!busy)access(origin,account==null && remember!=null ? remember.isChecked() : keep,explicit);});
+        pairing=true;
+        if(remember!=null)remember.setEnabled(false);
+        int check=generation+1;
+        final class Selection {Host target; boolean persisted,restored,allowed;}
+        Selection selected=new Selection();
+        run((explicit?"Verificando el permiso de ":"Recuperando tu sesión en ")+name+"…",()->{
+            Host target=selected.target=new Host(this,origin);
+            JSONObject me;
+            try{me=target.get("/kiwy/me");}
+            catch(Host.Expired expired){me=new JSONObject();}
+            selected.restored=me.optBoolean("authenticated");
+            selected.allowed=me.optBoolean("canRemember",!me.optBoolean("temporaryHost"));
+            if(!selected.restored){
+                stage(check,"Iniciando sesión con Tailscale…");
+                me=target.post("/kiwy/login",new JSONObject().put("remember",keep && selected.allowed));
+            }
+            if(!me.optBoolean("authenticated"))throw new IOException("No se pudo iniciar sesión.");
+            stage(check,"Guardando "+name+"…");
+            selected.allowed=selected.allowed && me.optBoolean("canRemember",!me.optBoolean("temporaryHost"));
+            if(!keep || !selected.allowed)target.forgetSaved();
+            Set<String> origins=new HashSet<>(prefs.getStringSet("computers",java.util.Collections.emptySet()));
+            origins.add(origin);
+            selected.persisted=prefs.edit().putStringSet("computers",origins).putString("last",origin)
+                .putBoolean("resume/"+origin,keep && target.savedSession()).commit();
+            return me;
+        },result->{
+            host=selected.target;stars=restore!=null && restore.getBoolean("stars");dashboard(result);
+            if(restore!=null){
+                if(restore.getBoolean("settings"))settings();
+                restorePosition(restore);
+            }
+            if(!selected.persisted)status("Conectado. No se pudo guardar el equipo en el teléfono.");
+            else if(keep && !selected.allowed)status("Conectado. Este equipo permite solo sesiones temporales.");
+            else if(keep && !host.savedSession())status("Equipo agregado. Android no pudo guardar la sesión. Puedes volver a entrar desde Equipos guardados.");
+            else if(explicit)status(name+" agregado"+(keep?" · Sesión guardada":" · Solo esta sesión"));
+            else status((selected.restored?"Sesión recuperada · ":"Nueva sesión con Tailscale · ")+name);
+        });
     }
     private void backToHost(){
         if(previous!=null && !busy){
@@ -373,6 +503,10 @@ public final class MainActivity extends Activity {
                 new Inbox(this,prefs,scope(active),d.optString("url")).forget();
                 Set<String> added=saved(active);added.remove(deviceKey(d));
                 SharedPreferences.Editor edit=prefs.edit().putStringSet(scope(active),added);
+                String removed=Address.normalize(d.optString("url"),null);
+                Set<String> origins=new HashSet<>(prefs.getStringSet("computers",java.util.Collections.emptySet()));
+                origins.remove(removed);
+                edit.putStringSet("computers",origins).remove("resume/"+removed);
                 if(d.optBoolean("host")){
                     edit.remove("last").apply();
                     host.forget();account=null;previous=null;
@@ -487,11 +621,13 @@ public final class MainActivity extends Activity {
                 if(added.add(deviceKey(row)))prefs.edit().putStringSet(scope(result),added).apply();
             }
         }
+        Set<String> visible=new HashSet<>();
         devices=directory(result,added);
         if(devices!=null)for(int pass=0;pass<2;pass++)for(int i=0;i<devices.length();i++){
             JSONObject d=devices.optJSONObject(i);if(d==null || !added.contains(deviceKey(d)))continue;
             boolean favorite=d.optBoolean("favorite");
             if((stars && !favorite) || (pass==0)!=favorite)continue;
+            visible.add(d.optString("url"));
             count++;LinearLayout box=card();gradient(box);
             LinearLayout top=stack(true);
             boolean online=d.optBoolean("online");
@@ -531,6 +667,7 @@ public final class MainActivity extends Activity {
                 select.setContentDescription("Verificar acceso a "+device);add(actions,select,0);
             }else actions.setVisibility(View.GONE);
         }
+        if(!stars){discoveryCard(visible);savedButtons(visible);}
         if(count==0)add(body,text(stars?"Toca la estrella de un equipo para verlo aquí.":"Agrega un equipo con su código QR.",15,muted,false),24);
     }
     void openWindows(){
@@ -555,6 +692,7 @@ public final class MainActivity extends Activity {
     boolean validRequest(int request){return request==generation && !stopped && !isFinishing() && !isDestroyed();}
     void showWindows(NativeDesktop desktop){
         if(viewer!=null)end("");
+        discovery.stop();
         windows=desktop;root.removeAllViews();immersive(true);
         root.addView(desktop,new LinearLayout.LayoutParams(-1,0,1));
         notice=desktop.label;
@@ -772,8 +910,7 @@ public final class MainActivity extends Activity {
         if(code==8 && result==RESULT_OK && data!=null){
             try{
                 String link=Address.fromQR(data.getStringExtra("host"));
-                login(link);
-                status("QR leído. Confirma el equipo y toca Continuar con Tailscale.");
+                access(link,remember!=null && remember.isChecked(),true);
             }catch(IllegalArgumentException invalid){status("QR no válido.");}
             return;
         }
@@ -869,7 +1006,7 @@ public final class MainActivity extends Activity {
     private void cursorSettings(){
         LinearLayout panel=card();
         add(panel,text("Cursor",18,ink,true),0);
-        add(panel,text("Toca un diseño para elegirlo y probar el clic.",14,muted,false),3);
+        add(panel,text("Toca para elegir y probar. Al arrastrar, el cursor se marca en naranja.",14,muted,false),3);
         LinearLayout options=stack(true);
         add(panel,options,12);
         LinearLayout[] tiles=new LinearLayout[PointerDesign.LABELS.length];
@@ -883,7 +1020,7 @@ public final class MainActivity extends Activity {
             tile.addView(demo,-1,dp(52));
             TextView label=text(PointerDesign.LABELS[i],14,accent,true);
             label.setGravity(Gravity.CENTER);add(tile,label,0);
-            tile.setContentDescription(PointerDesign.LABELS[i]);
+            tile.setContentDescription(PointerDesign.LABELS[i]+(style==2?", clic en el centro":", clic en la punta"));
             tile.setOnClickListener(v->{
                 prefs.edit().putInt("pointer.style",style).apply();
                 showCursorSelection(tiles);demo.click(false);
@@ -901,6 +1038,11 @@ public final class MainActivity extends Activity {
     }
     private void settings(){
         configuring=true;layout("Configuración");
+        try{
+            String installed=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
+            add(body,text(getApplicationInfo().loadLabel(getPackageManager())+" · Android "+installed,15,muted,true),8);
+        }catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
+        add(body,button("Buscar actualizaciones",false,()->updates.check(this,true)),8);
         LinearLayout qualityCard=card();
         add(qualityCard,section("Calidad de imagen",ink),0);
         add(qualityCard,text(account==null?"Preferencia inicial para equipos nuevos.":"Se aplica a este equipo en la próxima conexión.",14,muted,false),3);
@@ -945,7 +1087,10 @@ public final class MainActivity extends Activity {
             LinearLayout profile=card();add(profile,text("Cuenta de Tailscale",17,ink,true),0);
             add(profile,text(account.optString("login")+"  ·  "+account.optString("tailnet"),14,muted,false),5);
             add(profile,button("Cerrar sesión",false,()->run("Cerrando…",()->host.post("/kiwy/logout",new JSONObject()),
-                ignored->{configuring=false;previous=null;account=null;login(host.origin);})),10);
+                ignored->{
+                    prefs.edit().putBoolean("resume/"+host.origin,false).apply();
+                    configuring=false;previous=null;account=null;login("");status("Sesión cerrada.");
+                })),10);
         }
     }
     boolean keepPanelOpen(){return prefs.getBoolean("panel.keep",false);}
@@ -1028,6 +1173,7 @@ public final class MainActivity extends Activity {
             Toast.makeText(this,"La pantalla guardada no está disponible. Se usará la principal.",Toast.LENGTH_LONG).show();
         viewer=new Viewer(this,host,id,"macos".equalsIgnoreCase(info.optString("platform")),info.optBoolean("accessibility",true),
             quality(),display.optInt("pixelWidth",display.optInt("width")),display.optInt("pixelHeight",display.optInt("height")));
+        discovery.stop();
         root.removeAllViews();root.setBackgroundColor(0xff101114);
         immersive(true);
         FrameLayout canvas=new FrameLayout(this);canvas.setMotionEventSplittingEnabled(false);
@@ -1051,6 +1197,7 @@ public final class MainActivity extends Activity {
         immersive(false);dashboard(account);status(message);
     }
     private void goBack(){
+        if(pairing){status("Verificando el equipo… Espera a que termine la conexión.");return;}
         if(windows!=null){
             if(windows.stage.keyboard)windows.stage.hideKeyboard();else exitWindows("Sesión de Windows desconectada.");
         }else if(configuring){
@@ -1070,12 +1217,13 @@ public final class MainActivity extends Activity {
     @Override protected void onStart(){super.onStart();stopped=false;if(viewer!=null)viewer.resumeChecks();}
     @Override protected void onStop(){
         stopped=true;root.removeCallbacks(reconnect);
-        cancelTransfer();generation++;busy=false;
+        if(pairing){retryAccess.setVisibility(View.VISIBLE);status("Verificación interrumpida. Vuelve a intentarlo.");}
+        cancelTransfer();generation++;complete();
         if(windows!=null && pickerHost==null)exitWindows("Se cerró la conexión de Windows al salir.");
         if(viewer!=null && pickerHost==null)end("Escritorio desconectado al salir de la app.");
         super.onStop();
     }
-    @Override protected void onDestroy(){cancelTransfer();discardStaged();root.removeCallbacks(pickerExpired);generation++;if(windows!=null)windows.close();if(viewer!=null)viewer.close();io.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){discovery.close();if(waiting!=null)root.removeCallbacks(waiting);cancelTransfer();discardStaged();root.removeCallbacks(pickerExpired);generation++;if(windows!=null)windows.close();if(viewer!=null)viewer.close();io.shutdown();super.onDestroy();}
     private void expired(){
         if(viewer!=null)end("");
         if(windows!=null)exitWindows("");
@@ -1084,17 +1232,42 @@ public final class MainActivity extends Activity {
     interface Request{JSONObject get() throws Exception;}
     interface Result{void accept(JSONObject result);}
     String message(Exception e){
+        if(e instanceof java.net.SocketTimeoutException)return "La computadora tardó demasiado. Comprueba que esté encendida y que Kiwy esté compartiendo.";
+        if(e instanceof java.net.UnknownHostException || e instanceof java.net.ConnectException)
+            return "No se pudo llegar al equipo. Abre Tailscale en ambos dispositivos y comprueba que Kiwy esté compartiendo.";
         return (e.getClass()==IOException.class || e instanceof Host.Expired) && e.getMessage()!=null?e.getMessage():"Revisa la VPN, el enlace y la app de la computadora.";
+    }
+    private void complete(){
+        busy=false;
+        if(waiting!=null){root.removeCallbacks(waiting);waiting=null;}
+        if(connecting!=null)connecting.setVisibility(View.GONE);
+        if(pairing && remember!=null)remember.setEnabled(true);
+        pairing=false;
     }
     private void run(String label,Request work,Result success){
         if(busy || isFinishing() || isDestroyed())return;
         root.removeCallbacks(reconnect);
         busy=true;status(label);int check=++generation;
+        retryAccess.setVisibility(View.GONE);
+        connecting.setVisibility(View.VISIBLE);
+        if(pairing){
+            waiting=()->{
+                if(check==generation && busy)status("Esperando respuesta de la computadora… Comprueba que Tailscale esté conectado.");
+            };
+            root.postDelayed(waiting,4500);
+        }
         io.execute(()->{
             try{
                 JSONObject result=work.get();
-                runOnUiThread(()->{if(check==generation){busy=false;status("");success.accept(result);}});
-            }catch(Exception e){runOnUiThread(()->{if(check==generation){busy=false;if(e instanceof Host.Expired)expired();status(message(e));}});}
+                runOnUiThread(()->{if(check==generation){complete();status("");success.accept(result);}});
+            }catch(Exception e){runOnUiThread(()->{
+                if(check!=generation)return;
+                boolean checking=pairing;
+                complete();
+                if(checking)retryAccess.setVisibility(View.VISIBLE);
+                else if(e instanceof Host.Expired)expired();
+                status(message(e));
+            });}
         });
     }
 }

@@ -67,7 +67,7 @@ if [[ "$configuration" == "release" ]]; then
     fi
     rm -rf "$ld_probe_dir"
 fi
-cargo build -j 2 --manifest-path ../native/rdp/Cargo.toml --locked --release
+MACOSX_DEPLOYMENT_TARGET=13.0 cargo build -j 2 --manifest-path ../native/rdp/Cargo.toml --locked --release
 build_flags+=(-Xlinker "$PWD/../native/rdp/target/release/libkiwy_desktop.a")
 swift build --disable-keychain -c "$configuration" --arch "$arch" --product TailRemote "${build_flags[@]}"
 products=$(swift build --disable-keychain -c "$configuration" --arch "$arch" --show-bin-path)

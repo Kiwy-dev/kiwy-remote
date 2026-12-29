@@ -382,6 +382,7 @@ export function createTransferQueue(showTransferToast, commitDroppedFiles) {
       if (!next) break;
       const { job, item } = next;
       item.status = 'uploading';
+      showTransferToast('Enviando archivo…', { autoHideMs: 2500 });
       activeUploads++;
 
       let xhrRef = null;

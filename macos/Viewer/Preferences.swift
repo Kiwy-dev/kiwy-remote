@@ -1,6 +1,39 @@
 import SwiftUI
 import ServiceManagement
 
+@MainActor
+private struct UpdateCard: View {
+    @ObservedObject private var updates = KiwyUpdates.shared
+    var body: some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:12) {
+                RoleIcon(symbol:"arrow.triangle.2.circlepath")
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Actualizaciones").font(.headline).accessibilityAddTraits(.isHeader)
+                    Text("Kiwy Remote "+updates.installed+" · macOS").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if updates.checking { ProgressView().controlSize(.small).accessibilityLabel("Consultando GitHub") }
+                Button("Buscar actualizaciones") { updates.check() }
+                    .disabled(updates.checking)
+                    .accessibilityHint("Consulta las publicaciones de Kiwy Remote para Mac en GitHub.")
+            }
+            Guidance(text:updates.status)
+            if let release = updates.available {
+                Link(destination:release.page) {
+                    Label("Ver versión "+release.version+" en GitHub",systemImage:"arrow.up.right.square")
+                }.buttonStyle(KiwyAction())
+                    .accessibilityHint("Abre la publicación en tu navegador. La instalación es manual.")
+                DisclosureGroup("SHA-256 del DMG publicado") {
+                    Text(release.sha256).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+                        .fixedSize(horizontal:false,vertical:true)
+                }
+            }
+        }.card()
+    }
+}
+
+@MainActor
 struct Preferences: View {
     @ObservedObject var store:Directory
     let unlock:(Bool)throws->Void
@@ -18,6 +51,7 @@ struct Preferences: View {
 
     var body: some View {
         PageHeading("Ajustes","Personaliza el visor, los archivos recibidos y el acceso a esta Mac.")
+        UpdateCard()
         HStack(spacing:12) {
             RoleIcon(symbol:"folder")
             VStack(alignment:.leading,spacing:4) {

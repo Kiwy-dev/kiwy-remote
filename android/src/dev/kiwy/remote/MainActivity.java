@@ -130,7 +130,7 @@ public final class MainActivity extends Activity {
     }
     public void onCreate(Bundle saved){
         super.onCreate(saved);
-        DirectFile.coldStart(getCacheDir());
+        DirectFile.coldStart(getCacheDir());StreamDestination.coldStart(this);
         theme=new KiwyTheme(this);
         ink=theme.ink;accent=theme.accent;muted=theme.muted;secondary=theme.secondary;
         fontScale=getResources().getConfiguration().fontScale;
@@ -303,8 +303,12 @@ public final class MainActivity extends Activity {
         configuring=false;
         if(account!=null)previous=host;
         account=null;stars=false;layout(previous!=null?"Agregar equipo":"¿Cómo quieres conectarte?");
+        LinearLayout quick=card();gradient(quick);
+        TextView byCode=section("Por código",Color.WHITE);mark(byCode,"connect",theme.highlight);add(quick,byCode,0);
+        add(quick,text("Usa el número de 12 dígitos de un equipo o vuelve a llamar desde tus guardados. Cada llamada necesita aprobación.",15,0xffe2e3e6,false),6);
+        add(quick,hero("Por código","connect",()->startActivity(new Intent(this,DirectActivity.class).putExtra("quick",true))),12);
         LinearLayout direct=card();
-        TextView quick=section("Conexión directa",ink);mark(quick,"qr",accent);add(direct,quick,0);
+        TextView manualHeader=section("Conexión directa",ink);mark(manualHeader,"qr",accent);add(direct,manualHeader,0);
         add(direct,text("Intercambia dos códigos para enviar archivos o compartir pantalla sin VPN ni servidor de vinculación.",15,muted,false),6);
         Button manualPair=button("Directo · QR o código",true,()->startActivity(new Intent(this,DirectActivity.class)));
         mark(manualPair,"connect",theme.onAccent);add(direct,manualPair,10);
@@ -471,8 +475,10 @@ public final class MainActivity extends Activity {
         }
         body.removeView(heading);
         add(body,adaptive(heading,filters,10),0);
-        Button direct=button("Directo · QR o código",true,()->startActivity(new Intent(this,DirectActivity.class)));
-        mark(direct,"qr",theme.onAccent);add(body,direct,12);
+        Button quick=button("Por código",true,()->startActivity(new Intent(this,DirectActivity.class).putExtra("quick",true)));
+        mark(quick,"connect",theme.onAccent);add(body,quick,12);
+        Button direct=button("Directo · QR o código",false,()->startActivity(new Intent(this,DirectActivity.class)));
+        mark(direct,"qr",accent);add(body,direct,8);
         JSONArray devices=result.optJSONArray("devices");int count=0;
         Set<String> added=saved(result);
         if(devices!=null)for(int i=0;i<devices.length();i++){

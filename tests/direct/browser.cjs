@@ -26,7 +26,7 @@ async function good(browser){
   await pause(150);
   assert(!a.saw('ready') && !b.saw('ready'));
   await a.post('approve');
-  await Promise.all([a.wait('ready'),b.wait('ready')]);
+  for(const status of await Promise.all([a.wait('ready'),b.wait('ready')]))assert(status.expires===0 && status.v===2);
   await a.packet({t:'cancel',id:'f'.repeat(32)});
   assert((await b.read('cancel')).id==='f'.repeat(32));
   await a.post('end');

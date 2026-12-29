@@ -14,6 +14,7 @@
         <Button Name="Stop" Click="StopSession" Content="Terminar asistencia" Foreground="{DynamicResource DangerInk}" Background="{DynamicResource Danger}"/>
         <Button Name="Revoke" Content="Retirar control" Click="RevokeInput" Visibility="Collapsed"/>
         <Button Name="FocusVideo" Content="Ir a la pantalla" Click="EnterVideo" Visibility="Collapsed"/>
+        <Button Name="KeepPreview" Content="Guardar miniatura local" Click="PreviewClick" Visibility="Collapsed" AutomationProperties.HelpText="Guarda este fotograma en tu historial de Kiwy de esta PC."/>
       </WrapPanel>
     </StackPanel>
     <wv:WebView2 Name="Surface" Margin="0,8,0,0" AutomationProperties.Name="Asistencia de Kiwy Remote" AllowExternalDrop="False"/>

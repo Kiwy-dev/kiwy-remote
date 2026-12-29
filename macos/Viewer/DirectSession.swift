@@ -10,6 +10,7 @@ enum DirectRole:String,Identifiable {
     enum Phase {case entry,working,exchange,compare,ready}
     enum Screen {case idle,creating,sharing,offered,joining,watching}
     typealias Issue=DirectCode.Issue
+    @Published private(set) var recordID:UUID?
     @Published var role:DirectRole
     @Published var internet=true
     @Published var input=""
@@ -27,6 +28,8 @@ enum DirectRole:String,Identifiable {
     let files=DirectFiles()
     private var pendingSDP:String?
     private var link:DirectLink?
+    private let supportsStreaming:Bool
+    private let manualHistory:DirectHistory?
     private var negotiation:Task<Void,Never>?
     private var mediaTask:Task<Void,Never>?
     private var mediaTimeout:Task<Void,Never>?
@@ -34,7 +37,9 @@ enum DirectRole:String,Identifiable {
     var verifies:Bool {phase == .ready && link?.verified==true}
     var allowFiles:Bool {verifies && !requested && !control && screen != .creating && screen != .offered && screen != .joining}
     var creating:Bool {role == .create}
-    init(_ role:DirectRole){self.role=role}
+    init(_ role:DirectRole,supportsStreaming:Bool=true,manualHistory:DirectHistory?=nil){
+        self.role=role;self.supportsStreaming=supportsStreaming;self.manualHistory=manualHistory
+    }
     func begin(){
         guard phase == .entry else{return}
         let value=input
@@ -42,7 +47,7 @@ enum DirectRole:String,Identifiable {
             do {_=try DirectCode.parse(value)}
             catch {notice=error.localizedDescription;return}
         }
-        let link=DirectLink(creator:creating,internet:internet)
+        let link=DirectLink(creator:creating,internet:internet,supportsStreaming:supportsStreaming)
         self.link=link
         files.bind(link)
         link.onOpen={ [weak self,weak link] check in
@@ -53,7 +58,8 @@ enum DirectRole:String,Identifiable {
         }
         link.onVerified={ [weak self,weak link] in
             guard let self,let link,self.link===link else{return}
-            self.phase = .ready;self.expiry=Date().addingTimeInterval(1800)
+            self.recordID=self.manualHistory?.record()
+            self.phase = .ready;self.expiry=nil
             self.check="";self.notice=""
             self.event?("verified")
         }
@@ -116,7 +122,7 @@ enum DirectRole:String,Identifiable {
                     self.screen = .sharing;self.mediaTimeout?.cancel();self.event?("sharing")
                 } catch {if self.link===link {self.stop("No se pudo conectar la pantalla.")}}
             }
-        case "file","accept","chunk","ack","saved","cancel": files.receive(packet,allowRequest:allowFiles)
+        case "file","accept","chunk","ack","digest","saved","cancel": files.receive(packet,allowRequest:allowFiles)
         default:stop(Issue.channel.localizedDescription)
         }
     }
@@ -178,7 +184,7 @@ enum DirectRole:String,Identifiable {
         requested=false;control=false;media.revokeControl()
     }
     func stop(_ reason:String=""){
-        let old=link;link=nil
+        let old=link;link=nil;recordID=nil
         negotiation?.cancel();negotiation=nil
         mediaTimeout?.cancel();mediaTimeout=nil
         mediaTask?.cancel();mediaTask=nil

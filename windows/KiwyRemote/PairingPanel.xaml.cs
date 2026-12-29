@@ -79,7 +79,7 @@ public partial class PairingPanel : UserControl
             if(client!=active)return;
             string platform=room.Platform switch{"android"=>"Android","macos"=>"macOS","windows"=>"Windows",_=>"Otro equipo"};
             string peer=string.IsNullOrEmpty(room.Peer)?"":$"{room.Peer} ({platform}) · ";
-            Details.Text=$"{peer}{active.Origin.Authority} · Vence {DateTimeOffset.FromUnixTimeSeconds(room.Expires).ToLocalTime():g}";
+            Details.Text=room.Status=="ready"?$"{peer}{active.Origin.Authority} · Sesión activa":$"{peer}{active.Origin.Authority} · Vence {DateTimeOffset.FromUnixTimeSeconds(room.Expires).ToLocalTime():g}";
             if(comparison!=null && (room.Check!=comparison || room.Peer!=verifiedPeer ||
                 room.Platform!=verifiedPlatform || verifiedControl!=room.Control))throw new InvalidOperationException();
             if(room.Status!="waiting"){

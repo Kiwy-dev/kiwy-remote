@@ -86,3 +86,14 @@ test('all nine platform pairs support opt-in signaling, with teardown on either 
     await post('close',{},a.token);await post('state',{},b.token,401);
   }
 });
+test('verified peers can keep a session for days without input, a single peer cannot',async t=>{
+  const {post,create,join,tick}=await setup(t);
+  const a=await create(), b=await join(a.code);
+  for(const {token} of [a,b]) await post('approve',{},token);
+  for(let i=0;i<150;i++){
+    tick(1200);
+    for(const {token} of [a,b]) assert.equal((await post('state',{},token)).status,'ready');
+  }
+  tick(1000);await post('state',{},a.token);
+  tick(801);await post('state',{},a.token,401);
+});

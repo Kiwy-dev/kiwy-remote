@@ -67,6 +67,9 @@
         </Style>
       </TabControl.Resources>
 
+      <TabItem Name="QuickTab" Header="Por código" AutomationProperties.Name="Por código de dispositivo e historial">
+        <ui:QuickPanel x:Name="Quick"/>
+      </TabItem>
       <TabItem Name="DirectTab" Header="Directo" AutomationProperties.Name="Directo, sin VPN ni servidor de vinculación">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
           <Border Background="{DynamicResource Panel}" CornerRadius="16" Padding="22,18" Margin="0,0,0,12">
@@ -89,10 +92,10 @@
               <TextBlock Text="Cómo conectar dos equipos" Style="{StaticResource Section}"/>
               <TextBlock Text="1. En el equipo que podría compartir pantalla, crea una invitación y envía el código completo por un canal privado. También puedes mostrar el QR."/>
               <TextBlock Margin="0,9,0,0" Text="2. En el otro dispositivo, abre Directo, introduce la invitación y devuelve la respuesta. Pégala en el primer equipo antes de cinco minutos."/>
-              <TextBlock Margin="0,9,0,0" Text="3. Comparen los cinco grupos por llamada o en persona. Solo si son idénticos, confirmen en los dos equipos. La sesión dura hasta 30 minutos."/>
+              <TextBlock Margin="0,9,0,0" Text="3. Comparen los cinco grupos por llamada o en persona. Solo si son idénticos, confirmen en los dos equipos. La sesión sigue activa hasta que alguien termine o se pierda el enlace."/>
               <Expander Header="Qué permisos voy a dar">
                 <StackPanel>
-                  <TextBlock Style="{StaticResource Step}" Text="Archivos · Elige uno por vez, de hasta 25 MiB. Quien recibe decide si lo acepta y dónde guardarlo. El archivo no se abre automáticamente."/>
+                  <TextBlock Style="{StaticResource Step}" Text="Archivos · Elige uno por vez, de hasta 300 GB entre versiones compatibles. Con versiones anteriores, hasta 25 MiB. Quien recibe decide si lo acepta y dónde guardarlo. El archivo no se abre automáticamente."/>
                   <TextBlock Style="{StaticResource Step}" Text="Pantalla · Quien creó la invitación elige compartir. En Windows selecciona una ventana para mostrar solo esa aplicación."/>
                   <TextBlock Style="{StaticResource Step}" Text="Control · En una PC con un solo monitor, elige la pantalla completa y confirma el permiso adicional. Pulsa Ctrl + Alt + F8 para terminar o Retirar control para seguir en solo vista."/>
                 </StackPanel>

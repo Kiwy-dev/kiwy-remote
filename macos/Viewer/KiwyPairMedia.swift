@@ -227,6 +227,13 @@ final class KiwyPairMedia {
             hostInput.receive(data)
         }
     }
+    func viewedThumbnail(_ completion:@escaping @MainActor(Data?)->Void){
+        guard !sending,let surface,peer != nil else{completion(nil);return}
+        let stamp=ticket
+        surface.thumbnail { [weak self] bytes in
+            if self?.ticket==stamp {completion(bytes)}
+        }
+    }
     func revokeControl() {
         let notify=pendingControl || authorized
         pendingControl=false;authorized=false

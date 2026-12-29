@@ -1,0 +1,104 @@
+package dev.kiwy.remote;
+
+import android.content.*;
+import android.graphics.Bitmap;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyProperties;
+import android.util.AtomicFile;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.security.*;
+import javax.crypto.*;
+import javax.crypto.spec.GCMParameterSpec;
+import java.util.*;
+import org.json.*;
+import static dev.kiwy.remote.PairAPI.json;
+
+/** The service identity lives separately from the non-secret, local address book. */
+final class QuickStore {
+    private final Context app;
+    final SharedPreferences prefs;
+    private final String prefix;
+    private final String scope;
+    QuickStore(Context context,String origin){
+        app=context.getApplicationContext();
+        prefs=app.getSharedPreferences("quick",Context.MODE_PRIVATE);
+        scope=DirectCode.hash(origin);prefix="peer/"+scope+"/";
+    }
+    // Called on the socket thread only. A lost keystore key must never silently change the device number.
+    synchronized String secret()throws GeneralSecurityException,IOException{
+        String alias="kiwy.quick."+scope;
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        String value=prefs.getString("device/"+scope,null);
+        SecretKey key=(SecretKey)ks.getKey(alias,null);
+        if(key==null){
+            if(value!=null)throw new GeneralSecurityException();
+            KeyGenerator gen=KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore");
+            gen.init(new KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT|KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256).build());
+            key=gen.generateKey();
+        }
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        if(value==null){
+            byte[] bytes=new byte[32];new SecureRandom().nextBytes(bytes);
+            cipher.init(Cipher.ENCRYPT_MODE,key);
+            cipher.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+            String record=Base64.getEncoder().encodeToString(cipher.getIV())+"."+Base64.getEncoder().encodeToString(cipher.doFinal(bytes));
+            if(!prefs.edit().putString("device/"+scope,record).commit())throw new IOException();
+            return DirectCode.hex(bytes);
+        }
+        String[] fields=value.split("\\.",-1);
+        if(fields.length!=2)throw new GeneralSecurityException();
+        cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,Base64.getDecoder().decode(fields[0])));
+        cipher.updateAAD(scope.getBytes(StandardCharsets.UTF_8));
+        byte[] bytes=cipher.doFinal(Base64.getDecoder().decode(fields[1]));
+        if(bytes.length!=32)throw new GeneralSecurityException();
+        return DirectCode.hex(bytes);
+    }
+    QuickProfile find(String id){
+        String entry=prefs.getString(prefix+id,null);
+        if(entry==null)return null;
+        try{
+            JSONObject o=new JSONObject(entry);
+            QuickProfile p=new QuickProfile(id,o.getString("tag"),o.getString("name"),o.getString("platform"));
+            p.alias=o.optString("alias");p.saved=o.optBoolean("saved");p.time=o.optLong("time");
+            return p;
+        }catch(Exception unreadable){throw new IllegalStateException("No se pudo verificar la identidad guardada.");}
+    }
+    void check(QuickProfile peer){
+        QuickProfile old=find(peer.id);
+        if(old==null)return;
+        if(!peer.tag.equals(old.tag))throw new IllegalStateException("Cambió la identidad del número. Verifica con su dueño antes de olvidar el registro anterior.");
+        peer.alias=old.alias;peer.saved=old.saved;
+    }
+    void remember(QuickProfile peer){
+        prefs.edit().putString(prefix+peer.id,json("tag",peer.tag,"platform",peer.platform,"name",peer.name,
+            "alias",peer.alias,"saved",peer.saved,"time",peer.time).toString()).apply();
+    }
+    List<QuickProfile> list(){
+        List<QuickProfile> result=new ArrayList<>();
+        for(String key:prefs.getAll().keySet())if(key.startsWith(prefix)){
+            try{result.add(find(key.substring(prefix.length())));}catch(IllegalStateException ignored){}
+        }
+        result.sort((a,b)->a.saved!=b.saved?(a.saved?-1:1):Long.compare(b.time,a.time));return result;
+    }
+    File image(QuickProfile p){return new File(app.getNoBackupFilesDir(),"peer-"+scope+"-"+p.tag+".jpg");}
+    void forget(QuickProfile p){prefs.edit().remove(prefix+p.id).apply();new AtomicFile(image(p)).delete();}
+    void clear(){
+        SharedPreferences.Editor editor=prefs.edit();
+        for(String key:prefs.getAll().keySet())if(key.startsWith(prefix))editor.remove(key);
+        editor.apply();
+        File[] files=app.getNoBackupFilesDir().listFiles((d,n)->n.startsWith("peer-"+scope+"-"));
+        if(files!=null)for(File f:files)f.delete();
+    }
+    void thumbnail(QuickProfile peer,Bitmap frame)throws IOException{
+        QuickProfile recorded=find(peer.id);
+        if(recorded==null || !recorded.saved || !recorded.tag.equals(peer.tag))throw new IOException();
+        AtomicFile photo=new AtomicFile(image(peer));FileOutputStream file=photo.startWrite();
+        try{
+            if(!frame.compress(Bitmap.CompressFormat.JPEG,75,file))throw new IOException();
+            photo.finishWrite(file);
+        }catch(IOException|RuntimeException e){photo.failWrite(file);throw e;}
+    }
+}

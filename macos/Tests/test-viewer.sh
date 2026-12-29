@@ -14,6 +14,6 @@ swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" Viewe
 swiftc "${flags[@]}" Viewer/ReceiveFolders.swift Tests/ReceiveFoldersChecks.swift -o "$build/folders"
 "$build/folders"
 swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" \
-  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectQR}.swift \
+  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR}.swift \
   Tests/{SyntheticMedia,DirectChecks}.swift -o "$build/direct"
 "$build/direct"

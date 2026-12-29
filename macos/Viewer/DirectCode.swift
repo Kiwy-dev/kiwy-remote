@@ -6,7 +6,7 @@ import Compression
 /// candidates, so keep them only in the current session and out of logs.
 struct DirectCode {
     enum Issue: LocalizedError {
-        case invalid, expired, wrongInvitation, noRoute, channel, disconnected, timeout, badFile, write, checksum, transfer
+        case invalid, expired, wrongInvitation, noRoute, channel, disconnected, timeout, badFile, write, checksum, transfer, legacy, full, changed
         var errorDescription:String? {
             switch self {
             case .invalid: return "Código Directo no válido. Pega el código completo o importa el QR original."
@@ -16,7 +16,10 @@ struct DirectCode {
             case .channel: return "El otro equipo envió datos incompatibles. Se cerró la sesión."
             case .disconnected: return "Se perdió la conexión. Se cerraron la pantalla, el control y las transferencias."
             case .timeout: return "Terminó el tiempo de la sesión. Para volver a conectar crea otra invitación."
-            case .badFile: return "Elige un archivo normal de hasta 25 MB, con contenido y un nombre sencillo."
+            case .full: return "No hay suficiente espacio en la carpeta de destino."
+            case .changed: return "El archivo original cambió. Vuelve a enviarlo."
+            case .legacy: return "Esta versión del otro equipo admite archivos de hasta 25 MiB."
+            case .badFile: return "Elige un archivo normal de hasta 300 GB, con contenido y un nombre sencillo."
             case .write: return "No se pudo guardar. Elige un nombre nuevo y una carpeta donde puedas escribir."
             case .checksum: return "El archivo no coincide con el original. Se descartó la transferencia."
             case .transfer: return "Se canceló la transferencia."
@@ -110,4 +113,5 @@ struct DirectPacket:Codable {
     var sdp:String?=nil
     var control:Bool?=nil
     var platform:String?=nil
+    var v:Int?=nil
 }

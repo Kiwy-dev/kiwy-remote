@@ -157,7 +157,7 @@ public final class PairingActivity extends Activity {
             String other=s.optString("peer"),digits=s.optString("check"),phase=s.optString("status");
             if(send)confirmed=true;
             if(!digits.matches("[0-9]{6}") || other.isEmpty() || other.length()>64 || other.matches("(?s).*[\\p{Cc}\\p{Cf}].*") ||
-               !(phase.equals("verify") || phase.equals("ready")) || s.optLong("expires")<=System.currentTimeMillis()/1000 ||
+               !(phase.equals("verify") || phase.equals("ready")) || (!phase.equals("ready") && s.optLong("expires")<=System.currentTimeMillis()/1000) ||
                (check!=null && (!check.equals(digits) || !peer.equals(other) || !platform.equals(s.optString("peerPlatform"))))){
                 stop("La sesión venció o cambió de equipo. Vuelve a vincularlo.");return;
             }

@@ -65,8 +65,10 @@
             </WrapPanel>
           </StackPanel>
           <StackPanel Name="Actions" Visibility="Collapsed">
+            <TextBlock Name="PeerLabel" Text="" FontWeight="SemiBold" Margin="0,0,0,5" Visibility="Collapsed"/>
+            <Button Name="Remember" Content="Guardar este equipo" Click="RememberClick" HorizontalAlignment="Left" Visibility="Collapsed"/>
             <TextBlock Text="Archivos cifrados" Style="{StaticResource Heading}"/>
-            <TextBlock Text="Hasta 25 MiB por archivo. La otra persona debe aceptar cada envío y elegir dónde guardarlo."/>
+            <TextBlock Name="FileHelp" Text="La otra persona debe aceptar cada envío y elegir dónde guardarlo."/>
             <Button Name="SendFile" Click="SendClick" Content="Elegir y enviar archivo" HorizontalAlignment="Left" Style="{StaticResource PrimaryAction}"/>
             <StackPanel Name="Transfer" Visibility="Collapsed" Margin="0,8,0,0">
               <TextBlock Name="Filename" FontWeight="SemiBold"/>

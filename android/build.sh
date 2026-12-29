@@ -22,17 +22,29 @@ if ! test -s zxing.jar; then
  curl --retry 2 -fsSL https://repo.maven.apache.org/maven2/com/google/zxing/core/3.5.3/core-3.5.3.jar -o zxing.jar
 fi
 echo '8d8064c1636fdaef7189dd9055c7d59950a8940a12f2293956446ec3c109fd82  zxing.jar' | shasum -a 256 -c -
-cp ../ZXing-LICENSE.txt assets/
+cp ../ZXing-LICENSE.txt ../Java-WebSocket-LICENSE.txt ../SLF4J-LICENSE.txt assets/
+fetch_jar(){
+ local name=$1 path=$2 digest=$3
+ if ! test -s "$name"; then curl --retry 2 -fsSL "https://repo.maven.apache.org/maven2/$path" -o "$name"; fi
+ echo "$digest  $name" | shasum -a 256 -c -
+}
+fetch_jar Java-WebSocket-1.6.1.jar org/java-websocket/Java-WebSocket/1.6.1/Java-WebSocket-1.6.1.jar 4ad9ff6bb4d6910488a71b08d2a02545852ac327c37a38844f525f9e0332b6d5
+fetch_jar slf4j-api-2.0.20.jar org/slf4j/slf4j-api/2.0.20/slf4j-api-2.0.20.jar 7e1446499b359675d8aabe6af2de86b85e72ae8a2a932c0b40d0e5ba57097439
+fetch_jar slf4j-nop-2.0.20.jar org/slf4j/slf4j-nop/2.0.20/slf4j-nop-2.0.20.jar 6522080396fb339e99bae40d329a06d18d3190dc864020ac4ca943519d0fd85b
+extra=(Java-WebSocket-1.6.1.jar slf4j-api-2.0.20.jar slf4j-nop-2.0.20.jar)
+mkdir -p META-INF/services
+unzip -p slf4j-nop-2.0.20.jar META-INF/services/org.slf4j.spi.SLF4JServiceProvider > META-INF/services/org.slf4j.spi.SLF4JServiceProvider
 unzip -oq rtc.aar classes.jar
 unzip -p rtc.aar jni/arm64-v8a/libjingle_peerconnection_so.so >lib/arm64-v8a/libjingle_peerconnection_so.so
 rm -rf classes dex
 mkdir classes dex
-javac -encoding UTF-8 --release 11 -classpath "$platform:classes.jar:zxing.jar" -d classes ../src/dev/kiwy/remote/*.java
+javac -encoding UTF-8 --release 11 -classpath "$platform:classes.jar:zxing.jar:Java-WebSocket-1.6.1.jar:slf4j-api-2.0.20.jar" -d classes ../src/dev/kiwy/remote/*.java
 jar cf app.jar -C classes .
-d8 --min-api 28 --lib "$platform" --output dex app.jar classes.jar zxing.jar
+d8 --min-api 28 --lib "$platform" --output dex app.jar classes.jar zxing.jar "${extra[@]}"
 aapt2 compile --dir ../res -o res.zip
 aapt2 compile --dir resources -o icon.zip
 aapt2 link -o unsigned.apk -I "$platform" --manifest ../AndroidManifest.xml -A assets res.zip icon.zip
+zip -q unsigned.apk META-INF/services/org.slf4j.spi.SLF4JServiceProvider
 zip -q -0 unsigned.apk lib/arm64-v8a/*.so
 (cd dex && zip -q ../unsigned.apk classes*.dex)
 zipalign -P 16 -f 4 unsigned.apk aligned.apk

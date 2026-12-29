@@ -13,7 +13,7 @@ struct DirectView:View {
     @StateObject private var options=Options()
 
     @MainActor init(role:DirectRole,permission:@escaping(String)->Void) {
-        _model=StateObject(wrappedValue:DirectSession(role))
+        _model=StateObject(wrappedValue:DirectSession(role,manualHistory:.shared))
         self.permission=permission
     }
     private func end(){model.stop();dismiss()}
@@ -93,7 +93,7 @@ struct DirectView:View {
                     case .exchange:exchange
                     case .compare:comparison
                     case .ready:
-                        DirectReady(model:model,files:model.files,permission:permission,showShare:$options.showShare)
+                        DirectReady(model:model,files:model.files,permission:permission,showShare:$options.showShare,history:.shared,recordID:model.recordID)
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(22)
             }.id(model.phase)
@@ -148,7 +148,7 @@ struct DirectView:View {
                 Button(model.creating ? "Generar invitación":"Generar respuesta"){model.begin()}
                     .buttonStyle(KiwyAction()).disabled(options.reading || (!model.creating && model.input.isEmpty))
                 Spacer()
-                Text("Código de 5 min  ·  Sesión de 30 min").font(.callout).foregroundStyle(.secondary)
+                Text("Código válido por 5 minutos").font(.callout).foregroundStyle(.secondary)
             }
         }
     }
@@ -218,11 +218,27 @@ private struct DirectCanvas:NSViewRepresentable {
     func updateNSView(_ view:NSView,context:Context){}
 }
 
-private struct DirectReady:View {
+struct DirectReady:View {
     @ObservedObject var model:DirectSession
     @ObservedObject var files:DirectFiles
     let permission:(String)->Void
     @Binding var showShare:Bool
+    @ObservedObject var history:DirectHistory
+    let recordID:UUID?
+    private func savePreview(_ id:UUID){
+        guard model.verifies,model.screen == .watching else{return}
+        let alert=NSAlert()
+        alert.messageText="¿Guardar una miniatura en esta Mac?"
+        alert.informativeText="Se guardará una imagen pequeña del próximo cuadro de la pantalla remota. Podría incluir datos privados. Puedes eliminarla desde Equipos guardados."
+        alert.addButton(withTitle:"Cancelar");alert.addButton(withTitle:"Guardar miniatura")
+        guard alert.runModal() == .alertSecondButtonReturn,model.verifies,model.screen == .watching else{return}
+        model.media.viewedThumbnail { data in
+            guard model.verifies,model.screen == .watching else{return}
+            guard let data else{model.notice="Espera a que la imagen esté visible e inténtalo de nuevo.";return}
+            history.preview(id,data)
+            model.notice=history.error.isEmpty ? "Miniatura guardada en esta Mac.":history.error
+        }
+    }
     private final class Permissions:ObservableObject {
         @Published var screenOK=false
         @Published var accessOK=false
@@ -235,7 +251,7 @@ private struct DirectReady:View {
         let panel=NSOpenPanel()
         panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
         panel.title="Enviar un archivo al equipo verificado"
-        panel.message="Se enviarán el nombre, tamaño y huella del archivo. El contenido se envía después de que la otra persona lo acepte."
+        panel.message="La otra persona verá el nombre y tamaño. El contenido solo se enviará cuando lo acepte y Kiwy comprobará su integridad antes de guardarlo."
         panel.prompt="Proponer envío"
         guard panel.runModal() == .OK,let url=panel.url,model.allowFiles else{return}
         files.choose(url)
@@ -254,6 +270,16 @@ private struct DirectReady:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:15) {
+            if let item=history.entries.first(where:{$0.id==recordID}) {
+                HStack {
+                    Button {history.setSaved(item.id,!item.saved)} label:{
+                        Label(item.saved ? "Guardado":(item.number==nil ? "Guardar en historial":"Guardar equipo"),systemImage:item.saved ? "star.fill":"star")
+                    }
+                    if item.saved,model.screen == .watching {Button("Guardar miniatura…"){savePreview(item.id)}}
+                    Spacer()
+                    if item.number==nil {Text("Código de un solo uso").font(.callout).foregroundStyle(.secondary)}
+                }
+            }
             screen
             if model.allowFiles || files.busy || files.lastSaved != nil {transfers}
             else if model.control || model.requested {
@@ -352,7 +378,7 @@ private struct DirectReady:View {
                 RoleIcon(symbol:"doc.on.doc")
                 VStack(alignment:.leading,spacing:4) {
                     SectionCaption("Archivos cifrados")
-                    Guidance(text:"Hasta 25 MB por archivo. Quien recibe elige dónde guardarlo.")
+                    Guidance(text:(files.streaming ? "Hasta 300 GB por archivo.":"El otro equipo admite hasta 25 MiB.")+" Quien recibe elige dónde guardarlo.")
                 }
                 Spacer()
                 Button(files.preparing ? "Preparando…":"Enviar archivo…",action:send)

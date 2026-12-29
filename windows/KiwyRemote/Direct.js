@@ -14,8 +14,11 @@
   let localIPv4;
   let pc,channel,invite,reply,expires=0,check,started=false,host=false,answering=false;
   let ended=false,opened=false,mine=false,theirs=false,ready=false,deadline=0;
+  let v2=false;
   const timer=setInterval(()=>{if(expires && expired())end('expired');},500);
-  const expired=()=>now()>=expires || performance.now()>=deadline;
+  // Only invitations expire. Consent remains revocable and disconnect ends the session.
+  const expired=()=>!ready && (now()>=expires || performance.now()>=deadline);
+  function filePolicy(packet){if(packet.t==='digest')ensure(v2);}
   function setExpiry(t) {
     const left=t-now();
     ensure(Number.isSafeInteger(t) && left>0 && left<=360);
@@ -86,6 +89,7 @@
     notify('code',{code,expires});
   }
   function transmit(packet) {
+    filePolicy(packet);
     const json=JSON.stringify(packet);
     ensure(!expired() && !ended && channel?.readyState==='open' && channel.bufferedAmount<=1048576 &&
       json.length<=65536 && utf8.encode(json).length<=65536);
@@ -94,8 +98,8 @@
   function tryReady() {
     if(!opened || !mine || !theirs || ready)return;
     ensure(!ended && !expired());
-    ready=true;expires=now()+1800;deadline=performance.now()+1800000;
-    state('Conexión directa cifrada');notify('ready',{expires});
+    ready=true;expires=0;deadline=0;clearInterval(timer);
+    state('Conexión directa cifrada');notify('ready',{expires,v:v2?2:1});
   }
   function bind(dc) {
     if(ended || channel || dc.label!==label || !dc.ordered || dc.maxRetransmits!=null ||
@@ -119,10 +123,10 @@
         const packet=JSON.parse(event.data);
         ensure(packet && typeof packet.t==='string');
         if(packet.t==='ok'){
-          ensure(!theirs);theirs=true;tryReady();return;
+          ensure(!theirs && (packet.v===undefined || packet.v===2));v2=packet.v===2;theirs=true;tryReady();return;
         }
-        ensure(ready && ['file','accept','cancel','chunk','ack','saved',host?'answer':'offer'].includes(packet.t));
-        notify('packet',{packet});
+        ensure(ready && ['file','accept','cancel','chunk','ack','digest','saved',host?'answer':'offer'].includes(packet.t));
+        filePolicy(packet);notify('packet',{packet});
       }catch{end('invalid');}
     };
   }
@@ -161,9 +165,9 @@
         }
         case 'approve':
           ensure(opened && !mine && !expired());
-          transmit({t:'ok'});mine=true;tryReady();break;
+          transmit({t:'ok',v:2});mine=true;tryReady();break;
         case 'send':
-          ensure(ready && ['file','accept','cancel','chunk','ack','saved',host?'offer':'answer'].includes(data.packet?.t));
+          ensure(ready && ['file','accept','cancel','chunk','ack','digest','saved',host?'offer':'answer'].includes(data.packet?.t));
           transmit(data.packet);break;
         case 'end':end('closed');break;
         default:throw Error();

@@ -7,6 +7,8 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../KiwyRemote/QuickClient.cs" Link="QuickClient.cs"/>
+    <Compile Include="../KiwyRemote/RecentDevices.cs" Link="RecentDevices.cs"/>
     <Compile Include="../KiwyRemote/AddressPolicy.cs" Link="AddressPolicy.cs"/>
     <Compile Include="../KiwyRemote/Grant.cs" Link="Grant.cs"/>
     <Compile Include="../KiwyRemote/Recovery.cs" Link="Recovery.cs"/>

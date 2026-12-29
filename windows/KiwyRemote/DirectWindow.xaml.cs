@@ -18,6 +18,11 @@ internal partial class DirectWindow : Window
     readonly CancellationTokenSource lifetime=new();
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(500)};
     readonly DirectFiles files;
+    readonly QuickCall? quick;
+    RecentDevice? history;
+    string FileLimit=>files.Version2?"300 GB":"25 MiB";
+    long lastRender;
+    string lastNotice="";
     bool initialized,loaded,submitted,opened,approved,ready,ended,selecting;
     long expires,deadline;
     string? code;
@@ -28,7 +33,8 @@ internal partial class DirectWindow : Window
     bool Locked=>!ready || ended || selecting || (host && screen!=null);
     bool Expired=>expires!=0 && (Now>=expires || Environment.TickCount64>=deadline);
 
-    public DirectWindow(bool host,bool internet,string? localIPv4){
+    public DirectWindow(bool host,bool internet,string? localIPv4,QuickCall? quick=null){
+        this.quick=quick;
         this.localIPv4=localIPv4;
         InitializeComponent();
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
@@ -36,6 +42,14 @@ internal partial class DirectWindow : Window
         this.host=host;
         ice=internet?[new PairingClient.Ice("stun:stun.cloudflare.com:3478")]:[];
         files=new DirectFiles(Send);
+        if(quick!=null){
+            if(quick.Host!=host || quick.Closed)throw new InvalidOperationException();
+            quick.Changed+=QuickChanged;
+            Title="Kiwy Remote · Por código";
+            PeerLabel.Text=quick.Peer.Description;
+            PeerLabel.Visibility=Visibility.Visible;
+            Feedback.Text="Conectando con "+quick.Peer.Description+"…";
+        }
         MainWindow.EnableAnnouncements(Feedback);
         MainWindow.EnableAnnouncements(FileState);
         EntryHeading.Text=host?"2. Introduce la respuesta":"1. Introduce la invitación";
@@ -60,10 +74,37 @@ internal partial class DirectWindow : Window
         timer.Tick+=(_,_)=>Tick();
         timer.Start();
     }
+    void QuickChanged(){
+        if(ended || quick==null)return;
+        if(quick.Closed){Finish("La llamada terminó antes de conectar.");return;}
+        if(!initialized || submitted || quick.Take() is not {} code)return;
+        submitted=true;
+        try{
+            if(host)Post(new{type="answer",code});
+            else Begin(code);
+        }catch(Exception){Finish("No se pudo intercambiar la invitación.");}
+    }
+    void RememberClick(object sender,RoutedEventArgs e){
+        if(quick==null || !ready || Locked || history==null)return;
+        try{
+            DeviceStore.Change(history.Id,d=>d with{Favorite=true});
+            history=history with{Favorite=true};
+            if(screen!=null)screen.HistoryId=history.Id;
+            Remember.Visibility=Visibility.Collapsed;
+            Feedback.Text="Equipo guardado. Podrás volver a llamarlo desde Por código.";
+        }catch(Exception){Feedback.Text="No se pudo guardar. Revisa el límite de 30 equipos.";}
+    }
+    void RegisterDevice(){
+        try{
+            history=DeviceStore.Add(host,quick);
+            if(quick!=null && !history.Favorite)Remember.Visibility=Visibility.Visible;
+        }catch(Exception){Feedback.Text="Sesión verificada. No se pudo guardar el historial local.";}
+    }
     void StopClick(object sender,RoutedEventArgs e)=>Close();
     void Finish(string result){
         if(ended)return;
         ended=true;ready=false;timer.Stop();lifetime.Cancel();files.Dispose();
+        if(quick!=null){quick.Changed-=QuickChanged;quick.Cancel();}
         var window=screen;screen=null;
         if(window?.IsVisible==true)window.Close();
         if(initialized)try{Post(new{type="end"});}catch(Exception){}
@@ -75,9 +116,14 @@ internal partial class DirectWindow : Window
         lifetime.Dispose();
     }
     void Tick(){
-        if(ended || expires==0)return;
+        if(ended)return;
+        if(ready && files.Stalled){
+            try{files.Cancel("Transferencia detenida tras dos minutos sin avances.");RenderFile();}
+            catch(Exception){Finish("La conexión se interrumpió.");}
+        }
+        if(expires==0)return;
         if(Expired){
-            Finish(ready?"Terminó el límite de 30 minutos.":"La invitación venció. Crea otra para volver a intentarlo.");
+            Finish("La invitación venció. Crea otra para volver a intentarlo.");
             return;
         }
         long left=Math.Min(expires-Now,(deadline-Environment.TickCount64+999)/1000);
@@ -220,6 +266,7 @@ internal partial class DirectWindow : Window
                 case "loaded" when !initialized:
                     initialized=true;
                     if(host)Begin();
+                    else if(quick!=null)QuickChanged();
                     else{
                         Entry.Visibility=Visibility.Visible;Code.Focus();
                         Feedback.Text="Pega la invitación que recibiste por un canal privado.";
@@ -227,23 +274,34 @@ internal partial class DirectWindow : Window
                     break;
                 case "code" when initialized && expires==0:
                     SetExpiry(msg.GetProperty("expires").GetInt64(),360);
-                    PresentCode(msg.GetProperty("code").GetString()!);break;
+                    string localCode=msg.GetProperty("code").GetString()!;
+                    if(quick!=null)await quick.Local(localCode);else PresentCode(localCode);
+                    break;
                 case "open" when submitted && !opened:
                     string value=msg.GetProperty("check").GetString()!;
                     if(value.Length!=20 || !value.All(char.IsAsciiHexDigitUpper))throw new InvalidDataException();
-                    opened=true;ResetCodes();Compare.Visibility=Visibility.Visible;
+                    opened=true;ResetCodes();
+                    if(quick!=null){
+                        quick.Established();approved=true;Post(new{type="approve"});
+                        Feedback.Text="Esperando al equipo que aceptó la llamada.";
+                        break;
+                    }
+                    Compare.Visibility=Visibility.Visible;
                     Check.Text=string.Join(" ",value.Chunk(4).Select(group=>new string(group)));
                     Feedback.Text="Aún no hay acceso. Comparen los códigos por otro medio.";
                     Stop.Focus();break;
                 case "ready" when approved && !ready:
-                    ready=true;SetExpiry(msg.GetProperty("expires").GetInt64(),1800);
+                    ready=true;expires=deadline=0;TimeLeft.Text="Sesión activa · Sin límite de tiempo";
+                    files.Version2=msg.GetProperty("v").GetInt32()==2;
+                    FileHelp.Text="Hasta "+FileLimit+" por archivo. La otra persona debe aceptar y elegir un destino.";
                     Compare.Visibility=Visibility.Collapsed;Actions.Visibility=Visibility.Visible;
                     Feedback.Text="Ambos confirmaron. La pantalla sigue privada.";
+                    RegisterDevice();
                     RenderFile();SendFile.Focus();break;
                 case "packet" when ready:
                     var packet=msg.GetProperty("packet");
                     if(packet.GetProperty("t").GetString() is "offer" or "answer")MediaPacket(packet);
-                    else{await files.ReceiveAsync(packet,Locked);RenderFile();}
+                    else{await files.ReceiveAsync(packet,Locked || screen!=null);RenderFile();}
                     break;
                 case "end":
                     Finish(msg.TryGetProperty("reason",out var reason)?reason.GetString() switch{
@@ -259,27 +317,31 @@ internal partial class DirectWindow : Window
 
     void RenderFile(){
         if(ended)return;
-        SendFile.IsEnabled=!Locked && !files.Busy;
+        if(files.ActiveId!=null && files.Progress<100 && lastNotice==files.Notice && Environment.TickCount64-lastRender<125)return;
+        lastNotice=files.Notice;lastRender=Environment.TickCount64;
+        Remember.IsEnabled=!Locked;
+        SendFile.IsEnabled=!Locked && !files.Busy && screen==null;
+        View.IsEnabled=!Locked && !files.Busy;
         Share.IsEnabled=!Locked && !files.Busy;
         Save.Visibility=files.Pending?Visibility.Visible:Visibility.Collapsed;
         Save.IsEnabled=!Locked;
         Reject.Content=files.Pending?"Rechazar":"Cancelar envío o recepción";
         Transfer.Visibility=files.Busy?Visibility.Visible:Visibility.Collapsed;
-        Filename.Text=files.Current is {} f?$"{f.Name} · {f.Size:N0} bytes":"Preparando…";
+        Filename.Text=files.Current is {} f?$"{f.Name} · {files.Completed:N0} de {f.Size:N0} bytes · {files.Progress}%":"Preparando…";
         Progress.Value=files.Progress;
-        FileState.Text=host && screen!=null?"Para proteger tus archivos, el envío y la recepción están bloqueados mientras compartes.":files.Notice;
+        FileState.Text=screen!=null?"Para proteger tus archivos, el envío y la recepción están bloqueados durante la asistencia de pantalla.":files.Notice;
     }
     async void SendClick(object sender,RoutedEventArgs e){
-        if(Locked || files.Busy || Expired)return;
+        if(Locked || files.Busy || screen!=null || Expired)return;
         selecting=true;
         try{
-            var picker=new OpenFileDialog{Title="Enviar un archivo de hasta 25 MiB",Multiselect=false,CheckFileExists=true,DereferenceLinks=false};
+            var picker=new OpenFileDialog{Title="Enviar un archivo de hasta "+FileLimit,Multiselect=false,CheckFileExists=true,DereferenceLinks=false};
             if(picker.ShowDialog(this)!=true || ended || Expired)return;
             selecting=false;
             var operation=files.SendAsync(picker.FileName);
             RenderFile();await operation;
         }catch(OperationCanceledException){}
-        catch(Exception){if(!ended)files.Cancel("Elige un archivo local de 1 byte a 25 MiB con nombre válido.");}
+        catch(Exception){if(!ended)files.Cancel("Elige un archivo local de 1 byte a "+FileLimit+" con nombre válido.");}
         finally{selecting=false;RenderFile();}
     }
     void AcceptClick(object sender,RoutedEventArgs e){
@@ -300,7 +362,7 @@ internal partial class DirectWindow : Window
             if(chosen)files.Accept(offer,picker.FileName);else files.Cancel("Se rechazó el archivo.");
         }catch(Exception){
             if(!ended && ReferenceEquals(files.Current,offer))CancelFile(sender,e);
-            if(!ended)Feedback.Text="No se sobrescriben archivos. Pide otro envío y elige un nombre nuevo.";
+            if(!ended)Feedback.Text="Comprueba el espacio disponible y elige un nombre nuevo en una unidad local.";
         }finally{selecting=false;RenderFile();}
     }
     void CancelFile(object sender,RoutedEventArgs e){
@@ -311,16 +373,16 @@ internal partial class DirectWindow : Window
         !sdp.Contains(" typ relay",StringComparison.OrdinalIgnoreCase);
     void ShareClick(object sender,RoutedEventArgs e){
         if(!host || Locked || files.Busy || Expired)return;
-        room=new("ready","el equipo verificado","",expires,"",true,"",ice);
+        room=new("ready",quick?.Peer.Description??"el equipo verificado","",expires,"",true,"",ice);
         OpenScreen();
     }
     void ViewClick(object sender,RoutedEventArgs e){
-        if(host || Locked || Expired || screen!=null || room==null)return;
+        if(host || Locked || files.Busy || Expired || screen!=null || room==null)return;
         OpenScreen();
     }
     void OpenScreen(){
         try{
-            var window=screen=new AssistanceWindow(host,room!,Signal,lifetime.Token,localIPv4){Owner=this};
+            var window=screen=new AssistanceWindow(host,room!,Signal,lifetime.Token,localIPv4){Owner=this,HistoryId=history?.Favorite==true?history.Id:null};
             window.Closed+=(_,_)=>{if(!ended)Finish(window.Result+" Se cerró el enlace directo.");};
             View.Visibility=Decline.Visibility=Share.Visibility=Visibility.Collapsed;
             ScreenHelp.Text="Al terminar la asistencia se cierra el enlace directo y cualquier transferencia en curso.";
@@ -348,11 +410,11 @@ internal partial class DirectWindow : Window
             if(room!=null || packet.GetProperty("t").GetString()!="offer")throw new InvalidDataException();
             bool control=packet.GetProperty("control").GetBoolean();
             string platform=packet.TryGetProperty("platform",out var os)?os.GetString()??"":"";
-            room=new("ready","el equipo verificado","",expires,platform,control,sdp,ice);
+            room=new("ready",quick?.Peer.Description??"el equipo verificado","",expires,platform,control,sdp,ice);
             ScreenHelp.Text=control?"Te ofrecen una pantalla con control temporal. Pulsa F8 para salir del visor.":
                 "Te ofrecen una pantalla en solo vista.";
             Feedback.Text="El equipo verificado quiere compartir su pantalla. Tú decides si abrir el visor.";
-            View.Visibility=Decline.Visibility=Visibility.Visible;
+            View.Visibility=Decline.Visibility=Visibility.Visible;RenderFile();
         }
     }
 }

@@ -2,6 +2,13 @@
 
 Kiwy Remote permite controlar una computadora. Usa solo equipos propios o para los que tengas autorización. Revisa los dispositivos autorizados, las reglas de Tailscale y las sesiones antes de compartir. No habilites Funnel. El modo directo heredado y el acceso privado de Kiwy tienen modelos de acceso distintos.
 
+## Por código
+
+- Los doce dígitos identifican un equipo en un servicio, no conceden acceso. El nombre lo elige el usuario. Verifica la primera llamada por un canal independiente. Si cambia la identidad guardada, compruébala antes de olvidar el registro.
+- El servidor de vinculación es de confianza. Procesa la credencial propia de ese servidor, la IP, el nombre, el número y los parámetros WebRTC. Un operador malicioso podría suplantar una identidad o sustituir esos parámetros. Para reducir esa dependencia usa Directo manual y compara la huella por otro canal. Nunca registres el contenido de los mensajes del servicio.
+- Solo se envían parámetros WebRTC tras aceptar. La voz, el escritorio, las pulsaciones y los archivos no pertenecen al canal de vinculación. La conexión directa puede continuar sin él. No hay vencimiento por inactividad del usuario. Si sospechas una conexión indebida, desconecta en la aplicación y vuelve a revisar los permisos del sistema.
+- Los nombres, alias y miniaturas pueden revelar datos privados a otras personas con acceso a tu sesión local. Usa la opción de olvidar en cada dispositivo donde se guardaron. Quitar un contacto no revoca las copias de archivos que ya recibió.
+
 ## Directo
 
 - Intercambia códigos solo con la persona esperada. Contienen direcciones de red, parámetros temporales de ICE y la huella del certificado de sesión. El texto comprimido y el QR se pueden leer y copiar. Ten en cuenta el historial del portapapeles, capturas y respaldos del chat. Si se exponen, cancela y crea otros.

@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     readonly List<Grant> grants=new();
     static long Now=>DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
+    internal bool CanQuick=>!closing && engine==null && !Pending && !Pairing.InUse;
     public MainWindow()
     {
         InitializeComponent();
@@ -42,18 +43,19 @@ public partial class MainWindow : Window
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Sections.SelectionChanged+=(_,args)=>{
             if(args.OriginalSource!=Sections)return;
-            Status.Visibility=RefreshButton.Visibility=DirectTab.IsSelected || PairTab.IsSelected || FilesTab.IsSelected ? Visibility.Collapsed:Visibility.Visible;
+            Status.Visibility=RefreshButton.Visibility=QuickTab.IsSelected || DirectTab.IsSelected || PairTab.IsSelected || FilesTab.IsSelected ? Visibility.Collapsed:Visibility.Visible;
             if(FilesTab.IsSelected)RefreshInbox(this,args);
         };
         Status.Visibility=RefreshButton.Visibility=Visibility.Collapsed;
+        StateChanged+=(_,_)=>{if(WindowState==WindowState.Minimized)Quick.Stop();};
         EnableAnnouncements(InboxStatus);
         EnableAnnouncements(Status);
         EnableAnnouncements(Sharing);
 #if KIWY_ASSISTANCE_ONLY
         // Standalone WPF preview, independent of the Win32 host and tailnet settings.
         Title="Kiwy Remote · Asistencia temporal";
-        DirectTab.IsSelected=true;
-        foreach(TabItem tab in Sections.Items)if(tab!=PairTab && tab!=DirectTab)tab.Visibility=Visibility.Collapsed;
+        QuickTab.IsSelected=true;
+        foreach(TabItem tab in Sections.Items)if(tab!=PairTab && tab!=DirectTab && tab!=QuickTab)tab.Visibility=Visibility.Collapsed;
         Sharing.Text="Asistencia temporal · Tú eliges qué compartir en cada sesión.";
 #else
         ReadSettings();
@@ -108,6 +110,7 @@ public partial class MainWindow : Window
             timer.Stop();CancelRetries();StopSharing();
 #endif
             IsEnabled=false;
+            Quick.Stop();
             await Pairing.CloseRoomAsync();
             cleanupComplete=true;
             _=Dispatcher.InvokeAsync(Close);

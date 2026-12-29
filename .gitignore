@@ -44,3 +44,4 @@ tailrtc/.deps/
 *.xcuserstate
 xcuserdata/
 node_modules/
+.wrangler/

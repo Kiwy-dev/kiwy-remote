@@ -34,9 +34,11 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     private boolean closed,localSet,imported,opened,mine,theirs,verified,exported;
     private long expires;
     private int retries;
+    private boolean v2;
+    boolean streaming(){return v2;}
     private final Runnable gatherTimeout=()->fail("No se obtuvieron rutas de red. Prueba sin STUN o cambia de red.");
     private final Runnable expiry=()->fail("Este código venció. Genera una nueva invitación.");
-    private final Runnable hardStop=()->fail("La sesión directa llegó a su límite de 30 minutos.");
+
     private static final String LOST="Se perdió la conexión. Si tu red bloquea conexiones directas, prueba otra red.";
     private static final String INVALID="El código no es compatible o no corresponde a esta sesión.";
     DirectLink(boolean host,boolean stun,Listener listener){this.host=host;this.stun=stun;this.listener=listener;}
@@ -137,23 +139,21 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
         if(closed || !opened || mine)return;
         if(DirectCode.now()>=expires){expiry.run();return;}
         mine=true;
-        if(write(json("t","ok")))checkVerified();
+        if(write(json("t","ok","v",2)))checkVerified();
     }
     private void checkVerified(){
         if(verified || !opened || !mine || !theirs || closed)return;
         if(DirectCode.now()>=expires){expiry.run();return;}
         verified=true;main.removeCallbacks(expiry);
-        expires=DirectCode.now()+1800;main.postDelayed(hardStop,1800000);
+        expires=0;
         listener.verified();
     }
-    void checkExpiry(){
-        if(expires>0 && DirectCode.now()>=expires)(verified?hardStop:expiry).run();
-    }
-    boolean ready(){return verified && !closed && DirectCode.now()<expires;}
+    void checkExpiry(){if(!verified && expires>0 && DirectCode.now()>=expires)expiry.run();}
+    boolean ready(){return verified && !closed;}
     boolean send(JSONObject message){return ready() && write(message);}
     private boolean write(JSONObject object){
         if(closed || channel==null || channel.state()!=DataChannel.State.OPEN)return false;
-        byte[] data=object.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] data=object.toString().replace("\\/","/").getBytes(StandardCharsets.UTF_8);
         if(data.length>65536 || channel.bufferedAmount()>1024*1024 ||
            !channel.send(new DataChannel.Buffer(ByteBuffer.wrap(data),false))){
             ui(()->fail("Conexión congestionada. Se canceló la transferencia."));return false;
@@ -166,7 +166,7 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
             if(!DirectCode.flat(text)){fail(INVALID);return;}
             JSONObject object=new JSONObject(text);
             if("ok".equals(object.opt("t")) && opened){
-                if(!theirs){theirs=true;checkVerified();}return;
+                if(!theirs){v2=Integer.valueOf(2).equals(object.opt("v"));theirs=true;checkVerified();}return;
             }
             if(!ready()){fail("Se recibió una acción sin autorización. Conexión cerrada.");return;}
             listener.incoming(object);

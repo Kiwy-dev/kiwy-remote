@@ -2,19 +2,29 @@
 
 En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyRemote-Setup-x64.exe** y cierra la versión anterior. El instalador funciona por usuario. La alternativa portátil está dentro del ZIP. Instala Microsoft Edge WebView2 Runtime. Para el modo Tailscale instala también la VPN y habilita MagicDNS y HTTPS en tu red. Las funciones nuevas descritas aquí corresponden a la rama de desarrollo y requieren compilarla.
 
-## Qué permite cada QR
+## Elige cómo conectar
 
+- **Por código** usa un número de equipo de 12 dígitos en un servicio de confianza. Quien recibe la llamada decide si conecta.
 - **Directo** intercambia una invitación y una respuesta sin servidor de vinculación. Ambos comparan una huella de 20 caracteres antes de transferir archivos o mostrar la pantalla.
 - **Ver y controlar · Tailscale** se encuentra en **Compartir esta PC**. El QR contiene la dirección privada de esta PC. Requiere pertenecer a la red de Tailscale, autorización previa para ese dispositivo e inicio de sesión. En Android escanea el QR y pulsa **Conectar**. En Mac o Windows pega el enlace.
 - **Con servidor** usa un código temporal para solicitar asistencia. Ambos dispositivos comparan seis dígitos. Compartir pantalla y permitir control son decisiones separadas del anfitrión.
 
-## Directo sin VPN ni servidor de vinculación · Vista previa 0.7
+## Por código · Vista previa 0.8
+
+1. En ambos dispositivos abre **Por código**. Escribe el mismo origen HTTPS de confianza, sin ruta, y el nombre que quieres mostrar. El campo de servidor viene vacío. Este modo necesita un servicio [Quick compatible](../pairing/QUICK.md) en `/v2/live`. Si no tienes uno, elige **Usar Directo con QR**.
+2. Pulsa **Activar mi número** y comprueba el dominio. Windows crea una identidad diferente para cada servidor y la protege con DPAPI del usuario local. Se confía en el servidor para dirigir llamadas e identificar equipos. Recibe el identificador privado de su servicio, el nombre, el número y los datos de conexión. Cloudflare recibe tu IP por STUN. El video y los archivos viajan entre equipos.
+3. En la computadora que podría compartir pantalla, deja **Por código** abierta y comunica los 12 dígitos. Desde el visor escribe el número y pulsa **Llamar**. La persona que recibe comprueba el número y decide entre **Aceptar llamada** y **Rechazar**. El nombre lo proporciona el interlocutor. La aceptación enlaza los equipos, sin conceder acceso a archivos, pantalla ni control.
+4. La llamada entrante vence en 60 segundos y la negociación tiene hasta dos minutos. Una sesión activa continúa hasta que alguien la cierre o se corte el enlace. La señalización deja de ser necesaria después del intercambio. Para recibir otra llamada vuelve a activar el número. Cambiar de pestaña o minimizar la ventana en espera desconecta el servicio.
+5. Una vez conectado elige **Guardar este equipo**. En **Mis equipos y actividad** puedes asignar un alias y pulsar **Volver a llamar** con un solo clic sin teclear el número. Se utiliza el servidor original y se comprueba la identidad guardada. El equipo debe volver a aceptar. Si su identidad cambió, verifica el cambio por otro medio antes de usar **Olvidar**.
+6. El historial local protegido registra hasta 60 equipos o sesiones, incluidos hasta 30 guardados. Las conexiones manuales por QR se registran sin número reutilizable. Solo en el visor de un equipo guardado, **Guardar miniatura local** pide confirmación para guardar un fotograma de 192 × 108. Puedes borrar la imagen, olvidar el equipo o borrar los recientes sin guardar. El historial no contiene códigos de vinculación, archivos ni permisos de acceso.
+
+## Directo sin VPN ni servidor de vinculación · Vista previa 0.8
 
 1. Abre **Directo** en ambos equipos con una versión compatible. La opción entre redes consulta a Cloudflare por STUN y expone tu IP al hacerlo. Puedes desmarcarla para omitir STUN. Sin ruta directa entre los equipos la conexión falla. No hay retransmisión TURN ni cambio automático a otro modo.
    - Si Android en la misma Wi-Fi no consigue resolver el nombre local mediante mDNS, puedes marcar **Incluir mi IPv4 local en el código** en Windows. Se desactiva tras ese intento. Quien reciba el QR o el código verá tu IPv4 local. Kiwy solo incluye una dirección privada de una interfaz Wi-Fi o Ethernet activa con puerta de enlace IPv4 y omite adaptadores virtuales o VPN reconocibles. Si hay varias direcciones posibles o ninguna, te avisa y detiene el intento.
 2. Quien quiera mostrar su pantalla elige **Crear invitación**. La otra persona pulsa **Tengo una invitación** e introduce el código completo que empieza por `K1O.`. Devuelve la respuesta `K1A.` al primer equipo. Ambos códigos contienen datos de red sin cifrar. Usa un canal privado o muestra el QR en persona. Windows admite pegar texto, copiar el QR y leerlo localmente en **Leer QR de imagen** mediante ZXing.Net. Usa un PNG o JPEG de hasta 4 MiB, 4096 píxeles por lado y 8 megapíxeles con un solo QR. La imagen no sale de la PC. Cuando el código no cabe en el QR usa **Copiar código**.
-3. Antes de cinco minutos, comparen los cinco grupos de cuatro caracteres en persona o por llamada de confianza. Si hay alguna diferencia, cierren el enlace. Solo cuando ambos hayan confirmado se habilitan las acciones, hasta por 30 minutos.
-4. Cualquiera puede elegir y enviar un archivo de 1 byte a 25 MiB. El destinatario debe pulsar **Aceptar y guardar como…** y elegir una ruta local nueva. La recepción muestra la ruta final. El transporte se cifra con DTLS. Se comprueban tamaño, orden y SHA-256 antes de guardar, sin abrir ni sobrescribir el archivo. La verificación no acredita que el contenido sea seguro. Windows permite una transferencia a la vez.
+3. Antes de cinco minutos, comparen los cinco grupos de cuatro caracteres en persona o por llamada de confianza. Si hay alguna diferencia, cierren el enlace. Solo cuando ambos hayan confirmado se habilitan las acciones. La sesión activa no tiene un límite de duración.
+4. En Directo y Por código cualquiera puede elegir y enviar un archivo de 1 byte hasta 300 GB (300 000 000 000 bytes) entre equipos con transferencia v2. Con un equipo v1 rige el límite anterior de 25 MiB. El destinatario debe pulsar **Aceptar y guardar como…** y elegir una ruta local nueva. La recepción muestra la ruta final. El transporte se cifra con DTLS. Se comprueban tamaño, orden y SHA-256 antes de guardar, sin abrir ni sobrescribir el archivo. La verificación no acredita que el contenido sea seguro. Windows permite una transferencia a la vez fuera de una sesión de pantalla. El archivo se procesa por bloques y se guarda con un nombre temporal en el destino. Al cancelar, perder el enlace o pasar dos minutos sin progreso, se descartan los datos parciales. No hay reanudación.
 5. Quien inició la invitación pulsa **Elegir pantalla** y el otro equipo acepta el visor. En Windows selecciona una ventana para solo vista. Para permitir control, comparte la pantalla completa en una PC con un solo monitor y acepta la confirmación adicional. Con control activo puedes elegir **Retirar control** o salir con **Ctrl + Alt + F8**. Windows bloquea archivos mientras comparte la pantalla y requiere terminar cualquier transferencia antes de compartir.
 6. Al terminar la asistencia también se cierra el enlace directo. Si se pierde la conexión, vuelve a intercambiar los códigos. No hay reconexión automática, audio ni acceso a la pantalla de inicio de sesión en este modo.
 
@@ -79,6 +89,10 @@ La prueba `node windows/Checks/direct.cjs` usa las mismas dependencias con STUN 
 
 En Windows prueba además **Directo** con Narrador y teclado. Verifica que al rechazar un archivo o cancelar el destino no se guarde nada, que el archivo aceptado aparezca solo en la ruta elegida y que no sea posible aceptar archivos al compartir esta PC. Comprueba la lectura del QR en otro dispositivo y repite con el código pegado, elige una ventana en solo vista y prueba el control y la salida de emergencia con una pantalla completa.
 
+La comprobación opcional `dotnet run --project windows/Checks -c Release -- --quick-loopback PUERTO CERTIFICADO.pem` requiere un servicio de prueba Quick en 127.0.0.1 con TLS. Solo el ejecutable de pruebas admite fijar ese certificado local. Comprueba la identidad, rechazo, segundo intento, aceptación y códigos sintéticos entre dos clientes. Los tests de almacenamiento usan archivos temporales de hasta 25 MiB más 17 bytes y validan el límite de 300 GB con metadatos, sin transferir 300 GB.
+
+En Windows prueba **Por código** con Narrador, rechazo y aceptación. Al volver a llamar comprueba que el anfitrión sigue teniendo que aceptar. Guarda una miniatura desde el visor y valida que **Olvidar** la elimina. Verifica la cancelación en mitad de una transferencia y la protección del destino si aparece otro archivo con el mismo nombre.
+
 ### Vista previa independiente de asistencia
 
 Desde la raíz puedes compilar únicamente la interfaz de asistencia temporal de WPF.
@@ -87,4 +101,4 @@ Desde la raíz puedes compilar únicamente la interfaz de asistencia temporal de
 dotnet publish windows/KiwyRemote -c Release -r win-x64 --self-contained true -p:KiwyAssistanceOnly=true -p:RestoreLockedMode=true -o dist/kiwy-assistance
 ```
 
-Esta compilación no inicia KiwyHost ni lee los ajustes de Tailscale. Requiere Windows x64 con WebView2 Runtime actualizado. **Directo** funciona sin servidor de vinculación. Para usar **Con servidor** necesitas un origen HTTPS de confianza. Extrae el paquete completo antes de ejecutar KiwyRemote.exe. No incluye instalador, firma comercial, RDP ni el anfitrión de red privada.
+Esta compilación no inicia KiwyHost ni lee los ajustes de Tailscale. Requiere Windows x64 con WebView2 Runtime actualizado. **Directo** funciona sin servidor de vinculación. Para **Por código** y **Con servidor** necesitas un servicio compatible de confianza con HTTPS. Extrae el paquete completo antes de ejecutar KiwyRemote.exe. No incluye instalador, firma comercial, RDP ni el anfitrión de red privada.

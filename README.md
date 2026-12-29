@@ -4,6 +4,7 @@
 
 | Modo | Cómo se vincula | Qué permite |
 |---|---|---|
+| [Por código](pairing/QUICK.md) | Mismo servicio de vinculación HTTPS y número permanente del equipo | Llamada con aceptación, guardados, alias y conexión directa |
 | [Directo](pairing/DIRECT.md) | Dos QR o textos largos, con STUN opcional | Archivos en ambos sentidos, vista y control temporal autorizado |
 | [Asistencia con servidor](pairing/README.md) | Servicio HTTPS de confianza, QR o 12 dígitos | Vista y control temporal autorizado, TURN opcional |
 | Red privada | Tailscale y autorización del dispositivo | Incluye también audio, portapapeles y RDP donde se admitan |
@@ -27,12 +28,23 @@ Para quitar la aplicación usa **Configuración → Aplicaciones → Aplicacione
 
 Desde Android 0.14 y Mac 0.5 elige **Entrar a Windows** para usar el cliente RDP integrado. Requiere que el equipo tenga una sesión iniciada, que Kiwy siga compartiendo y que el administrador haya habilitado Escritorio remoto de Windows con autenticación de nivel de red. Consulta la [configuración y límites](windows/README.md#pc-bloqueada). Usa **Conectar** para asistencia sin interrumpir la pantalla local. **Pasar datos** permite intercambiar archivos y texto.
 
+## Por código y equipos guardados
+
+1. Ambos equipos deben abrir **Por código** con la misma dirección HTTPS de confianza. Esta versión requiere configurar el [servicio de vinculación](pairing/QUICK.md). Si no tienes uno, utiliza el intercambio de dos QR de **Directo**.
+2. Escribe una vez el número de 12 dígitos del otro equipo. Ahí verán la solicitud y podrán aceptarla o rechazarla. Confirma con la otra persona quién llama. El nombre lo elige cada usuario. Si no esperabas la llamada, recházala.
+3. Una vez conectado, guarda el equipo con un alias. Para volver a contactar, selecciónalo en guardados. Debe estar disponible y aceptar de nuevo. Cada permiso de compartir pantalla, controlar o recibir un archivo se decide por separado.
+4. La miniatura se guarda en este dispositivo solo cuando tú lo eliges mientras ves una pantalla autorizada. Evita capturar datos sensibles. Puedes olvidar el equipo, su alias y su miniatura. Un cambio de servidor o de identidad requiere volver a comprobar el equipo.
+
+La solicitud pendiente vence al minuto. Una sesión verificada sigue abierta hasta que uno de los dos la termine o se pierda la conexión. Cierra la sesión antes de dejar el equipo sin supervisión. En cualquiera de los dos modos directos una red restrictiva puede impedir el enlace entre dispositivos.
+
 ## Conexión directa sin VPS
 
 1. Abre **Directo** en ambos equipos. En redes distintas deja habilitado STUN. Si solo necesitas la red local puedes desactivarlo en ambos.
 2. En A, el equipo cuya pantalla podrías compartir, crea una invitación. B la escanea o pega el código completo y genera una respuesta. Devuelve la respuesta a A y ábrela ahí. Puedes usar un chat privado de confianza. Mantén Kiwy abierto y devuelve el código cuanto antes. La invitación vence a los cinco minutos.
 3. Compara los cinco grupos de cuatro caracteres en ambas pantallas, en persona o por llamada. Si los veinte caracteres coinciden, confirma en ambos equipos. Si difieren, termina la conexión y revisa con quién intercambiaste los códigos.
-4. Para documentos, elige un archivo no vacío de hasta 25 MiB en cualquiera de los equipos. El receptor acepta y elige dónde guardarlo. Espera la confirmación de guardado. Para compartir pantalla, A elige el modo de visualización y decide si también permite el control. La sesión termina como máximo a los 30 minutos.
+4. Para documentos, elige un archivo no vacío de hasta 300 GB (300 000 000 000 bytes) en cualquiera de los equipos actualizados. Al conectar con una versión anterior se conservan sus límites, incluido el máximo de 25 MiB. El receptor acepta y elige dónde guardarlo. Espera la confirmación de guardado. Para compartir pantalla, A elige el modo de visualización y decide si también permite el control. La sesión verificada no tiene límite de duración.
+
+**Archivos grandes.** El envío por bloques evita cargar todo en memoria. La codificación Base64 agrega alrededor de un tercio de tráfico. Para un archivo de 300 GB calcula al menos 400 GB enviados y otros tantos recibidos. Comprueba el espacio, el límite por archivo de la unidad y el plan de datos. Evita suspender ambos equipos durante la transferencia. Si se interrumpe, vuelve a empezar. Una transferencia sin progreso puede cancelarse sin cerrar la conexión.
 
 **Privacidad.** Las invitaciones contienen datos de red. Evita publicarlas. [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) ayuda a encontrar la dirección pública y recibe tu IP al usarlo. Los archivos viajan por el [canal cifrado de WebRTC](https://www.rfc-editor.org/rfc/rfc8831.html#section-5). Kiwy los descifra en destino y verifica su integridad con SHA-256. Se guardan como archivos normales y pueden sincronizarse si eliges una carpeta en la nube. Lee las [precauciones](SECURITY.md) antes de aceptar un archivo o permitir el control.
 

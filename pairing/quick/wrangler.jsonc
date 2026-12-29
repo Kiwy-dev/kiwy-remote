@@ -1,0 +1,11 @@
+{
+  "name": "kiwy-remote-quick",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-06-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "QUICK", "class_name": "Quick" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Quick"] }]
+}

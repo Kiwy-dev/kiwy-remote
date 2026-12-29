@@ -75,11 +75,14 @@ final class ShareSession {
         boolean send=confirming && !approved;
         post(send?"approve":"state",json("received",received),r->{
             if(send)approved=true;
-            long until=r.optLong("expires");
-            long remaining=until*1000L-System.currentTimeMillis();
-            if(remaining<1 || remaining>1900000){stop("La invitación venció. Comprueba la hora del dispositivo.");return;}
-            if(deadline!=until){deadline=until;main.removeCallbacks(expiry);main.postDelayed(expiry,remaining);}
             String phase=r.optString("status");
+            if(phase.equals("ready"))main.removeCallbacks(expiry);
+            else{
+                long until=r.optLong("expires");
+                long remaining=until*1000L-System.currentTimeMillis();
+                if(remaining<1 || remaining>1900000){stop("La invitación venció. Comprueba la hora del dispositivo.");return;}
+                if(deadline!=until){deadline=until;main.removeCallbacks(expiry);main.postDelayed(expiry,remaining);}
+            }
             if(phase.equals("verify") || phase.equals("ready")){
                 String other=r.optString("peer"),digits=r.optString("check");
                 if(other.isEmpty() || other.length()>64 || other.matches("(?s).*[\\p{Cc}\\p{Cf}].*") ||

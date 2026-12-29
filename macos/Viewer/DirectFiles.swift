@@ -1,65 +1,6 @@
 import Foundation
 import Combine
-import Darwin
 
-struct DirectFile {
-    typealias Issue=DirectCode.Issue
-    static let maxBytes=25*1024*1024
-    static let chunk=12288
-    let id:String,name:String,sha:String
-    let size:Int
-    var chunks:Int {(size+Self.chunk-1)/Self.chunk}
-    var label:String {name+"  ·  "+ByteCountFormatter.string(fromByteCount:Int64(size),countStyle:.binary)}
-    static func safe(_ leaf:String)->Bool {
-        !leaf.isEmpty && leaf.utf8.count<=240 && !leaf.hasPrefix(".") && !leaf.hasSuffix(".") &&
-        leaf==leaf.trimmingCharacters(in:.whitespacesAndNewlines) &&
-        leaf.range(of:#"[\p{Cc}\p{Cf}/\\:*?"<>|]"#,options:.regularExpression)==nil
-    }
-    static func validID(_ id:String)->Bool {
-        id.range(of:#"^[0-9a-f]{32}\z"#,options:.regularExpression) != nil
-    }
-    init?(_ message:DirectPacket) {
-        guard let id=message.id,Self.validID(id),let name=message.name,Self.safe(name),
-              let size=message.size,(1...Self.maxBytes).contains(size),let sha=message.sha,
-              sha.range(of:#"^[0-9a-f]{64}\z"#,options:.regularExpression) != nil else{return nil}
-        self.id=id;self.name=name;self.size=size;self.sha=sha
-    }
-    init(name:String,bytes:Data)throws {
-        guard Self.safe(name),(1...Self.maxBytes).contains(bytes.count) else{throw Issue.badFile}
-        var rng=SystemRandomNumberGenerator()
-        self.id=(0..<16).map{_ in String(format:"%02x",UInt8.random(in:0...255,using:&rng))}.joined()
-        self.name=name;size=bytes.count;sha=DirectCode.sha(bytes)
-    }
-    static func read(_ url:URL)throws->(DirectFile,Data) {
-        guard url.isFileURL,safe(url.lastPathComponent) else{throw Issue.badFile}
-        let fd=Darwin.open(url.path,O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC)
-        guard fd>=0 else{throw Issue.badFile}
-        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
-        defer{try? file.close()}
-        var info=stat()
-        guard fstat(fd,&info)==0,(info.st_mode&S_IFMT)==S_IFREG,info.st_size>0,info.st_size<=Self.maxBytes else{throw Issue.badFile}
-        guard let data=try file.read(upToCount:Int(info.st_size)+1),data.count==info.st_size else{throw Issue.badFile}
-        return (try DirectFile(name:url.lastPathComponent,bytes:data),data)
-    }
-    func save(_ data:Data,to destination:URL)throws {
-        guard destination.isFileURL,Self.safe(destination.lastPathComponent) else{throw Issue.write}
-        guard data.count==size,DirectCode.sha(data)==sha else{throw Issue.checksum}
-        // Keep incomplete data out of the destination. RENAME_EXCL prevents an
-        // existing file or a symlink from being replaced after the save panel.
-        let tmp=destination.deletingLastPathComponent().appendingPathComponent(".kiwy-"+UUID().uuidString)
-        let fd=Darwin.open(tmp.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600)
-        guard fd>=0 else{throw Issue.write}
-        defer{Darwin.unlink(tmp.path)}
-        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
-        try file.write(contentsOf:data)
-        try file.close()
-        try Task.checkCancellation()
-        guard renamex_np(tmp.path,destination.path,UInt32(RENAME_EXCL))==0 else{throw Issue.write}
-    }
-}
-
-/// At most one transfer per direction. Data lives in memory until its advertised
-/// size and SHA256 match. The other peer never supplies a directory.
 @MainActor final class DirectFiles:ObservableObject {
     typealias Issue=DirectCode.Issue
     @Published private(set) var incoming:DirectFile?
@@ -72,42 +13,60 @@ struct DirectFile {
     @Published private(set) var lastSaved:URL?
     @Published private(set) var notice=""
     var event:((String,DirectFile)->Void)?
-    private var content=Data(),incomingBytes=Data()
-    private var next=0,ack=0
-    private var read:Task<Void,Never>?
-    private var saving:Task<Void,Never>?
-    private var outgoingTimer:Task<Void,Never>?,incomingTimer:Task<Void,Never>?
+    private var source:DirectSource?,sink:DirectSink?
+    private var next=0,ack=0,receivedIndex=0
+    private var senderDigest:String?
+    private var queued=[Data]()
+    private var sending:Task<Void,Never>?,writing:Task<Void,Never>?,monitor:Task<Void,Never>?
+    private var outProgress:TimeInterval=0,inProgress:TimeInterval=0
     private weak var link:DirectLink?
-
+    private var now:TimeInterval {ProcessInfo.processInfo.systemUptime}
     var busy:Bool {preparing || outgoing != nil || incoming != nil}
-    func bind(_ link:DirectLink){self.link=link}
+    var streaming:Bool {link?.streaming==true}
+    func bind(_ link:DirectLink){
+        self.link=link
+        monitor?.cancel()
+        monitor=Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds:1_000_000_000)
+                guard !Task.isCancelled,let self else{return}
+                self.expire(at:self.now)
+            }
+        }
+    }
+    func expire(at current:TimeInterval) {
+        let reason="Pasaron dos minutos sin actividad. Transferencia cancelada."
+        if let id=outgoing?.id,current-outProgress>=120 {cancel(id,reason)}
+        if let id=incoming?.id,current-inProgress>=120 {cancel(id,reason)}
+    }
     func choose(_ url:URL) {
         guard let link,link.verified,!preparing,outgoing==nil else{return}
         preparing=true;notice=""
-        read=Task { [weak self] in
-            let result=await Task.detached(priority:.userInitiated){try DirectFile.read(url)}.result
+        let v2=link.streaming
+        sending=Task { [weak self] in
+            let task=Task.detached(priority:.userInitiated){try DirectSource(url,streaming:v2)}
+            let result=await withTaskCancellationHandler(operation:{await task.result},onCancel:{task.cancel()})
             guard let self,!Task.isCancelled,link.verified else{return}
-            self.preparing=false
-            guard case .success(let (file,bytes))=result else{self.notice=Issue.badFile.localizedDescription;return}
-            self.content=bytes;self.outgoing=file
-            if link.send(DirectPacket(t:"file",id:file.id,name:file.name,size:file.size,sha:file.sha)){self.timer(file.id)}
+            self.sending=nil;self.preparing=false
+            switch result {
+            case .success(let reader):
+                self.source=reader;self.outgoing=reader.item;self.outProgress=self.now
+                link.send(reader.item.packet)
+            case .failure(let error):
+                self.notice=(error as? Issue)?.errorDescription ?? Issue.badFile.localizedDescription
+            }
         }
     }
     func accept(_ url:URL) {
         guard let file=incoming,let link,link.verified,destination==nil else{return}
-        guard url.isFileURL,DirectFile.safe(url.lastPathComponent),!FileManager.default.fileExists(atPath:url.path) else{
-            notice=Issue.write.localizedDescription;return
+        do {
+            sink=try DirectSink(file,to:url)
+            destination=url;inProgress=now;notice=""
+            link.send(DirectPacket(t:"accept",id:file.id))
+        } catch {
+            notice=(error as? Issue)?.errorDescription ?? Issue.write.localizedDescription
+            if (error as? Issue) == .full {cancel(file.id,notice)}
         }
-        destination=url
-        if link.send(DirectPacket(t:"accept",id:file.id)){timer(file.id)}
-    }
-    private func timer(_ id:String) {
-        let task=Task { [weak self] in
-            try? await Task.sleep(nanoseconds:120_000_000_000)
-            if !Task.isCancelled {self?.cancel(id,"Pasaron dos minutos sin actividad. Transferencia cancelada.")}
-        }
-        if outgoing?.id==id {outgoingTimer?.cancel();outgoingTimer=task}
-        else {incomingTimer?.cancel();incomingTimer=task}
     }
     func cancel(_ id:String,_ reason:String="Transferencia cancelada.") {
         guard outgoing?.id==id || incoming?.id==id else{return}
@@ -116,73 +75,127 @@ struct DirectFile {
         link?.send(DirectPacket(t:"cancel",id:id))
     }
     private func clearIncoming() {
-        incomingTimer?.cancel();incomingTimer=nil
-        saving?.cancel();saving=nil;destination=nil
-        incoming=nil;incomingBytes=Data();received=0
+        writing?.cancel();writing=nil;sink=nil;destination=nil
+        incoming=nil;queued.removeAll();received=0;receivedIndex=0
     }
     private func clearOutgoing() {
-        outgoingTimer?.cancel();outgoingTimer=nil
-        read?.cancel();read=nil;preparing=false;accepted=false
-        outgoing=nil;content=Data();next=0;ack=0;sent=0
+        sending?.cancel();sending=nil;source=nil
+        preparing=false;accepted=false;senderDigest=nil
+        outgoing=nil;next=0;ack=0;sent=0
     }
     func stop() {
+        monitor?.cancel();monitor=nil
         clearIncoming();clearOutgoing()
         link=nil;lastSaved=nil;notice=""
     }
     func receive(_ packet:DirectPacket,allowRequest:Bool) {
         guard let link,link.verified,let id=packet.id,DirectFile.validID(id) else{return}
         if packet.t=="file" {
-            guard allowRequest,incoming==nil,outgoing?.id != id,let file=DirectFile(packet) else{
+            guard allowRequest,incoming==nil,outgoing?.id != id,
+                  let file=DirectFile(packet,streaming:link.streaming) else{
                 link.send(DirectPacket(t:"cancel",id:id));return
             }
-            incoming=file;notice="";timer(id);event?("file",file)
+            incoming=file;notice="";inProgress=now;event?("file",file)
             return
         }
         if packet.t=="cancel" {
             if incoming?.id==id {clearIncoming()} else if outgoing?.id==id {clearOutgoing()} else{return}
             notice="El otro equipo canceló la transferencia.";return
         }
-        if let file=outgoing,file.id==id {
+        if var file=outgoing,file.id==id {
             switch packet.t {
             case "accept" where !accepted: accepted=true
             case "ack" where accepted && packet.n==ack && ack<next:
-                ack+=1;sent=min(ack*DirectFile.chunk,file.size)
-            case "saved" where accepted && next==file.chunks && ack==next:
+                ack+=1;sent=min(ack*file.chunk,file.size)
+            case "saved" where accepted && ack==file.chunks && senderDigest != nil:
+                file.sha=senderDigest
                 clearOutgoing();notice="El otro equipo guardó "+file.name+".";event?("sent",file);return
             default:cancel(id);return
             }
-            timer(id)
-            while next<file.chunks && next-ack<16 {
-                let offset=next*DirectFile.chunk
-                let chunk=content.subdata(in:offset..<min(offset+DirectFile.chunk,file.size))
-                let message=DirectPacket(t:"chunk",id:id,n:next,data:chunk.base64EncodedString())
-                guard link.send(message) else{return}
-                next+=1
-            }
+            outProgress=now
+            pump(file)
         } else if let file=incoming,file.id==id {
-            guard packet.t=="chunk",let destination,saving==nil,
-                  packet.n==received/DirectFile.chunk,let encoded=packet.data,encoded.utf8.count<=16384,
-                  let bytes=Data(base64Encoded:encoded),bytes.count==min(file.size-received,DirectFile.chunk),
+            guard destination != nil else{cancel(id);return}
+            if packet.t=="digest",file.streaming,received==file.size,writing==nil,
+               let digest=packet.sha,DirectFile.validSHA(digest) {
+                finish(file,digest:digest);return
+            }
+            let index=receivedIndex+queued.count
+            guard packet.t=="chunk",index<file.chunks,packet.n==index,queued.count<DirectFile.window,
+                  let encoded=packet.data,encoded.utf8.count<=(file.chunk/3)*4,
+                  let bytes=Data(base64Encoded:encoded),bytes.count==min(file.size-index*file.chunk,file.chunk),
                   bytes.base64EncodedString()==encoded else{cancel(id);return}
-            incomingBytes.append(bytes);received+=bytes.count
-            guard link.send(DirectPacket(t:"ack",id:id,n:packet.n)) else{return}
-            timer(id)
-            if received==file.size {save(file,url:destination,bytes:incomingBytes)}
+            queued.append(bytes);drain(file)
         }
     }
-    private func save(_ file:DirectFile,url:URL,bytes:Data) {
-        let work=Task.detached(priority:.userInitiated){try file.save(bytes,to:url)}
-        saving=Task { [weak self] in
-            let result=await withTaskCancellationHandler(operation:{await work.result},onCancel:{work.cancel()})
-            guard !Task.isCancelled,let self,self.incoming?.id==file.id,let link=self.link,link.verified else{return}
-            self.saving=nil
-            switch result {
-            case .success:
-                self.clearIncoming()
+    private func pump(_ file:DirectFile) {
+        guard sending==nil,let source,let link else{return}
+        sending=Task { [weak self] in
+            guard let self,self.source===source else{return}
+            do {
+                while !Task.isCancelled {
+                    if self.ack==file.chunks && file.streaming {
+                        let digest=try await source.digest()
+                        guard !Task.isCancelled,self.source===source else{return}
+                        self.senderDigest=digest
+                        link.send(DirectPacket(t:"digest",id:file.id,sha:digest))
+                        break
+                    }
+                    let count=min(file.chunks-self.next,DirectFile.window-(self.next-self.ack))
+                    if count<=0 {break}
+                    let data=try await source.batch(count)
+                    guard !Task.isCancelled,self.source===source else{return}
+                    if !file.streaming,self.next+data.count==file.chunks {
+                        let digest=try await source.digest()
+                        guard !Task.isCancelled,self.source===source else{return}
+                        self.senderDigest=digest
+                    }
+                    for chunk in data {
+                        let packet=DirectPacket(t:"chunk",id:file.id,n:self.next,data:chunk.base64EncodedString())
+                        guard link.send(packet) else{return}
+                        self.next+=1
+                    }
+                }
+                if self.source===source {self.sending=nil}
+            } catch {
+                if self.source===source {self.cancel(file.id,Issue.changed.localizedDescription)}
+            }
+        }
+    }
+    private func drain(_ file:DirectFile) {
+        guard writing==nil,let sink,let link else{return}
+        writing=Task { [weak self] in
+            guard let self,self.sink===sink else{return}
+            do {
+                // Keep the in-progress chunk at queue[0] until the write commits.
+                while let data=self.queued.first {
+                    try await sink.append(data)
+                    guard !Task.isCancelled,self.sink===sink else{return}
+                    self.queued.removeFirst()
+                    let index=self.receivedIndex
+                    self.receivedIndex+=1;self.received+=data.count;self.inProgress=self.now
+                    guard link.send(DirectPacket(t:"ack",id:file.id,n:index)) else{return}
+                }
+                self.writing=nil
+                if self.received==file.size,let digest=file.sha {self.finish(file,digest:digest)}
+            } catch {
+                if self.sink===sink {self.cancel(file.id,Issue.write.localizedDescription)}
+            }
+        }
+    }
+    private func finish(_ item:DirectFile,digest:String) {
+        guard let sink,let link,let url=destination else{return}
+        writing=Task { [weak self] in
+            do {
+                try await sink.finish(digest)
+                guard !Task.isCancelled,let self,self.sink===sink else{return}
+                self.writing=nil;self.clearIncoming()
                 self.lastSaved=url;self.notice="Archivo verificado y guardado."
-                if link.send(DirectPacket(t:"saved",id:file.id)){self.event?("saved",file)}
-            case .failure(let error):
-                self.cancel(file.id,(error as? Issue)?.errorDescription ?? Issue.write.localizedDescription)
+                var file=item;file.sha=digest
+                if link.send(DirectPacket(t:"saved",id:item.id)){self.event?("saved",file)}
+            } catch {
+                guard let self,self.sink===sink else{return}
+                self.cancel(item.id,(error as? Issue)?.errorDescription ?? Issue.write.localizedDescription)
             }
         }
     }

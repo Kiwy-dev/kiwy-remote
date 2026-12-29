@@ -51,17 +51,23 @@ async function pair(browser){
 async function run(browser){
   const {a,b}=await pair(browser);
   await post(b,{type:'approve'});
-  for(const p of [a,b])await event(p,'ready');
+  for(const p of [a,b]){
+    assert.equal((await event(p,'ready')).v,2);
+    await p.evaluate(()=>{const time=Date.now();Date.now=()=>time+8*86400000;});
+  }
+  await a.waitForTimeout(650); // Simulate more than seven days after approval.
   for(const [from,to] of [[a,b],[b,a]]){
-    const bytes=crypto.randomBytes(12299),id=crypto.randomBytes(16).toString('hex');
-    const file={t:'file',name:'test.bin',size:bytes.length,sha:hash(bytes),id};
+    const bytes=crypto.randomBytes(36879),id=crypto.randomBytes(16).toString('hex');
+    const file={t:'file',v:2,name:'test.bin',size:bytes.length,id};
     await send(from,file);assert.deepEqual(await read(to),file);
     await send(to,{t:'accept',id});assert.deepEqual(await read(from),{t:'accept',id});
     for(let n=0;n<2;n++){
-      const chunk={t:'chunk',id,n,data:bytes.subarray(n*12288,(n+1)*12288).toString('base64')};
+      const chunk={t:'chunk',id,n,data:bytes.subarray(n*36864,(n+1)*36864).toString('base64')};
       await send(from,chunk);assert.deepEqual(await read(to),chunk);
       await send(to,{t:'ack',id,n});assert.deepEqual(await read(from),{t:'ack',id,n});
     }
+    await send(from,{t:'digest',id,sha:hash(bytes)});
+    assert.deepEqual(await read(to),{t:'digest',id,sha:hash(bytes)});
     await send(to,{t:'saved',id});assert.deepEqual(await read(from),{t:'saved',id});
   }
   const host=await screen(browser,true,true),viewer=await screen(browser,false);
@@ -73,13 +79,17 @@ async function run(browser){
   await post(host,{type:'remote',sdp:(await read(a)).sdp});
   await event(host,'connected');await viewer.bringToFront();
   await viewer.waitForFunction(()=>window.events.some(e=>e.type==='video' && e.enabled),null,{timeout:15000});
+  assert.equal(await viewer.evaluate(()=>window.events.some(e=>e.type==="preview")),false);
+  await post(viewer,{type:'preview'});
+  const thumb=Buffer.from((await event(viewer,'preview')).jpeg,'base64');
+  assert.ok(thumb.length>64 && thumb.length<=49152 && thumb[0]===255 && thumb[1]===216);
   await viewer.mouse.click(500,300);
   await host.waitForFunction(()=>window.events.some(e=>e.packet && atob(e.packet).charCodeAt(0)===2));
   await post(host,{type:'revoke'});
   await viewer.waitForFunction(()=>window.events.some(e=>e.type==='video' && !e.enabled));
   await post(a,{type:'end'});await event(b,'end');
   await Promise.all([a,b,host,viewer].map(p=>p.close()));
-  console.log('Direct codes, independent SHA, dual consent, bidirectional file packets and separate assisted screen passed');
+  console.log('Direct codes, independent SHA, dual consent, long-lived session, v2 file frames, manual preview and separate assisted screen passed');
 }
 async function reject(browser){
   const {a,b}=await pair(browser);

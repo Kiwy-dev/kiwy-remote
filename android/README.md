@@ -2,6 +2,31 @@
 
 Aplicación nativa para teléfonos ARM64 con Android 9 o posterior. La APK de prueba usa una firma local de desarrollo. La app abre el escritorio con WebRTC sin WebView y solicita la cámara solo al escanear un QR. No requiere permiso de micrófono ni de almacenamiento general.
 
+## Por código
+
+Este modo usa un número estable de 12 dígitos por instalación y servidor. **No hay servidor público configurado por defecto.** Si no conoces un servidor HTTPS de Kiwy compatible con [Quick v2](../pairing/QUICK.md), elige **Directo · QR o código** para conectar sin este servicio.
+
+1. Abre **Por código**, indica el mismo servidor HTTPS de confianza en ambos dispositivos y escribe el nombre que verá la otra persona. El servidor asigna y confirma identidades. Al cambiar de servidor, Android genera otra credencial y usa otra libreta. La credencial queda cifrada localmente con Android Keystore y no se envía al otro equipo.
+2. Toca **Conectarme**. Para recibir una llamada, mantén abierta la pantalla **Tu número**. El número sigue siendo el mismo al volver. Reinstalar la app o borrar sus datos puede cambiarlo.
+3. Para ver otra pantalla, escribe el número del otro equipo y toca **Llamar**. Quien recibe comprueba el número y el nombre declarado antes de aceptar o rechazar. La conexión directa se negocia solo después de la aceptación. Cloudflare STUN recibe la IP pública durante la búsqueda de rutas. Algunas redes pueden impedir la conexión.
+4. Al aceptar se abre una sesión cifrada. Cada archivo exige aceptación y elección de destino. Para ver la pantalla, el equipo que recibió la llamada debe ofrecerla. También debe autorizar los gestos de control cuando corresponda. Nadie obtiene acceso permanente por conocer tu número.
+
+**Guardados y recientes** conserva localmente los números, nombres y fechas de las conexiones verificadas para cada servidor. Toca **Guardar equipo** para añadir un alias. Usa **Llamar a…** para volver a conectar sin escribir el número. Siempre se requiere una nueva aceptación. Si cambia la identidad de un número, Kiwy lo bloquea. Confírmalo con el dueño por otro canal antes de olvidar el registro.
+
+Mientras ves video de un equipo guardado puedes tocar **Guardar miniatura**. Se guarda un solo cuadro remoto en los archivos privados de este Android. No se captura la pantalla local. Usa **Editar u olvidar → Olvidar** para retirar la miniatura y el registro o **Borrar historial y guardados** para vaciar la lista de ese servidor.
+
+## Archivos en Por código y Directo
+
+Con dos equipos compatibles con v2 puedes enviar un archivo por vez de hasta **300 GB decimales**. Elige un archivo de tamaño conocido y mantén la conexión hasta que el receptor confirme el guardado. Kiwy lee bloques de 36 KiB y comprueba el tamaño y SHA-256 al final. La transferencia usa WebRTC cifrado. No genera una segunda copia completa en la caché.
+
+Al elegir un archivo o un destino, Kiwy inicia un servicio de transferencia en primer plano para mantener la conexión mientras el selector de Android ocupa la pantalla. El servicio se detiene al cancelar el selector, al finalizar el envío o la recepción y al desconectar. Durante el traslado, Kiwy mantiene activa su propia pantalla mientras esté visible.
+
+Para ver el progreso y **Detener** desde la notificación, pulsa **Activar avisos de transferencia** si aparece. La [autorización de notificaciones de Android](https://developer.android.com/develop/ui/compose/notifications/notification-permission) es opcional para archivos. Siempre puedes volver al selector y cancelar o pulsar **Cancelar transferencia** en Kiwy. En Android 15 o posterior, mantén Kiwy visible durante envíos muy largos. El sistema [limita el tiempo de los servicios de sincronización en segundo plano](https://developer.android.com/develop/background-work/services/fgs/timeout). Si se agota, vuelve a Kiwy e inicia la transferencia otra vez.
+
+En Android el selector crea un destino vacío y el proveedor escribe en él durante la transferencia. **No abras el archivo hasta que Kiwy confirme que está verificado.** Elige un destino con espacio suficiente y permiso para crear y eliminar documentos. Si se cancela o falla, Kiwy intenta eliminar la copia parcial. Si el proveedor no admite limpieza o permisos persistentes y Android cierra la app, comprueba manualmente el destino antes de reintentar. Una transferencia sin avance se cancela a los dos minutos. No se reanuda después de una desconexión.
+
+Con versiones anteriores se mantiene un límite de **25 MiB** y se verifica el contenido en caché antes de guardarlo. El contenido no se abre ni se ejecuta automáticamente. Una verificación correcta confirma integridad, pero aún debes confiar en quien envía el archivo.
+
 ## Directo por QR o código largo
 
 Abre **Directo · QR o código** desde el inicio o **Mis equipos**. No necesitas Tailscale, una cuenta ni un servidor de vinculación. En esta modalidad cualquiera de los dos equipos puede enviar archivos. Quien crea la invitación también puede ofrecer su pantalla.
@@ -10,10 +35,10 @@ Abre **Directo · QR o código** desde el inicio o **Mis equipos**. No necesitas
 2. En el equipo que va a compartir pantalla elige **Crear invitación**. En el otro elige **Tengo una invitación**, escanea el QR o pega el código **K1O** y pulsa **Generar respuesta**. Usa **Copiar código** si el QR es demasiado grande o si los equipos están lejos.
 3. Devuelve la respuesta **K1A** a quien te invitó. En el primer equipo elige **Recibir respuesta**, escanea o pega la respuesta y pulsa **Conectar**. Ambos códigos caducan a los cinco minutos de crear la invitación. Incluyen direcciones de red en texto codificado. Envíalos solo por un canal privado y bórralos del portapapeles después de usarlos.
 4. Compara los **cinco grupos de cuatro caracteres** por voz o en persona, fuera del canal por el que recibiste los códigos. Solo si coinciden los 20 caracteres, confirma en ambos equipos. Si no coinciden, cancela. Sin ambas confirmaciones no se habilitan el envío de nombres o archivos ni la pantalla.
-5. Para compartir un archivo, toca **Enviar archivo**. Puedes mandar un archivo de hasta 25 MiB por vez. La otra persona debe aceptarlo y elegir el destino con el selector de Android. El canal WebRTC cifra la transferencia. Kiwy verifica el tamaño y SHA-256 antes de escribir el contenido en el destino. Un archivo íntegro aún puede ser peligroso. Kiwy no lo abre ni lo ejecuta. El envío solo se confirma cuando el receptor informa que ya lo guardó.
+5. Para compartir un archivo, toca **Enviar archivo**. La otra persona debe aceptarlo y elegir el destino. Consulta los límites de transferencia de la sección anterior.
 6. Para compartir desde Android, usa **Compartir este Android** y elige **Solo ver** o autoriza los gestos en esa sesión. Consulta la guía de permisos de pantalla y notificaciones más abajo. El otro equipo también debe aceptar la pantalla. Las transferencias se bloquean durante la asistencia. **Retirar control** deja solo imagen. **Detener** en la notificación o **Cerrar conexión** termina la sesión.
 
-La sesión dura como máximo 30 minutos desde la verificación. Si se interrumpe, crea una invitación nueva. El QR de Directo no sirve para las otras opciones de conexión. Consulta el [protocolo de Directo](../pairing/DIRECT.md) para los límites y la interoperabilidad.
+La sesión verificada no tiene límite de tiempo. Si se interrumpe, crea una invitación nueva. El QR de Directo no sirve para las otras opciones de conexión. Consulta el [protocolo de Directo](../pairing/DIRECT.md) para los límites y la interoperabilidad.
 
 ## Asistencia temporal sin VPN
 
@@ -30,7 +55,7 @@ La asistencia muestra una sola pantalla sin audio ni transferencia de archivos. 
 1. Elige **Compartir este Android**, escribe el servidor HTTPS y pulsa **Crear invitación**. Muestra el QR a la persona indicada o dale el servidor y el código. Confirma los seis dígitos.
 2. Elige **Solo ver** para mostrar la imagen. Acepta las notificaciones para mantener visible el botón **Detener**. Si lo denegaste, abre **Ajustes → Apps → Kiwy Remote → Notificaciones**. En el aviso de captura de Android elige una sola app si el sistema ofrece esa opción. La ventana de Kiwy y las apps con contenido protegido pueden verse negras.
 3. Si necesitas ayuda con toques o deslizamientos, usa **Configurar gestos** y abre **Accesibilidad → Apps descargadas o instaladas → Kiwy · Gestos de asistencia**. Si Android restringe este ajuste, usa **Solo ver**. Regresa a Kiwy, elige **Ver y controlar → Permitir esta vez** y autoriza la captura de pantalla completa. Cierra el contenido privado antes de comenzar. El servicio comprueba el nombre de la app activa para evitar gestos en Kiwy y en ventanas del sistema. No lee el texto de las ventanas. Los gestos excluyen los bordes y el teclado remoto.
-4. **Retirar control** vuelve a solo imagen. Para finalizar, pulsa **Detener** en la notificación o **Terminar sesión** en Kiwy. La sesión dura hasta 30 minutos. Puedes desactivar el servicio de gestos en **Ajustes → Accesibilidad** cuando acabes.
+4. **Retirar control** vuelve a solo imagen. Para finalizar, pulsa **Detener** en la notificación o **Terminar sesión** en Kiwy. La sesión activa no tiene límite de tiempo. Puedes desactivar el servicio de gestos en **Ajustes → Accesibilidad** cuando acabes.
 
 ## Conectar con Tailscale
 

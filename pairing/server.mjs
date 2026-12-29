@@ -10,7 +10,7 @@ const random = bytes => randomBytes(bytes).toString('base64url');
 const digits = n => String(randomInt(10 ** n)).padStart(n,'0');
 const fail = (status, message) => { throw Object.assign(new Error(message), {status}); };
 const minute = 60;
-const sessionDuration = 30 * minute;
+const abandonedAfter = 30 * minute; // Only when a peer stops polling.
 function peerInfo(body) {
   const name = typeof body.name === 'string' ? body.name.trim() : '';
   if (!name || name.length > 64 || /[\p{Cc}\p{Cf}]/u.test(name)) fail(400,'Nombre inválido.');
@@ -75,7 +75,7 @@ export function service({clock=()=>Math.floor(Date.now()/1000), ice=()=>[]}={}) 
       own.approved=true;
       if (peer.approved && room.status!=='ready') {
         room.status='ready';
-        room.expires=now+sessionDuration;
+        room.host.lastSeen=room.guest.lastSeen=now;
       }
     } else if (path==='signal') {
       if (room.status!=='ready') fail(409,'Falta la confirmación de ambos equipos.');
@@ -87,6 +87,10 @@ export function service({clock=()=>Math.floor(Date.now()/1000), ice=()=>[]}={}) 
       return {ok:true};
     } else if (path!=='state') fail(404,'Ruta no disponible.');
     const ready=room.status==='ready';
+    if (ready) {
+      own.lastSeen=now;
+      room.expires=Math.min(own.lastSeen,peer.lastSeen)+abandonedAfter;
+    }
     const description=isHost?room.answer:room.offer;
     return {status:room.status,peer:peer?.name ?? '',peerPlatform:peer?.platform ?? '',
       peerControl:peer?.control === true,check:peer?room.check:'',approved:own.approved,expires:room.expires,

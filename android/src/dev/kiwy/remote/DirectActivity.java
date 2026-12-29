@@ -21,26 +21,32 @@ import static dev.kiwy.remote.PairAPI.json;
 /** One ephemeral, mutually confirmed peer. All activity results belong to this session only. */
 public final class DirectActivity extends Activity implements DirectLink.Listener,DirectTransfer.Listener {
     private static final int SCAN=8,OPEN=41,SAVE=42;
-    private KiwyTheme theme;
+    KiwyTheme theme;
     private LinearLayout root,content;
     private ScrollView scroll;
     private TextView notice;
     private Button exit,controls;
     private CheckBox stun;
     private EditText field;
-    private DirectLink link;
+    DirectLink link;
     private DirectTransfer transfer;
     private PairingViewer viewer;
     private ShareSession sharing;
     private String peerPlatform;
-    private boolean answerMode,active,selecting,finishing,mediaRequested;
+    boolean active;
+    private boolean answerMode,selecting,finishing,mediaRequested;
+    private QuickLobby quick;
+    private Button thumbnail;
     private DirectTransfer selected;
-    private int dp(int unit){return Math.round(unit*getResources().getDisplayMetrics().density);}
-    private void add(View v,int pad){
+    private Intent pendingPicker;
+    private int pickerRequest;
+    private boolean pickerOpen;
+    int dp(int unit){return Math.round(unit*getResources().getDisplayMetrics().density);}
+    void add(View v,int pad){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(pad);
         content.addView(v,p);
     }
-    private TextView label(String value,int size,boolean bold){
+    TextView label(String value,int size,boolean bold){
         TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(bold?theme.ink:theme.muted);
         v.setLineSpacing(dp(2),1);
         if(bold)v.setTypeface(Typeface.DEFAULT_BOLD);
@@ -52,18 +58,18 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary?theme.accent:theme.secondary));
         b.setOnClickListener(v->action.run());return b;
     }
-    private void action(String title,boolean primary,Runnable click){add(button(title,primary,click),8);}
-    private void paragraph(String value){add(label(value,16,false),8);}
-    private void page(String title){
+    void action(String title,boolean primary,Runnable click){add(button(title,primary,click),8);}
+    void paragraph(String value){add(label(value,16,false),8);}
+    void page(String title){
         getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
         if(field!=null)field.setText("");field=null;
         content.removeAllViews();scroll.scrollTo(0,0);
         TextView heading=label(title,25,true);heading.setAccessibilityHeading(true);add(heading,4);
         notice.setText("");
-        exit.setText(link==null?"Volver":"Cerrar conexión");
+        exit.setText(link!=null?"Cerrar conexión":quick!=null && quick.listening()?"Cancelar":"Volver");
     }
     @Override public void onCreate(Bundle saved){
-        super.onCreate(saved);DirectFile.coldStart(getCacheDir());theme=new KiwyTheme(this);
+        super.onCreate(saved);DirectFile.coldStart(getCacheDir());StreamDestination.coldStart(this);theme=new KiwyTheme(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(theme.page);
         root.setOnApplyWindowInsetsListener((v,in)->{
@@ -82,14 +88,18 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
         notice=label("",15,false);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(notice);
+        thumbnail=button("Guardar miniatura",false,this::saveThumbnail);
+        thumbnail.setVisibility(View.GONE);root.addView(thumbnail);
         LinearLayout tools=new LinearLayout(this);root.addView(tools);
         controls=button("Controles",true,this::remoteActions);controls.setVisibility(View.GONE);
-        exit=button("Volver",false,()->{if(link!=null)end("Conexión cerrada.");else finish();});
+        exit=button("Volver",false,()->{if(link!=null || quick!=null && quick.listening())end("Conexión cerrada.");else finish();});
         tools.addView(controls,new LinearLayout.LayoutParams(0,-2,1));
         tools.addView(exit,new LinearLayout.LayoutParams(0,-2,1));
+        if(getIntent().getBooleanExtra("quick",false))quick=new QuickLobby(this);
         home();
     }
     private void home(){
+        if(quick!=null){quick.home();return;}
         page("Conexión directa");
         paragraph("Ambos pueden enviar archivos. Quien crea la invitación también puede compartir su pantalla. Necesitan dos códigos y una verificación mutua.");
         stun=new CheckBox(this);stun.setText("Usar STUN para conectar por Internet");stun.setTextColor(theme.ink);stun.setChecked(true);
@@ -98,6 +108,14 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         action("Crear invitación",true,()->begin(true,null));
         action("Tengo una invitación",false,()->input(false));
         paragraph("La invitación vence en cinco minutos. Los dos códigos incluyen direcciones IP y comparten el vencimiento. Envíalos en privado.");
+        SharedPreferences history=getSharedPreferences("quick",0);
+        long previous=history.getLong("manual",0);
+        if(previous>0){
+            paragraph("Último enlace manual verificado · "+
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new java.util.Date(previous))+
+                ". Para reconectar, genera códigos nuevos.");
+            action("Borrar este registro",false,()->{history.edit().remove("manual").apply();home();});
+        }
     }
     private void input(boolean answer){
         answerMode=answer;
@@ -129,14 +147,15 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             page("Conectando equipos…");link.accept(text);
         }else begin(false,text);
     }
-    private void begin(boolean host,String code){
+    void begin(boolean host,String code){
         if(link!=null || ShareSession.current!=null){notice.setText("Cierra la asistencia activa antes de iniciar otra.");return;}
-        link=new DirectLink(host,stun.isChecked(),this);
-        page(host?"Preparando invitación…":"Preparando respuesta…");
+        link=new DirectLink(host,quick!=null || stun.isChecked(),this);
+        page(quick!=null?"Conectando equipos…":host?"Preparando invitación…":"Preparando respuesta…");
         paragraph("Buscando rutas directas. Esto puede tardar unos segundos.");
         link.start(this,code);
     }
     @Override public void present(String code,boolean invitation){
+        if(quick!=null){quick.signal(code,invitation);return;}
         page(invitation?"Envía la invitación":"Devuelve la respuesta");
         paragraph(invitation?"En el otro equipo elige Tengo una invitación. Pídele el QR o código de respuesta.":"Entrega este QR o código a quien te invitó. Deja esta pantalla abierta hasta conectar.");
         if(link.noPublicCandidate())
@@ -163,6 +182,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         else notice.setText("Esperando la conexión del otro equipo…");
     }
     @Override public void compare(String value){
+        if(quick!=null){quick.open();return;}
         page("Compara los 20 caracteres");
         paragraph("Comprueba los cinco grupos por voz o en persona. Si algún carácter cambia, cierra la conexión.");
         TextView text=label(value,24,true);text.setTextColor(theme.accent);text.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
@@ -174,46 +194,112 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         });
         action("No coinciden · Cancelar",false,()->end("Verificación cancelada."));
     }
-    @Override public void verified(){ready("Identidad confirmada por ambos equipos.");}
-    private void ready(String message){
+    @Override public void verified(){
+        if(quick!=null)quick.verified();
+        else getSharedPreferences("quick",0).edit().putLong("manual",System.currentTimeMillis()).apply();
+        ready(quick==null?"Identidad confirmada por ambos equipos.":"Llamada aceptada. Conexión cifrada.");
+    }
+    void profileUpdated(){
+        if(viewer==null){ready("Equipo guardado.");return;}
+        thumbnail.setText("Guardar miniatura");progress("Equipo guardado.");
+    }
+    private void saveThumbnail(){
+        PairingViewer source=viewer;
+        if(quick==null || source==null || !available())return;
+        if(!quick.saved()){quick.save();return;}
+        if(!source.thumbnail(bitmap->{
+            if(active && viewer==source && quick.saved() && available())quick.thumbnail(bitmap);
+        }))progress("Espera a recibir la imagen.");
+        else progress("Esperando el siguiente cuadro…");
+    }
+    void ready(String message){
         if(!available())return;
         page("Conexión verificada");
-        paragraph("Los archivos se cifran durante el envío. Cada persona elige qué acepta y dónde lo guarda. Máximo 25 MiB por archivo.");
+        paragraph("Cada persona elige qué acepta y dónde lo guarda. "+(link.streaming()?"Hasta 300 GB por archivo.":"Este equipo admite hasta 25 MiB por archivo."));
+        if(quick!=null)action(quick.saved()?"Editar alias":"Guardar equipo",false,quick::save);
         action("Enviar archivo",true,this::choose);
         if(link.host){
             action("Compartir este Android",false,this::share);
             paragraph("Android pedirá permiso antes de mostrar tu pantalla. Durante la asistencia se pausan las transferencias.");
         }else paragraph("El otro equipo puede ofrecerte ver su pantalla. Tú eliges si quieres conectarte.");
+        if(!getSystemService(NotificationManager.class).areNotificationsEnabled())
+            action("Activar avisos de transferencia",false,this::notificationHelp);
         notice.setText(message);
+    }
+    private void notificationHelp(){
+        new AlertDialog.Builder(this).setTitle("Avisos de transferencia")
+            .setMessage("Puedes ver el progreso y tocar Detener mientras eliges o transfieres un archivo. En el siguiente aviso permite las notificaciones. También puedes activarlas en Ajustes → Apps → Kiwy Remote → Notificaciones.")
+            .setNegativeButton("Ahora no",null).setPositiveButton("Continuar",(d,i)->{
+                if(!available() || busy())return;
+                if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},43);
+                else try{
+                    startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));
+                }catch(ActivityNotFoundException missing){progress("Activa las notificaciones de Kiwy desde Ajustes.");}
+            }).show();
+    }
+    @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
+        super.onRequestPermissionsResult(request,permissions,results);
+        if(request==43 && available() && !busy())ready(getSystemService(NotificationManager.class).areNotificationsEnabled()?
+            "Notificaciones activadas.":"Puedes cancelar desde Kiwy o activar los avisos en Ajustes.");
     }
     private boolean available(){return !finishing && link!=null && link.ready();}
     private boolean busy(){return selecting || transfer!=null || sharing!=null || viewer!=null || mediaRequested || ShareSession.current!=null;}
     private void choose(){
         if(!available() || busy())return;
-        selecting=true;
-        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),OPEN);}
-        catch(ActivityNotFoundException e){selecting=false;notice.setText("Se necesita un selector de archivos de Android.");}
+        preparePicker(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),OPEN);
+    }
+    private void preparePicker(Intent intent,int request){
+        pendingPicker=intent;pickerRequest=request;selecting=true;
+        if(!FileTransferService.begin(this))stopFile("Abre Kiwy y vuelve a intentar la transferencia.");
+    }
+    void openDocumentPicker(){
+        if(!available() || !active || !selecting || pendingPicker==null || ShareSession.current!=null){
+            stopFile("Selección cancelada.");return;
+        }
+        Intent picker=pendingPicker;pendingPicker=null;pickerOpen=true;
+        try{startActivityForResult(picker,pickerRequest);}
+        catch(RuntimeException unavailable){pickerOpen=false;stopFile("Se necesita un selector de archivos de Android.");}
+    }
+    private void releaseFile(){
+        int request=pickerRequest;
+        boolean dismiss=pickerOpen;
+        pickerOpen=selecting=false;selected=null;pickerRequest=0;pendingPicker=null;
+        root.setKeepScreenOn(false);
+        FileTransferService.release(this);
+        if(dismiss)try{finishActivity(request);}catch(RuntimeException ignored){}
+    }
+    void stopFile(String reason){
+        if(transfer!=null)transfer.cancel(reason);
+        else{releaseFile();if(available())ready(reason);}
     }
     private void transferPage(String title){
-        page(title);action("Cancelar transferencia",false,()->{if(transfer!=null)transfer.cancel("Transferencia cancelada.");});
+        root.setKeepScreenOn(true);
+        FileTransferService.update(this,transfer==null,-1);
+        page(title);action("Cancelar transferencia",false,()->stopFile("Transferencia cancelada."));
     }
     @Override public void offered(DirectFile item){
         page("Archivo entrante");
         paragraph("El otro equipo quiere enviarte");
         add(label(item.name,19,true),10);
-        paragraph(android.text.format.Formatter.formatFileSize(this,item.size)+" · Se comprobará la integridad antes de guardar. Acepta solo archivos que esperes.");
+        paragraph(android.text.format.Formatter.formatFileSize(this,item.size)+" · "+(item.streaming?
+            "Se escribirá en el destino elegido y se comprobará al terminar. No lo abras durante la transferencia.":
+            "Se comprobará la integridad antes de guardar.")+" Acepta solo archivos que esperes.");
         action("Rechazar archivo",false,()->{if(transfer!=null)transfer.cancel("Archivo rechazado.");});
         action("Aceptar y elegir destino",true,()->{
             if(!available() || transfer==null || selecting || ShareSession.current!=null)return;
-            selected=transfer;selecting=true;
-            try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,item.name),SAVE);}
-            catch(ActivityNotFoundException e){selected=null;selecting=false;transfer.cancel("Abre un selector de archivos compatible.");}
+            selected=transfer;
+            preparePicker(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,item.name),SAVE);
         });
     }
     @Override public void progress(String message){notice.setText(message);}
+    @Override public void fileProgress(boolean sending,int percent){
+        FileTransferService.update(this,sending,percent);
+    }
     @Override public void finished(String message){
-        transfer=null;
+        releaseFile();transfer=null;
         if(!finishing)ready(message);
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
@@ -222,20 +308,22 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             if(result==RESULT_OK && data!=null && field!=null)submit(data.getStringExtra("host"));
             return;
         }
-        if(request!=OPEN && request!=SAVE)return;
-        selecting=false;
+        if((request!=OPEN && request!=SAVE) || !selecting || !pickerOpen || pickerRequest!=request)return;
+        pickerOpen=selecting=false;pickerRequest=0;
         DirectTransfer target=selected;selected=null;
-        if(!available() || viewer!=null || sharing!=null || ShareSession.current!=null)return;
+        if(!available() || viewer!=null || sharing!=null || ShareSession.current!=null){
+            stopFile("La selección se canceló.");return;
+        }
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
         if(uri==null || !"content".equals(uri.getScheme())){
-            if(target!=null && target==transfer)target.cancel("Recepción cancelada.");return;
+            stopFile(request==SAVE?"Recepción cancelada.":"Selección cancelada.");return;
         }
         if(request==OPEN && transfer==null){
             transferPage("Preparando envío");
             transfer=new DirectTransfer(this,link,this,true);transfer.send(uri);
         }else if(request==SAVE && target!=null && target==transfer){
             transferPage("Recibiendo archivo");target.save(uri);
-        }
+        }else stopFile("La solicitud ya no está activa.");
     }
     @Override public void incoming(JSONObject msg){
         if(!available())return;
@@ -262,8 +350,11 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             if(!id.matches("[0-9a-f]{32}")){end("Identificador no válido.");return;}
             if(busy() || !active){link.send(json("t","cancel","id",id));return;}
             try{
-                if(!(msg.opt("size") instanceof Integer) || !(msg.opt("name") instanceof String))throw new IllegalArgumentException();
-                DirectFile item=new DirectFile(id,msg.optString("name"),msg.optLong("size"),msg.optString("sha"));
+                Object length=msg.opt("size");
+                if(!(length instanceof Integer || length instanceof Long) || !(msg.opt("name") instanceof String) ||
+                    (link.streaming()?!Integer.valueOf(2).equals(msg.opt("v")):msg.has("v") && !Integer.valueOf(1).equals(msg.opt("v"))))throw new IllegalArgumentException();
+                DirectFile item=link.streaming()?DirectFile.stream(id,msg.optString("name"),msg.optLong("size")):
+                    new DirectFile(id,msg.optString("name"),msg.optLong("size"),msg.optString("sha"));
                 transfer=new DirectTransfer(this,link,this,false);transfer.receive(item);
             }catch(IllegalArgumentException e){link.send(json("t","cancel","id",id));notice.setText("Se rechazó un archivo no válido o demasiado grande.");}
         }else if(transfer!=null)transfer.message(msg);
@@ -281,6 +372,8 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     private void view(String sdp,boolean control){
         if(!available() || viewer!=null || ShareSession.current!=null)return;
         scroll.setVisibility(View.GONE);
+        thumbnail.setVisibility(quick!=null?View.VISIBLE:View.GONE);
+        if(quick!=null)thumbnail.setText(quick.saved()?"Guardar miniatura":"Guardar equipo");
         viewer=new PairingViewer(this,this::progress,()->end(notice.getText().toString()),
             enabled->controls.setVisibility(enabled?View.VISIBLE:View.GONE),control,"android".equals(peerPlatform));
         root.addView(viewer.view(),0,new LinearLayout.LayoutParams(-1,0,1));
@@ -308,12 +401,15 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         }).setNegativeButton("Cerrar",null).show();
     }
     @Override public void failure(String reason){end(reason);}
-    private void end(String reason){
+    void end(String reason){
         if(finishing)return;finishing=true;
         if(transfer!=null)transfer.cancel("Conexión cerrada.");
+        releaseFile();
         if(sharing!=null)sharing.stop(reason);
         if(viewer!=null){viewer.close();root.removeView(viewer.view());viewer=null;}
+        if(quick!=null)quick.close();
         if(link!=null)link.close();link=null;
+        thumbnail.setVisibility(View.GONE);
         controls.setVisibility(View.GONE);scroll.setVisibility(View.VISIBLE);
         mediaRequested=selecting=false;selected=null;peerPlatform=null;
         if(!isFinishing() && !isDestroyed()){home();notice.setText(reason);}
@@ -329,6 +425,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(!focus && viewer!=null)viewer.release();
     }
     @Override protected void onStop(){
+        if(quick!=null && quick.listening())end("Se detuvo la recepción de llamadas al salir de esta pantalla.");
         if(viewer!=null)end("Se cerró la asistencia al salir del visor.");
         super.onStop();
     }

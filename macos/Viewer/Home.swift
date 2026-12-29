@@ -9,6 +9,7 @@ private final class Workspace: ObservableObject {
     @Published var settings = false
     @Published var assistance = false
     @Published var direct:DirectRole?
+    @Published var quick=false
     @Published var manual = false
     @Published var remote: Directory?
     @Published var address = ""
@@ -100,6 +101,7 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         model.settings = false
         model.assistance = false
         model.direct = nil
+        model.quick = false
         model.folders = false
         Self.hideDockWhenIdle()
     }
@@ -132,7 +134,7 @@ private struct Home:View {
                     } else {
                         switch model.section {
                         case .home:
-                            Overview(store:model.local,go:go,direct:{model.direct=$0})
+                            Overview(store:model.local,go:go,direct:{model.direct=$0},quick:{model.quick=true})
                         case .permissions:
                             AccessGuide(store:model.local,permission:permission,folders:{model.folders=true},
                                         settings:{model.settings=true})
@@ -154,6 +156,7 @@ private struct Home:View {
         }
         .frame(minWidth:825,minHeight:525)
         .tint(KiwyStyle.tint)
+        .sheet(isPresented:$model.quick){QuickView(permission:permission)}
         .sheet(item:$model.direct){role in DirectView(role:role,permission:permission)}
         .sheet(isPresented:$model.assistance){KiwyPairingView(permission:permission)}
         .sheet(isPresented:$model.folders){ReceiveFoldersView()}
@@ -194,9 +197,10 @@ private struct Home:View {
             HStack(spacing:9) {
                 Image(nsImage:KiwyStyle.mark).renderingMode(.template).resizable().scaledToFit().foregroundStyle(KiwyStyle.tint).frame(width:43,height:43).accessibilityHidden(true)
                 Text("Kiwy Remote").font(.system(size:18,weight:.bold,design:.rounded))
-            }.padding(.vertical,18).padding(.horizontal,6)
+            }.padding(.vertical,13).padding(.horizontal,6)
             row("Inicio","house",selected:!model.settings && model.section == .home){go(.home)}
-            row("Directo","qrcode"){model.direct = .create}
+            row("Por código","number"){model.quick=true}
+            row("Directo por QR","qrcode"){model.direct = .create}
             row("Mis equipos","desktopcomputer",selected:!model.settings && model.section == .devices){go(.devices)}
             row("Compartir esta Mac","rectangle.on.rectangle",selected:!model.settings && model.section == .sharing){go(.sharing)}
             row("Con servidor","person.2.wave.2"){model.assistance=true}
@@ -221,7 +225,7 @@ private struct Home:View {
                 Text(title).font(.system(size:13,weight:selected ? .semibold:.regular))
                 Spacer(minLength:0)
             }
-            .padding(.horizontal,11).frame(height:37)
+            .padding(.horizontal,11).frame(height:33)
             .foregroundStyle(selected ? KiwyStyle.tint:Color.primary)
             .background(selected ? KiwyStyle.tint.opacity(0.10):.clear,in:RoundedRectangle(cornerRadius:11))
             .contentShape(Rectangle())
@@ -249,19 +253,20 @@ private struct Overview:View {
     @ObservedObject var store:Directory
     let go:(Workspace.Section)->Void
     let direct:(DirectRole)->Void
+    let quick:()->Void
     var body:some View {
         PageHeading("Conecta tus equipos","Comparte la pantalla o envía archivos entre dos equipos.")
         HStack(alignment:.top,spacing:16) {
-            Image(systemName:"qrcode").font(.system(size:32)).foregroundStyle(KiwyStyle.onDark).accessibilityHidden(true)
+            Image(systemName:"number").font(.system(size:32)).foregroundStyle(KiwyStyle.onDark).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:10) {
-                Text("Directo").font(.system(size:20,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
-                Text("Intercambia dos códigos o QR y compara la huella. Sin cuenta, servidor de vinculación ni Tailscale.")
+                Text("Conexión por código").font(.system(size:20,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
+                Text("Usa un número de 12 dígitos con tu servidor de Kiwy. La otra persona acepta cada conexión. Sin servidor, elige Directo por QR.")
                     .fixedSize(horizontal:false,vertical:true).lineSpacing(2)
                 HStack(spacing:12) {
-                    Button("Crear invitación"){direct(.create)}.buttonStyle(.plain).font(.headline)
+                    Button("Por código y guardados",action:quick).buttonStyle(.plain).font(.headline)
                         .padding(.horizontal,16).frame(height:36).foregroundStyle(.black)
                         .background(KiwyStyle.onDark,in:RoundedRectangle(cornerRadius:10))
-                    Button("Tengo una invitación"){direct(.join)}.buttonStyle(.plain).font(.headline)
+                    Button("Directo por QR"){direct(.create)}.buttonStyle(.plain).font(.headline)
                         .padding(.horizontal,13).frame(height:36)
                         .overlay(RoundedRectangle(cornerRadius:10).stroke(.white.opacity(0.6)))
                 }.padding(.top,4)

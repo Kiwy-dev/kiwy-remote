@@ -1,0 +1,72 @@
+using System.IO;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Windows.Media.Imaging;
+
+namespace KiwyRemote;
+
+// Separate current-user DPAPI records. History never contains signaling codes or keys.
+internal static class DeviceStore
+{
+    static string HistoryPath=>Path.Combine(Profile.Folder,"recent-v2.dat");
+    static byte[] Purpose(string purpose)=>System.Text.Encoding.UTF8.GetBytes("Kiwy Remote v2 "+purpose);
+    static byte[] Read(string path,string purpose,int max){
+        if(new FileInfo(path).Length>max)throw new InvalidDataException();
+        return ProtectedData.Unprotect(File.ReadAllBytes(path),Purpose(purpose),DataProtectionScope.CurrentUser);
+    }
+    static void Write(string path,string purpose,byte[] data,bool overwrite=true){
+        Directory.CreateDirectory(Profile.Folder);
+        string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+        try{
+            File.WriteAllBytes(temp,ProtectedData.Protect(data,Purpose(purpose),DataProtectionScope.CurrentUser));
+            File.Move(temp,path,overwrite);
+        }finally{File.Delete(temp);}
+    }
+    internal static string Key(string origin){
+        string file="quick-"+Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(origin)))+".dat";
+        string path=Path.Combine(Profile.Folder,file);
+        if(!File.Exists(path)){
+            byte[] fresh=RandomNumberGenerator.GetBytes(32);
+            try{Write(path,origin,fresh,false);}
+            catch(IOException) when(File.Exists(path)){}
+            finally{CryptographicOperations.ZeroMemory(fresh);}
+        }
+        var key=Read(path,origin,4096);
+        try{
+            if(key.Length!=32)throw new InvalidDataException();
+            return Convert.ToHexStringLower(key);
+        }finally{CryptographicOperations.ZeroMemory(key);}
+    }
+    public static List<RecentDevice> Load(){
+        if(!File.Exists(HistoryPath))return [];
+        var items=JsonSerializer.Deserialize<List<RecentDevice>>(Read(HistoryPath,"devices",6_000_000))??[];
+        if(items.Count>RecentDevices.Capacity || items.Count(d=>d.Favorite)>RecentDevices.MaxSaved)
+            throw new InvalidDataException();
+        return items;
+    }
+    static void Save(List<RecentDevice> items)=>Write(HistoryPath,"devices",JsonSerializer.SerializeToUtf8Bytes(items));
+    public static RecentDevice Add(bool host,QuickCall? call){
+        var items=Load();
+        var device=RecentDevices.Record(items,host,call?.Origin??"",call?.Peer,DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Save(items);return device;
+    }
+    public static void Change(string id,Func<RecentDevice,RecentDevice?> update){
+        var items=Load();
+        int index=items.FindIndex(d=>d.Id==id);
+        if(index<0)throw new InvalidDataException();
+        var replacement=update(items[index]);
+        if(replacement==null)items.RemoveAt(index);
+        else items[index]=replacement;
+        if(items.Count(d=>d.Favorite)>RecentDevices.MaxSaved)throw new InvalidOperationException();
+        Save(items);
+    }
+    public static void ClearRecent()=>Save(Load().Where(d=>d.Favorite).ToList());
+    public static BitmapSource? Preview(byte[]? jpeg){
+        if(jpeg==null)return null;
+        if(jpeg.Length is 0 or >49152)throw new InvalidDataException();
+        using var input=new MemoryStream(jpeg);
+        var frames=new JpegBitmapDecoder(input,BitmapCreateOptions.IgnoreColorProfile,BitmapCacheOption.OnLoad).Frames;
+        if(frames.Count!=1 || frames[0].PixelWidth!=192 || frames[0].PixelHeight!=108)throw new InvalidDataException();
+        var result=frames[0];result.Freeze();return result;
+    }
+}

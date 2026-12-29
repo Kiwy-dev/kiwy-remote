@@ -60,12 +60,20 @@ internal static class LocalRtc
                 "Content-Type: "+mime+"; charset=utf-8\r\nCache-Control: no-store\r\n"+
                 "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; frame-ancestors 'none'");
         };
+        int queued=0;bool overflow=false;
         core.WebMessageReceived+=(_,e)=>{
-            if(closed() || core.Source!=origin || e.Source!=origin)return;
+            if(overflow || closed() || core.Source!=origin || e.Source!=origin)return;
+            if(origin==Data && queued>=64){
+                overflow=true;_=surface.Dispatcher.InvokeAsync(failure);return;
+            }
             var raw=e.WebMessageAsJson;
             if(raw.Length>135000){_=surface.Dispatcher.InvokeAsync(failure);return;}
             // WebView callbacks must return before any native consent dialogs.
-            _=surface.Dispatcher.InvokeAsync(()=>{if(!closed() && core.Source==origin)receive(raw);});
+            queued++;
+            _=surface.Dispatcher.InvokeAsync(()=>{
+                queued--;
+                if(!closed() && core.Source==origin)receive(raw);
+            });
         };
         core.ProcessFailed+=(_,_)=>surface.Dispatcher.InvokeAsync(failure);
         core.Navigate(origin);

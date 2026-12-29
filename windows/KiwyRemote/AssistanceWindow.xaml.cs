@@ -17,6 +17,13 @@ internal partial class AssistanceWindow : Window
     bool closed,initialized,selected,signalled,connected,loaded;
     long expires,deadline;
     string? pending;
+    string? historyId;
+    bool videoShown;
+    public string? HistoryId {
+        get=>historyId;
+        set{historyId=value;if(!host && videoShown && value!=null)KeepPreview.Visibility=Visibility.Visible;}
+    }
+    bool previewPending;
     public bool Received {get;private set;}
     public string Result {get;private set;}="Asistencia terminada.";
 
@@ -45,7 +52,7 @@ internal partial class AssistanceWindow : Window
                 return;
             }
             if(input.Allowed && !input.CanContinue())RevokeLocal();
-            if(DateTimeOffset.UtcNow.ToUnixTimeSeconds()>=expires || cancellation.IsCancellationRequested ||
+            if((!connected && expires!=0 && DateTimeOffset.UtcNow.ToUnixTimeSeconds()>=expires) || cancellation.IsCancellationRequested ||
                (deadline!=0 && Environment.TickCount64>deadline && !connected))
                 Finish("Se cerró la asistencia por vencimiento o falta de conexión.");
         };
@@ -61,6 +68,14 @@ internal partial class AssistanceWindow : Window
     void StopSession(object sender,RoutedEventArgs e)=>Close();
     void EnterVideo(object sender,RoutedEventArgs e){
         if(initialized && !closed){Surface.Focus();Post(new{type="focus"});}
+    }
+    void PreviewClick(object sender,RoutedEventArgs e){
+        if(closed || host || HistoryId==null || !connected || !Received || previewPending)return;
+        if(MessageBox.Show(this,"¿Guardar una imagen pequeña de la pantalla que estás viendo? Puede contener datos privados. Se guardará solo en el historial de este usuario de Windows.",
+            "Guardar una miniatura",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+        if(closed || !connected || cancellation.IsCancellationRequested)return;
+        previewPending=true;KeepPreview.IsEnabled=false;
+        try{Post(new{type="preview"});}catch(Exception){Finish("Se perdió la conexión de pantalla.");}
     }
     void RevokeInput(object sender,RoutedEventArgs e)=>RevokeLocal();
     void RevokeLocal(){
@@ -131,7 +146,17 @@ internal partial class AssistanceWindow : Window
                 case "video" when !host:
                     State.Text=msg.GetProperty("enabled").GetBoolean() && room.Control
                         ?"Control autorizado. Pulsa F8 para volver a Kiwy.":"Solo vista · El anfitrión conserva el control.";
+                    videoShown=true;if(HistoryId!=null)KeepPreview.Visibility=Visibility.Visible;
                     FocusVideo.Visibility=Visibility.Visible;
+                    break;
+                case "preview" when !host && connected && HistoryId!=null && previewPending:
+                    previewPending=false;KeepPreview.IsEnabled=true;
+                    try{
+                        var jpeg=Convert.FromBase64String(msg.GetProperty("jpeg").GetString()!);
+                        DeviceStore.Preview(jpeg);
+                        DeviceStore.Change(HistoryId,d=>d with{Thumbnail=jpeg});
+                        KeepPreview.Content="Miniatura guardada · Actualizar";
+                    }catch(Exception){KeepPreview.Content="Error al guardar · Reintentar";}
                     break;
                 case "focus":Stop.Focus();break;
                 case "end":Finish("La otra persona dejó de compartir, se canceló la selección o se interrumpió la conexión.");break;

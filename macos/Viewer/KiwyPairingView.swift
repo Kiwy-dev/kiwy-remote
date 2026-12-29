@@ -152,16 +152,18 @@ private final class PairSession: ObservableObject {
                     let state=try await client.post(confirm ? "approve":"state",["received":received],token:key)
                     guard run==generation else{return}
                     if confirm {approved=true}
-                    guard let expires=state.expires,Double(expires)>Date().timeIntervalSince1970 else{throw AlertMessage("La sala venció.")}
-                    let end=Date(timeIntervalSince1970:Double(expires))
-                    if deadline != end {
-                        let seconds=end.timeIntervalSinceNow
-                        guard seconds>0,seconds<=1900 else{throw AlertMessage("La hora del servidor no coincide.")}
-                        deadline=end
-                        expiry?.cancel()
-                        expiry=Task { [weak self] in
-                            try? await Task.sleep(nanoseconds:UInt64(seconds*1e9))
-                            if !Task.isCancelled,self?.generation==run {self?.stop("La sesión venció.")}
+                    if !received {
+                        guard let expires=state.expires,Double(expires)>Date().timeIntervalSince1970 else{throw AlertMessage("La sala venció.")}
+                        let end=Date(timeIntervalSince1970:Double(expires))
+                        if deadline != end {
+                            let seconds=end.timeIntervalSinceNow
+                            guard seconds>0,seconds<=1900 else{throw AlertMessage("La hora del servidor no coincide.")}
+                            deadline=end
+                            expiry?.cancel()
+                            expiry=Task { [weak self] in
+                                try? await Task.sleep(nanoseconds:UInt64(seconds*1e9))
+                                if !Task.isCancelled,self?.generation==run {self?.stop("La sesión venció.")}
+                            }
                         }
                     }
                     switch state.status {
@@ -210,6 +212,7 @@ private final class PairSession: ObservableObject {
                                 _=try await client.post("signal",["type":"answer","sdp":reply],token:key)
                             }
                             guard run==generation else{return}
+                            expiry?.cancel();expiry=nil;deadline=nil
                             received=true
                             watching = !host
                             notice=controlActive ? "Control compartido durante esta sesión." : "Conexión de video establecida."
@@ -302,7 +305,7 @@ struct KiwyPairingView:View {
                 Text("Tu nombre en el otro equipo").font(.headline).padding(.top,6)
                 TextField("Nombre visible",text:$model.name)
             }.textFieldStyle(.roundedBorder).controlSize(.large)
-            Guidance(text:"Ambos equipos deben usar el mismo servidor HTTPS de Kiwy. El código caduca en 3 minutos. Cada sesión dura hasta 30 minutos.")
+            Guidance(text:"Ambos equipos deben usar el mismo servidor HTTPS de Kiwy. El código caduca en 3 minutos. La sesión sigue activa hasta que terminen o se pierda la conexión.")
             Button(model.hosting ? "Crear invitación":"Unirme a la sesión"){model.start(host:model.hosting)}.buttonStyle(KiwyAction())
         }.onChange(of:model.hosting){_ in model.code="";model.notice=""}
     }

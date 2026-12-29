@@ -78,7 +78,7 @@ public final class ShareActivity extends Activity {
         if(room==null){
             address=field("Servidor de vinculación","https://…",17);
             name=field("Tu nombre en el otro equipo","Android",1);name.setText("Android");
-            add(content,text("Usa el mismo servidor HTTPS en ambos equipos. No necesitas Tailscale. La invitación vence en 3 minutos y la sesión dura hasta 30 minutos.",15,false),10);
+            add(content,text("Usa el mismo servidor HTTPS en ambos equipos. No necesitas Tailscale. La invitación vence en 3 minutos. Puedes terminar la sesión cuando quieras.",15,false),10);
             add(content,button("Crear invitación",true,this::create),14);
         }else if(room.sharing){
             if(room.control)add(content,button("Retirar control",true,room::revokeControl),8);

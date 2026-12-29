@@ -61,6 +61,14 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
         }
     }
     View view(){return stage;}
+    boolean thumbnail(Consumer<android.graphics.Bitmap> receive){
+        if(closed || !rendered || !gate.connected || video==null)return false;
+        // One frame from the authorized remote texture only, never the screen or the camera.
+        screen.addFrameListener(bitmap->ui(()->{
+            if(bitmap!=null && gate.connected && rendered && video!=null)receive.accept(bitmap);
+        }),0.125f);
+        return true;
+    }
     private void ui(Runnable work){main.post(()->{if(!closed)work.run();});}
     private void fail(String reason){
         if(closed)return;

@@ -88,13 +88,32 @@ private final class PairVideoSink:NSObject,RTCVideoRenderer {
     private let renderer:RTCVideoRenderer
     private let lock=NSLock()
     private var last:TimeInterval?
+    private var requested:(UUID,@MainActor(RTCVideoFrame?)->Void)?
+    func next(_ callback:@escaping @MainActor(RTCVideoFrame?)->Void) {
+        let id=UUID()
+        lock.lock()
+        if requested != nil {lock.unlock();DispatchQueue.main.async {callback(nil)};return}
+        requested=(id,callback)
+        lock.unlock()
+        DispatchQueue.main.asyncAfter(deadline:.now()+6){[weak self] in
+            guard let self else{return}
+            self.lock.lock()
+            let expired=self.requested?.0==id
+            if expired {self.requested=nil}
+            self.lock.unlock()
+            if expired {callback(nil)}
+        }
+    }
     init(_ renderer:RTCVideoRenderer){self.renderer=renderer}
     func setSize(_ size:CGSize){renderer.setSize(size)}
     func renderFrame(_ frame:RTCVideoFrame?) {
         lock.lock()
         last=frame==nil ? nil:ProcessInfo.processInfo.systemUptime
+        let oneShot=requested?.1
+        requested=nil
         lock.unlock()
         renderer.renderFrame(frame)
+        if let oneShot {DispatchQueue.main.async {oneShot(frame)}}
     }
     func recent(_ now:TimeInterval)->Bool {
         lock.lock();defer{lock.unlock()}
@@ -171,6 +190,44 @@ final class PairRemoteSurface:NSView {
         if !ready {release()}
         hasPicture=ready
         refresh()
+    }
+    // One decoded remote frame, never a capture of the local desktop.
+    func thumbnail(_ callback:@escaping @MainActor(Data?)->Void) {
+        guard hasPicture,window?.isVisible==true else{callback(nil);return}
+        sink.next { [weak self] frame in
+            guard let self,self.hasPicture,self.window?.isVisible==true,let frame else{callback(nil);return}
+            callback(Self.thumbnailJPEG(frame))
+        }
+    }
+    static func thumbnailJPEG(_ frame:RTCVideoFrame)->Data? {
+        let buffer=frame.buffer.toI420()
+        let w=Int(buffer.width),h=Int(buffer.height)
+        guard (1...16384).contains(w),(1...16384).contains(h) else{return nil}
+        let rotation=frame.rotation.rawValue
+        let turn=rotation==90 || rotation==270
+        let scale=min(1,240.0/Double(max(w,h)))
+        let width=max(1,Int(Double(turn ? h:w)*scale))
+        let height=max(1,Int(Double(turn ? w:h)*scale))
+        guard let image=NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:width,pixelsHigh:height,
+              bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,isPlanar:false,colorSpaceName:.deviceRGB,
+              bytesPerRow:width*3,bitsPerPixel:24),let pixels=image.bitmapData else{return nil}
+        for y in 0..<height {
+            for x in 0..<width {
+                let u=(turn ? y:x)*w/(turn ? height:width)
+                let v=(turn ? x:y)*h/(turn ? width:height)
+                let sx=(rotation==180 || rotation==270) ? w-1-u:u
+                let sy=(rotation==90 || rotation==180) ? h-1-v:v
+                let luma=Int(buffer.dataY[sy*Int(buffer.strideY)+sx])-16
+                let cb=Int(buffer.dataU[sy/2*Int(buffer.strideU)+sx/2])-128
+                let cr=Int(buffer.dataV[sy/2*Int(buffer.strideV)+sx/2])-128
+                let base=298*luma+128
+                let offset=y*image.bytesPerRow+x*3
+                pixels[offset]=UInt8(clamping:(base+409*cr)>>8)
+                pixels[offset+1]=UInt8(clamping:(base-100*cb-208*cr)>>8)
+                pixels[offset+2]=UInt8(clamping:(base+516*cb)>>8)
+            }
+        }
+        return image.representation(using:.jpeg,properties:[.compressionFactor:0.68])
     }
     func setChannel(_ channel:RTCDataChannel?) {
         if channel==nil {release()}

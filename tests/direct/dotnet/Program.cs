@@ -10,7 +10,7 @@ try
     var received=Path.Combine(temp.FullName,"received.bin");
     var source=Path.Combine(temp.FullName,"Muestra de envío 01.bin");
     var outgoing=new List<object>();
-    using var files=new DirectFiles(outgoing.Add);
+    using var files=new DirectFiles(outgoing.Add){Version2=true};
     while(Console.ReadLine() is string line)
     {
         outgoing.Clear();
@@ -27,7 +27,7 @@ try
                 break;
             case "source":
                 var count=request.GetProperty("size").GetInt32();
-                if(count<1 || count>DirectFiles.MaxBytes)throw new InvalidDataException();
+                if(count<1 || count>33554432)throw new InvalidDataException();
                 await File.WriteAllBytesAsync(source,RandomNumberGenerator.GetBytes(count));
                 await files.SendAsync(source);
                 break;

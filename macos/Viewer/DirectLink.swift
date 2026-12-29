@@ -5,10 +5,24 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     enum Event {
         case opened(RTCDataChannel), state(RTCDataChannel), incoming(RTCDataChannel,Data), lost
     }
+    private let lock=NSLock()
+    private var queued=0
+    private var overflow=false
     let callback:@MainActor(Event)->Void
     init(_ callback:@escaping @MainActor(Event)->Void){self.callback=callback}
     private func notify(_ event:Event) {
-        DispatchQueue.main.async{[callback] in callback(event)}
+        lock.lock()
+        if overflow {lock.unlock();return}
+        if queued>=48 {
+            overflow=true;lock.unlock()
+            DispatchQueue.main.async{[callback] in callback(.lost)}
+            return
+        }
+        queued+=1;lock.unlock()
+        DispatchQueue.main.async{[self] in
+            lock.lock();queued-=1;lock.unlock()
+            callback(event)
+        }
     }
     func peerConnection(_ peer:RTCPeerConnection,didChange state:RTCIceConnectionState) {
         if state == .disconnected || state == .failed || state == .closed {notify(.lost)}
@@ -46,7 +60,8 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     private var sentOK=false,receivedOK=false
     private var closed=false
     private var applying=false
-    private var activeUntil:TimeInterval?
+    private let supportsStreaming:Bool
+    private(set) var streaming=false
     private(set) var verified=false
     private(set) var opened=false
     private(set) var check=""
@@ -58,7 +73,8 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     var onPacket:((DirectPacket)->Void)?
     var onFailure:((String)->Void)?
 
-    init(creator:Bool,internet:Bool) {
+    init(creator:Bool,internet:Bool,supportsStreaming:Bool=true) {
+        self.supportsStreaming=supportsStreaming
         self.creator=creator
         ice=internet ? [KiwyICE(url:"stun:stun.cloudflare.com:3478",username:nil,credential:nil)]:[]
     }
@@ -76,9 +92,7 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     private func live()throws {
 
         guard !closed else{throw CancellationError()}
-        if let activeUntil {
-            guard ProcessInfo.processInfo.systemUptime<activeUntil else{throw Issue.timeout}
-        } else if deadline>0 && deadline<=DirectCode.now {throw Issue.expired}
+        if !verified && deadline>0 && deadline<=DirectCode.now {throw Issue.expired}
     }
     private func gather(_ peer:RTCPeerConnection,_ description:RTCSessionDescription) async throws ->String {
         try live()
@@ -157,7 +171,11 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
                 reportOpen()
             case .incoming(let dc,let data):
                 guard channel===dc,dc.readyState == .open,let packet=try? JSONDecoder().decode(DirectPacket.self,from:data) else{throw Issue.channel}
-                if packet.t=="ok" {receivedOK=true;verify();return}
+                if packet.t=="ok" {
+                    guard !receivedOK else{return}
+                    streaming=supportsStreaming && packet.v==2
+                    receivedOK=true;verify();return
+                }
                 guard verified else{throw Issue.channel}
                 onPacket?(packet)
             }
@@ -165,11 +183,11 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     }
     func confirm() {
         guard opened,!sentOK,!closed else{return}
-        if transmit(DirectPacket(t:"ok")) {sentOK=true;verify()}
+        if transmit(DirectPacket(t:"ok",v:supportsStreaming ? 2:nil)) {sentOK=true;verify()}
     }
     private func verify() {
         guard opened,sentOK,receivedOK,!verified,!closed else{return}
-        verified=true;activeUntil=ProcessInfo.processInfo.systemUptime+1800
+        verified=true;deadline=0
         onVerified?()
     }
     @discardableResult func send(_ packet:DirectPacket)->Bool {

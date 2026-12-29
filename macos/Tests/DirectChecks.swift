@@ -14,20 +14,67 @@ import WebRTC
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         defer{try? FileManager.default.removeItem(at:folder)}
-        let bytes=Data((0..<319499).map{UInt8(truncatingIfNeeded:$0)})
+        let bytes=Data((0..<932119).map{UInt8(truncatingIfNeeded:$0)})
         let source=folder.appendingPathComponent("original.bin")
         try bytes.write(to:source)
-        let file=try DirectFile.read(source).0
+        let file=try DirectSource(source,streaming:true).item
+        let max=try DirectFile(name:"large.bin",size:300_000_000_000,streaming:true)
+        precondition(max.chunks==8_138_021 && max.packet.v==2 && max.packet.sha==nil)
+        precondition(DirectFile(max.packet,streaming:true) != nil)
+        precondition(DirectFile(max.packet,streaming:false)==nil)
+        precondition((try? DirectFile(name:"large.bin",size:300_000_000_001,streaming:true))==nil)
+        precondition((try? DirectFile(name:"large.bin",size:26_214_401,streaming:false))==nil)
+        precondition(QuickIdentity.origin("https://Example.test:443/")=="https://example.test")
+        precondition(QuickIdentity.origin("https://example.test/v2/live")==nil)
+        precondition(QuickIdentity.origin("http://example.test")==nil)
+        precondition(QuickIdentity.origin("https://name@example.test")==nil)
+        let tag=QuickIdentity.tag(String(repeating:"0",count:64))
+        precondition(QuickIdentity.number(tag)=="479920878050")
+        let peer=QuickPeer(id:"479920878050",name:"Prueba",platform:"windows",tag:tag)
+        let historyURL=folder.appendingPathComponent("local-test.json")
+        let book=DirectHistory(url:historyURL)
+        let row=book.record(origin:"https://example.test",peer:peer)
+        precondition(book.entries.first?.preview==nil && book.contact("https://other.test",peer.id)==nil)
+        book.renameAlias(row,"Estudio");book.setSaved(row,true)
+        book.preview(row,Data([1,2,3]))
+        let reopened=DirectHistory(url:historyURL)
+        precondition(reopened.entries.first?.name=="Estudio" && reopened.entries.first?.preview != nil)
+        reopened.forget(row)
+        precondition(DirectHistory(url:historyURL).entries.isEmpty)
+        var pixel:CVPixelBuffer?
+        guard CVPixelBufferCreate(nil,320,180,kCVPixelFormatType_32BGRA,nil,&pixel)==kCVReturnSuccess,let pixel else{preconditionFailure("Synthetic frame")}
+        CVPixelBufferLockBaseAddress(pixel,[])
+        if let address=CVPixelBufferGetBaseAddress(pixel){memset(address,0,CVPixelBufferGetDataSize(pixel))}
+        CVPixelBufferUnlockBaseAddress(pixel,[])
+        let frame=RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:pixel),rotation:._90,timeStampNs:1)
+        guard let jpeg=PairRemoteSurface.thumbnailJPEG(frame),let small=NSBitmapImageRep(data:jpeg) else{preconditionFailure("Synthetic preview")}
+        precondition(small.pixelsHigh==240 && small.pixelsWide==135 && jpeg.count<96*1024)
+        print("PASS · límite de 300 GB, identidad por origen, alias, miniatura remota y olvido")
         precondition(file.size==bytes.count && file.chunks>16)
         for unsafe in [".hidden","../file","a/b","a\\b","new\u{202e}name","x:foo","trailing.","be\nfore"] {
             precondition(!DirectFile.safe(unsafe))
         }
         let result=folder.appendingPathComponent("received.bin")
-        do {try file.save(Data([1]),to:result);preconditionFailure("Accepted bad digest")}catch DirectCode.Issue.checksum{}
+        do {
+            let writer=try DirectSink(file,to:result)
+            let reader=try DirectSource(source,streaming:true)
+            while true {
+                let block=try await reader.batch(16)
+                if block.isEmpty {break}
+                for part in block {try await writer.append(part)}
+            }
+            try await writer.finish(String(repeating:"a",count:64))
+            preconditionFailure("Accepted bad digest")
+        }catch DirectCode.Issue.checksum{}
+        let modified=folder.appendingPathComponent("modified.bin")
+        try bytes.write(to:modified)
+        let transfer=try DirectSource(modified,streaming:true)
+        try Data([1]).write(to:modified)
+        do {_=try await transfer.batch(1);preconditionFailure("Truncation accepted")}catch DirectCode.Issue.changed{}
         precondition(!FileManager.default.fileExists(atPath:result.path))
-        do {try file.save(bytes,to:source);preconditionFailure("Overwrote a file")}catch DirectCode.Issue.write{}
+        do {_=try DirectSink(file,to:source);preconditionFailure("Overwrote a file")}catch DirectCode.Issue.write{}
         print("PASS · nombres seguros, integridad y escritura sin sobrescribir")
-        let a=DirectSession(.create),b=DirectSession(.join)
+        let a=DirectSession(.create,manualHistory:reopened),b=DirectSession(.join)
         a.internet=false;b.internet=false
         defer{a.stop();b.stop()}
         KiwyPairInput.make={ _ in KiwyPairInput(receive:{_ in preconditionFailure("Unexpected input")},release:{})}
@@ -59,8 +106,11 @@ import WebRTC
         a.files.choose(source)
         try await Task.sleep(nanoseconds:180_000_000)
         precondition(!a.verifies && !b.verifies && a.screen == .idle && !a.files.busy && !b.files.busy)
+        precondition(reopened.entries.isEmpty)
         b.confirm()
         try await wait("verified"){a.verifies && b.verifies}
+        precondition(reopened.entries.count==1 && reopened.entries[0].number==nil && a.expiry==nil && b.expiry==nil)
+        precondition(a.files.streaming && b.files.streaming)
         print("PASS · QR, vencimiento, vinculación de respuesta, rechazo de canales extra y confirmación mutua")
         a.files.choose(source)
         try await wait("file offered"){b.files.incoming != nil}
@@ -89,5 +139,31 @@ import WebRTC
         try await wait("release"){b.phase == .entry && b.screen == .idle}
         precondition(!a.verifies && !b.verifies && b.media.view.subviews.isEmpty)
         print("PASS · pantalla por segundo canal, retirada de control y cierre al perder el enlace")
+        let old=DirectSession(.join,supportsStreaming:false)
+        old.internet=false
+        defer{old.stop()}
+        a.begin()
+        try await wait("v1 invite"){a.phase == .exchange}
+        old.input=a.code;old.begin()
+        try await wait("v1 reply"){old.phase == .exchange}
+        a.input=old.code;a.apply()
+        try await wait("v1 check"){a.phase == .compare && old.phase == .compare}
+        a.confirm();old.confirm()
+        try await wait("v1 handshake"){a.verifies && old.verifies}
+        precondition(!a.files.streaming && !old.files.streaming)
+        a.files.choose(source)
+        try await wait("v1 offered"){old.files.incoming != nil}
+        precondition(old.files.incoming?.sha==DirectCode.sha(bytes))
+        let legacy=folder.appendingPathComponent("legacy.bin")
+        old.files.accept(legacy)
+        try await wait("v1 saved"){old.files.lastSaved==legacy && !a.files.busy}
+        let legacyData=try Data(contentsOf:legacy)
+        precondition(legacyData==bytes)
+        a.files.choose(source)
+        try await wait("offer timeout"){old.files.incoming != nil}
+        old.files.expire(at:ProcessInfo.processInfo.systemUptime+121)
+        try await wait("file timeout"){!a.files.busy && !old.files.busy}
+        precondition(old.verifies && a.verifies)
+        print("PASS · compatibilidad de 25 MiB y cancelación por inactividad sin cerrar sesión")
     }
 }

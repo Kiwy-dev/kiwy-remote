@@ -17,6 +17,7 @@ import static dev.kiwy.remote.PairAPI.json;
 final class DirectTransfer {
     interface Listener {
         void progress(String message);
+        void fileProgress(boolean sending,int percent);
         void offered(DirectFile file);
         void finished(String message);
     }
@@ -32,7 +33,11 @@ final class DirectTransfer {
     private DirectFile file;
     private DirectFile.Receiver receiver;
     private volatile File temp;
-    private Uri target;
+    private Uri target,source;
+    private DirectFile.Sender sender;
+    private volatile DataInputStream input;
+    private volatile StreamDestination destination;
+    private boolean digestSent,digestPending;
     private boolean accepted;
     private int queued,completed,acknowledged,lastPercent=-1;
     private final Runnable timeout=()->cancel("Se agotó el tiempo de transferencia.");
@@ -49,7 +54,10 @@ final class DirectTransfer {
             if(closed)return;
             try{task.work();}
             catch(IOException|RuntimeException error){ui(()->cancel("No se pudo verificar o guardar el archivo. Comprueba el tamaño, el nombre y el espacio disponible."));}
-            finally{if(closed && temp!=null)temp.delete();}
+            finally{
+                if(closed && temp!=null)temp.delete();
+                if(closed && destination!=null && !wrote)destination.discard();
+            }
         });
     }
     private File create()throws IOException{
@@ -61,25 +69,50 @@ final class DirectTransfer {
     void send(Uri uri){
         if(!sending || file!=null || closed)return;
         listener.progress("Verificando archivo…");
+        source=uri;
         async(()->{
-            String name=null;
+            String name=null;long length=-1;
             try(Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null,null)){
                 if(c!=null && c.moveToFirst()){
                     name=c.getString(0);
-                    if(!c.isNull(1) && c.getLong(1)>DirectFile.LIMIT)throw new IOException();
+                    if(!c.isNull(1))length=c.getLong(1);
                 }
             }
-            try(InputStream in=resolver.openInputStream(uri)){
-                DirectFile item=DirectFile.stage(name,in,create());
-                ui(()->{
-                    file=item;
-                    if(!link.send(json("t","file","name",file.name,"size",file.size,"sha",file.sha,"id",file.id))){
-                        cancel("La conexión se cerró.");return;
-                    }
-                    listener.progress("Esperando que acepten "+file.name+"…");
-                });
+            DirectFile item;
+            if(link.streaming()){
+                if(length<0)try(android.os.ParcelFileDescriptor parcel=resolver.openFileDescriptor(uri,"r")){
+                    if(parcel!=null)length=parcel.getStatSize();
+                }
+                item=DirectFile.stream(DirectCode.id(),name,length);
+            }else{
+                if(length>DirectFile.LIMIT)throw new IOException();
+                try(InputStream in=resolver.openInputStream(uri)){item=DirectFile.stage(name,in,create());}
             }
+            ui(()->{
+                file=item;
+                JSONObject meta=item.streaming?json("t","file","v",2,"name",file.name,"size",file.size,"id",file.id):
+                    json("t","file","name",file.name,"size",file.size,"sha",file.sha,"id",file.id);
+                if(!link.send(meta)){cancel("La conexión se cerró.");return;}
+                listener.progress("Esperando que acepten "+file.name+"…");
+            });
         });
+    }
+    private String stream(int n)throws IOException{
+        if(sender==null){
+            sender=new DirectFile.Sender(file);
+            InputStream src=resolver.openInputStream(source);
+            if(src==null)throw new IOException();
+            input=new DataInputStream(new BufferedInputStream(src,65536));
+        }
+        if(closed)throw new InterruptedIOException();
+        String data=sender.read(input,n);
+        if(n==file.total-1){
+            input.close();input=null;
+            try(Cursor c=resolver.query(source,new String[]{OpenableColumns.SIZE},null,null,null)){
+                if(c!=null && c.moveToFirst() && !c.isNull(0) && c.getLong(0)!=file.size)throw new IOException();
+            }
+        }
+        return data;
     }
     void receive(DirectFile item){
         file=item;receiver=new DirectFile.Receiver(file);listener.offered(item);
@@ -89,7 +122,10 @@ final class DirectTransfer {
         target=uri;
         async(()->{
             requireNewDestination(uri);
-            newDocument=true;create();
+            newDocument=true;
+            if(file.streaming){
+                destination=new StreamDestination(app,target);destination.open(file.size);
+            }else create();
             ui(()->{
                 accepted=true;restart();
                 if(!link.send(json("t","accept","id",file.id)))cancel("La conexión se cerró.");
@@ -101,7 +137,7 @@ final class DirectTransfer {
         while(!closed && queued<file.total && queued-acknowledged<DirectFile.WINDOW){
             int n=queued++;
             async(()->{
-                String bytes=file.read(temp,n);
+                String bytes=file.streaming?stream(n):file.read(temp,n);
                 ui(()->{
                     if(n!=completed || !link.send(json("t","chunk","id",file.id,"n",n,"data",bytes))){
                         cancel("Se interrumpió el envío.");return;
@@ -112,10 +148,11 @@ final class DirectTransfer {
         }
     }
     private void show(int n){
-        int percent=100*n/file.total;
-        if(percent!=lastPercent && (percent%5==0 || percent==100)){
-            listener.progress((sending?"Enviando ":"Recibiendo ")+file.name+" · "+percent+" %");
-            lastPercent=percent;
+        int percent=(int)(100L*Math.min((long)n*file.chunk,file.size)/file.size);
+        if(percent!=lastPercent){
+            listener.progress((sending?"Enviando ":"Recibiendo ")+file.name+" · "+percent+" % de "+
+                android.text.format.Formatter.formatFileSize(app,file.size));
+            lastPercent=percent;listener.fileProgress(sending,percent);
         }
     }
     private void chunk(int n,String data){
@@ -123,11 +160,13 @@ final class DirectTransfer {
         queued++;
         async(()->{
             boolean done;
-            try(OutputStream out=new FileOutputStream(temp,true)){done=receiver.append(out,n,data);}
+            if(file.streaming)done=receiver.append(destination.output(),n,data);
+            else try(OutputStream out=new FileOutputStream(temp,true)){done=receiver.append(out,n,data);}
             ui(()->{
                 completed++;show(completed);
                 if(!link.send(json("t","ack","id",file.id,"n",n))){cancel("La conexión se cerró.");return;}
-                if(done)publish();
+                if(done && !file.streaming)publish();
+                else if(done)listener.progress("Verificando la transferencia…");
             });
         });
     }
@@ -164,6 +203,18 @@ final class DirectTransfer {
             });
         });
     }
+    private void verifyStream(String digest){
+        digestPending=true;
+        async(()->{
+            receiver.verify(digest);
+            if(closed)throw new InterruptedIOException();
+            destination.commit();wrote=true;
+            ui(()->{
+                link.send(json("t","saved","id",file.id));
+                finish("Archivo verificado y guardado en el destino elegido.");
+            });
+        });
+    }
     void message(JSONObject msg){
         if(closed || file==null || !file.id.equals(msg.opt("id")))return;
         String t=msg.optString("t");Object value=msg.opt("n");
@@ -173,10 +224,18 @@ final class DirectTransfer {
         if(sending){
             if(t.equals("accept") && !accepted){accepted=true;pump();return;}
             if(t.equals("ack") && accepted && n==acknowledged && n<completed){
-                acknowledged++;show(acknowledged);pump();return;
+                acknowledged++;show(acknowledged);
+                if(file.streaming && acknowledged==file.total){
+                    digestSent=link.send(json("t","digest","id",file.id,"sha",sender.digest()));
+                    if(!digestSent)cancel("No se pudo verificar el envío.");
+                }else pump();
+                return;
             }
-            if(t.equals("saved") && accepted && acknowledged==file.total){finish("El otro equipo guardó "+file.name+".");return;}
+            if(t.equals("saved") && accepted && acknowledged==file.total && (!file.streaming || digestSent)){finish("El otro equipo guardó "+file.name+".");return;}
         }else if(t.equals("chunk") && accepted && msg.opt("data") instanceof String){chunk(n,msg.optString("data"));return;}
+        else if(t.equals("digest") && accepted && file.streaming && !digestPending && completed==file.total){
+            verifyStream(msg.optString("sha"));return;
+        }
         cancel("Transferencia no válida.");
     }
     void cancel(String reason){
@@ -187,7 +246,15 @@ final class DirectTransfer {
     private void finish(String text){
         if(closed)return;closed=true;main.removeCallbacksAndMessages(null);io.shutdownNow();
         File path=temp;if(path!=null)path.delete();
-        if(newDocument && !wrote){
+        if(file!=null && file.streaming && !wrote){
+            new Thread(()->{
+                try{
+                    if(input!=null)input.close();
+                    io.awaitTermination(5,java.util.concurrent.TimeUnit.SECONDS);
+                }catch(Exception ignored){}
+                if(destination!=null && !wrote)destination.discard();
+            },"Kiwy-stream-close").start();
+        }else if(newDocument && !wrote){
             // Only the empty document just created by the system picker may be discarded.
             new Thread(()->{
                 try{

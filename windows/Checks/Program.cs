@@ -49,6 +49,10 @@ Console.WriteLine("Bounded recovery and grant revalidation passed");
 await PairingChecks.Run();
 DirectIPv4Checks.Run();
 await DirectChecks.Run();
+await StreamChecks.Run();
+QuickChecks.Validate();
+if(args is ["--quick-loopback",var portText,var certificate])
+    await QuickChecks.Loopback(int.Parse(portText),certificate);
 if(args.Contains("--local-pairing"))await PairingIntegration.Run();
 
 if(DeviceInbox.FolderName("Mac_a1-Z")!="Equipo-~Mac_a1-~Z" ||

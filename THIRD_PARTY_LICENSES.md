@@ -8,6 +8,8 @@ Components used by Kiwy Remote and its upstream project include the following li
 |---|---|---|---|
 | **Mbed TLS** | macOS, Windows | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls |
 | **ZXing.Net** · Michael Jahn | Windows, local QR decoding | Apache-2.0 | https://github.com/micjahn/ZXing.Net |
+| **Java-WebSocket 1.6.1** | Android | MIT | https://github.com/TooTallNate/Java-WebSocket |
+| **SLF4J API and NOP 2.0.20** | Android | MIT | https://www.slf4j.org/license.html |
 | **ZXing Core** | Android, QR scanning and display | Apache-2.0 | https://github.com/zxing/zxing |
 | **QRCoder** | Windows, QR display | MIT | https://github.com/codebude/QRCoder |
 

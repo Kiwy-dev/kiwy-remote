@@ -142,29 +142,37 @@ async function files(web,mac,size) {
   };
   const take=async t=>event('take',{packet:await web.read(t)});
   try{
-    mac.send('send');
+    const chunk=36864;
+    mac.send('send',{size});
     const meta=await web.read('file');
-    assert(meta.size>12288 && meta.size<=26214400 && /^[a-f0-9]{32}$/.test(meta.id));
+    assert(meta.size===size && meta.v===2 && !meta.sha && /^[a-f0-9]{32}$/.test(meta.id));
     const pending=await event('take',{packet:meta});
     assert(pending.pending && pending.packets.length===0);
     await pause(80);
     assert(!web.saw('packet') && !mac.saw('sent'));
     await event('allow');
-    let state;
-    for(let n=0; n*12288<meta.size; ++n)state=await take('chunk');
-    assert(!state.busy && state.sha===meta.sha && state.packets.some(p=>p.t==='saved'));
+    for(let n=0; n*chunk<meta.size; ++n)assert((await take('chunk')).busy);
+    const digest=await web.read('digest');
+    const state=await event('take',{packet:digest});
+    assert(!state.busy && state.sha===digest.sha && state.packets.some(p=>p.t==='saved'));
     const sent=await mac.wait('sent');
-    if(sent.sha)assert(sent.sha===state.sha);
+    assert(sent.sha===state.sha);
     const offer=(await event('source',{size})).packets[0];
     const receipt=await mac.wait('file');
-    if(receipt.sha)assert(receipt.sha===offer.sha);
+    assert(!receipt.sha && !offer.sha && offer.v===2);
     assert(!web.saw('packet'));
     mac.send('accept');
     const head=await take('accept');
-    assert(head.packets.length===Math.min(16,Math.ceil(size/12288)));
-    for(let n=0;n*12288<size;n++)assert((await take('ack')).busy);
+    assert(head.packets.length===Math.min(16,Math.ceil(size/chunk)));
+    let last;
+    for(let n=0;n*chunk<size;n++){
+      last=await take('ack');
+      assert(last.busy);
+    }
+    const proof=last.packets.find(p=>p.t==='digest');
+    assert(proof && /^[a-f0-9]{64}$/.test(proof.sha));
     const saved=await mac.wait('saved');
-    assert(saved.sha===offer.sha);
+    assert(saved.sha===proof.sha);
     assert(!(await take('saved')).busy);
   }finally{
     client.stdin.end();
@@ -226,9 +234,10 @@ async function cross(browser,executable,macFirst) {
     await pause(180);
     assert(!mac.saw('verified') && !web.saw('ready'));
     mac.send('confirm');
-    await Promise.all([mac.wait('verified'),web.wait('ready')]);
+    const [,ready]=await Promise.all([mac.wait('verified'),web.wait('ready')]);
+    assert(ready.v===2 && ready.expires===0);
     console.log('PASS',macFirst?'Mac → Chromium':'Chromium → Mac','· manual exchange, comparison, bilateral approval, '+cipher);
-    await files(web,mac,macFirst?262145:1048576);
+    await files(web,mac,macFirst?26*1024*1024+13:1048576);
     console.log('PASS · confirmed binary document round trips, 16-chunk window, SHA-256 and save acknowledgement');
     await screen(browser,web,mac,macFirst);
     console.log('PASS · synthetic video, local grant and revocation');

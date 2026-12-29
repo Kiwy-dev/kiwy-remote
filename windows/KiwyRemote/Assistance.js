@@ -133,6 +133,19 @@ bridge.addEventListener('message',async e=>{
     }else if(data.type==='revoke')revoke();
     else if(data.type==='end')end();
     else if(data.type==='focus' && !host)stage.focus();
+    else if(data.type==='preview' && !host){
+      let jpeg='';
+      if(firstFrame && !document.hidden && stage.readyState>=2 && !stage.paused && stage.videoWidth && stage.videoHeight){
+        const canvas=document.createElement('canvas');
+        canvas.width=192;canvas.height=108;
+        const ctx=canvas.getContext('2d',{alpha:false});
+        const ratio=Math.min(192/stage.videoWidth,108/stage.videoHeight);
+        const width=ratio*stage.videoWidth,height=ratio*stage.videoHeight;
+        ctx.drawImage(stage,(192-width)/2,(108-height)/2,width,height);
+        jpeg=canvas.toDataURL('image/jpeg',.7).split(',')[1];
+      }
+      notify('preview',{jpeg});
+    }
   }catch{end();}
 });
 function canSend(){

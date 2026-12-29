@@ -45,7 +45,7 @@ import WebRTC
                     guard let live else{return}
                     switch event {
                     case "number":emit(event,["id":live.number])
-                    case "ring","calling":emit(event,["id":live.peer?.id ?? ""])
+                    case "ring","calling","automatic":emit(event,["id":live.peer?.id ?? ""])
                     case "offered":live.direct.viewScreen()
                     case "error":emit(event,["reason":live.notice])
                     default:emit(event)
@@ -61,6 +61,11 @@ import WebRTC
             case "hangup":quick?.stop()
             case "save":
                 if let quick,let id=quick.recordID {quick.history.setSaved(id,true);emit("starred")}
+            case "trust","untrust":
+                guard let quick,let record=quick.recordID,
+                      let contact=quick.history.entries.first(where:{$0.id==record}),
+                      quick.setTrust(contact,enabled:command=="trust") else{emit("error");continue}
+                emit(command=="trust" ? "trusted":"untrusted")
             case "redial":
                 if let quick,let first=quick.history.entries.first(where:{$0.saved}) {quick.reconnect(first)}
             case "call":quick?.dial=item["id"] as? String ?? "";quick?.call()

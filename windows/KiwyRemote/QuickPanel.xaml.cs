@@ -10,7 +10,7 @@ namespace KiwyRemote;
 
 public partial class QuickPanel:UserControl
 {
-    const string DefaultServer="";
+    const string DefaultServer="https://kiwy-remote-quick.kiwystudio.workers.dev";
     enum Phase {Off,Connecting,Available,Calling,Ringing,Accepting,Negotiating}
     Phase phase;
     QuickClient? client;
@@ -18,11 +18,14 @@ public partial class QuickPanel:UserControl
     QuickPeer? peer;
     string rid="",requested="";
     bool host;
+    string? automatic;
+    bool ListeningInForeground=>Usable && Window.GetWindow(this)?.IsActive==true;
     readonly DispatcherTimer limit=new(){Interval=TimeSpan.FromSeconds(1)};
     long timeout;
     public QuickPanel(){
         InitializeComponent();
         Server.Text=DefaultServer;
+        MainWindow.EnableAnnouncements(TrustSummary);
         MainWindow.EnableAnnouncements(Feedback);MainWindow.EnableAnnouncements(Caller);
         Loaded+=(_,_)=>Refresh();
         Unloaded+=(_,_)=>Stop();
@@ -32,6 +35,7 @@ public partial class QuickPanel:UserControl
         owner.WindowState!=WindowState.Minimized;
     void Set(Phase state,string text){
         phase=state;Feedback.Text=text;
+        UpdateTrust();
         bool offline=state is Phase.Off or Phase.Connecting;
         Setup.Visibility=offline?Visibility.Visible:Visibility.Collapsed;
         Start.IsEnabled=Server.IsEnabled=DeviceName.IsEnabled=state==Phase.Off;
@@ -46,7 +50,7 @@ public partial class QuickPanel:UserControl
     }
     public void Stop(string message="Número desconectado."){
         if(session?.Opened!=true){session?.Cancel();client?.Dispose();}
-        client=null;session=null;peer=null;requested=rid="";
+        client=null;session=null;peer=null;automatic=null;requested=rid="";
         Number.Text=Caller.Text=Service.Text="";
         IncludeIPv4.IsChecked=false;
         Set(Phase.Off,message);
@@ -93,7 +97,7 @@ public partial class QuickPanel:UserControl
         try{
             requested=QuickProtocol.Number(number);
             if(requested==active.Number){Feedback.Text="Introduce el número del otro equipo.";return;}
-            host=false;
+            host=false;automatic=null;
             Set(Phase.Calling,"Llamando al "+RecentDevice.Grouped(requested)+"…");
             await active.Send(new{t="call",id=requested});
         }catch(FormatException ex){Feedback.Text=ex.Message;}
@@ -104,9 +108,14 @@ public partial class QuickPanel:UserControl
     async Task Decide(bool accept){
         if(phase!=Phase.Ringing || !host || client is not {} active || !Usable)return;
         try{
-            Set(Phase.Accepting,accept?"Aceptando llamada…":"Rechazando llamada…");
+            if(automatic!=null && (!ListeningInForeground || peer==null ||
+               RecentDevices.Decide(DeviceStore.Load(),active.Origin,peer,active.Number,active.LocalTag,true)!=IncomingDecision.Accept)){
+                Stop("La autorización cambió. Vuelve a activar tu número.");return;
+            }
+            Set(Phase.Accepting,automatic!=null?"Aceptando automáticamente a "+peer!.Description:
+                accept?"Aceptando llamada…":"Rechazando llamada…");
             string old=rid;
-            if(!accept){rid="";peer=null;Set(Phase.Available,"Llamada rechazada.");}
+            if(!accept){rid="";peer=null;automatic=null;IncludeIPv4.IsChecked=false;Set(Phase.Available,"Llamada rechazada.");}
             await active.Send(new{t=accept?"accept":"reject",rid=old});
         }catch(Exception){if(active==client)Stop("La llamada se interrumpió.");}
     }
@@ -127,11 +136,25 @@ public partial class QuickPanel:UserControl
                     if(rid!="" || phase!=(type=="calling"?Phase.Calling:Phase.Available))throw new InvalidDataException();
                     var target=Peer(msg.GetProperty("peer"));
                     if(target.Number==active.Number || type=="calling" && target.Number!=requested)throw new InvalidDataException();
-                    if(!Match(DeviceStore.Load(),active.Origin,target)){
+                    var entries=DeviceStore.Load();
+                    if(!Match(entries,active.Origin,target)){
                         Stop("La identidad de ese número cambió. Verifica el equipo por otro medio antes de olvidarlo.");return;
                     }
                     rid=id;peer=target;host=type=="ring";
+                    automatic=null;
                     if(host){
+                        var decision=RecentDevices.Decide(entries,active.Origin,target,active.Number,active.LocalTag,ListeningInForeground);
+                        if(decision==IncomingDecision.Reject){
+                            await active.Send(new{t="reject",rid});
+                            rid="";peer=null;IncludeIPv4.IsChecked=false;
+                            Set(Phase.Available,"Cambió la identidad de uno de los equipos. Revisa y retira la autorización anterior.");
+                            continue;
+                        }
+                        if(decision==IncomingDecision.Accept){
+                            automatic=entries.Single(d=>d.Origin==active.Origin && d.Number==target.Number).Id;
+                            Set(Phase.Ringing,"Equipo de confianza · "+target.Description);
+                            await Decide(true);continue;
+                        }
                         Caller.Text="Llamada de "+target.Description;
                         Set(Phase.Ringing,"Verifica el número antes de aceptar.");Reject.Focus();Reject.BringIntoView();
                     }else Feedback.Text="Esperando a "+target.Description+".";
@@ -142,17 +165,21 @@ public partial class QuickPanel:UserControl
                     string reason=Error(Field(msg,"reason"));
                     if(session?.Exchanged==true && Field(msg,"reason") is "offline" or "complete")return;
                     if(session!=null){Stop(reason);return;}
-                    rid=requested="";peer=null;IncludeIPv4.IsChecked=false;
+                    rid=requested="";peer=null;automatic=null;IncludeIPv4.IsChecked=false;
                     Set(Phase.Available,reason);continue;
                 }
                 if(type=="accepted" && phase==(host?Phase.Accepting:Phase.Calling) && peer!=null){
+                    if(automatic!=null && (!host || !ListeningInForeground ||
+                       RecentDevices.Decide(DeviceStore.Load(),active.Origin,peer,active.Number,active.LocalTag,true)!=IncomingDecision.Accept)){
+                        Stop("Ya no hay permiso para aceptar esta llamada.");return;
+                    }
                     string? address=null;
                     if(IncludeIPv4.IsChecked==true){
                         IncludeIPv4.IsChecked=false;address=DirectIPv4.Read();
                         if(address==null){Stop("No hay una única IPv4 privada válida. Intenta sin esa opción.");return;}
                     }
-                    var call=session=new QuickCall(active,peer,rid,host);
-                    Set(Phase.Negotiating,"Abriendo la conexión directa…");
+                    var call=session=new QuickCall(active,peer,rid,host,automatic);
+                    Set(Phase.Negotiating,automatic==null?"Abriendo la conexión directa…":"Conexión automática · "+peer.Description);
                     _=Dispatcher.InvokeAsync(()=>Open(call,address));
                     continue;
                 }
@@ -179,12 +206,51 @@ public partial class QuickPanel:UserControl
             History.ItemsSource=entries;
             Empty.Visibility=entries.Count==0?Visibility.Visible:Visibility.Collapsed;
             History.SelectedItem=entries.Find(d=>d.Id==selected)??entries.FirstOrDefault();
+            UpdateTrust();
         }catch(Exception){Feedback.Text="No se pudo leer el historial local.";}
+    }
+    void UpdateTrust(){
+        bool available=phase==Phase.Available && client!=null;
+        var selected=History.SelectedItem as RecentDevice;
+        TrustSettings.Visibility=selected is {Favorite:true,Number.Length:12}?Visibility.Visible:Visibility.Collapsed;
+        bool enabled=selected?.Permission!=null;
+        Trust.IsChecked=enabled;
+        Trust.IsEnabled=enabled || available && selected!=null && selected.Origin==client!.Origin;
+        TrustHelp.Text=enabled
+            ?"Activado para esta PC y el servidor original. Desmarca para volver a pedir confirmación."
+            :Trust.IsEnabled?"Solo si Por código está en primer plano. La pantalla, el control y los archivos siempre piden permiso."
+            :"Para activarlo, conecta tu número en el servidor original del equipo.";
+        int count=available?History.Items.OfType<RecentDevice>().Count(d=>d.Favorite && d.Origin==client!.Origin &&
+            d.Permission is {} grant && grant.LocalTag==client.LocalTag && grant.LocalNumber==client.Number):0;
+        TrustSummary.Text=count==0?"":$"Aceptación automática activa para {count} equipo(s) con esta pestaña en primer plano.";
+        TrustSummary.Visibility=count>0?Visibility.Visible:Visibility.Collapsed;
+    }
+    void TrustClick(object sender,RoutedEventArgs e){
+        if(History.SelectedItem is not RecentDevice d)return;
+        bool allow=Trust.IsChecked==true;
+        Trust.IsChecked=d.Permission!=null;
+        try{
+            if(allow){
+                if(phase!=Phase.Available || !ListeningInForeground || client is not {} active || active.Origin!=d.Origin)return;
+                string prompt=$"¿Aceptar sin preguntar las llamadas de {d.Label} ({RecentDevice.Grouped(d.Number)}) en esta PC ({RecentDevice.Grouped(active.Number)})?\n\nServidor de confianza · {d.Origin}\n\nSolo con tu número activo y Por código en primer plano. Se intercambiarán datos de conexión de red. La pantalla, el control y cada archivo requieren tu permiso. Puedes desmarcar esta opción cuando quieras.";
+                if(!Confirm(prompt) || phase!=Phase.Available || active!=client || !Usable)return;
+                DeviceStore.Change(d.Id,item=>{
+                    if(item.Origin!=d.Origin || item.Number!=d.Number || item.Tag!=d.Tag)throw new InvalidOperationException();
+                    return item.Authorize(active.Origin,active.Number,active.LocalTag);
+                });
+                Feedback.Text="Activaste la aceptación automática para "+RecentDevice.Grouped(d.Number)+".";
+            }else{
+                DeviceStore.Change(d.Id,item=>item with{Permission=null});
+                Feedback.Text="Permiso retirado. Las próximas llamadas pedirán confirmación.";
+                if(automatic==d.Id)Stop("Se retiró el permiso y se canceló la conexión.");
+            }
+            Refresh(d.Id);
+        }catch(Exception){Feedback.Text="No se pudo actualizar el permiso de este equipo.";Refresh(d.Id);}
     }
     void FilterClick(object sender,RoutedEventArgs e)=>Refresh();
     void HistoryChanged(object sender,SelectionChangedEventArgs e){
         Edit.Visibility=History.SelectedItem==null?Visibility.Collapsed:Visibility.Visible;
-        Picture.Source=null;
+        UpdateTrust();Picture.Source=null;
         if(History.SelectedItem is not RecentDevice d)return;
         Identity.Text=(d.Favorite?"Guardado · ":"")+d.Label+
             (d.Number==""?"":" · "+RecentDevice.Grouped(d.Number)+" · "+d.Platform+" · "+d.Origin)+
@@ -212,14 +278,14 @@ public partial class QuickPanel:UserControl
     void RenameClick(object sender,RoutedEventArgs e)=>Change(d=>d with{Alias=string.IsNullOrWhiteSpace(Alias.Text)?"":RecentDevice.Clean(Alias.Text)});
     void DeletePhotoClick(object sender,RoutedEventArgs e)=>Change(d=>d with{Thumbnail=null});
     void PinClick(object sender,RoutedEventArgs e){
-        if(History.SelectedItem is RecentDevice{Favorite:true,Thumbnail:not null} &&
-            !Confirm("Al quitarlo de guardados también se borra la miniatura. ¿Continuar?"))return;
-        Change(d=>d with{Favorite=!d.Favorite,Thumbnail=null});
+        if(History.SelectedItem is RecentDevice{Favorite:true} &&
+            !Confirm("Al quitarlo de guardados se retira la aceptación automática y se borra su miniatura. ¿Continuar?"))return;
+        Change(d=>d.SetFavorite(!d.Favorite));
     }
     bool Confirm(string text)=>MessageBox.Show(Window.GetWindow(this),text,"Historial local de Kiwy",
         MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)==MessageBoxResult.Yes;
     void ForgetClick(object sender,RoutedEventArgs e){
-        if(Confirm("¿Olvidar este equipo, su identidad guardada, alias y miniatura?"))Change(_=>null);
+        if(Confirm("¿Olvidar este equipo, su aceptación automática, identidad, alias y miniatura?"))Change(_=>null);
     }
     void ClearClick(object sender,RoutedEventArgs e){
         if(!Confirm("¿Borrar el historial de los equipos que no están guardados?"))return;

@@ -63,6 +63,7 @@ internal sealed partial class QuickClient(Uri origin):IDisposable
     bool disposed;
     public string Origin=>origin.GetLeftPart(UriPartial.Authority);
     public string Number {get;private set;}="";
+    public string LocalTag {get;private set;}="";
     public async Task Connect(string key,string name){
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
@@ -73,7 +74,9 @@ internal sealed partial class QuickClient(Uri origin):IDisposable
         var hello=await Receive(timeout.Token);
         if(QuickProtocol.Field(hello,"t")=="error")throw new FormatException(QuickProtocol.Error(QuickProtocol.Field(hello,"reason")));
         if(QuickProtocol.Field(hello,"t")!="hello")throw new InvalidDataException();
-        Number=QuickProtocol.Id(hello,QuickProtocol.Tag(key));
+        string tag=QuickProtocol.Tag(key);
+        Number=QuickProtocol.Id(hello,tag);
+        LocalTag=tag;
     }
     public async Task Send(object data){
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -108,9 +111,13 @@ internal sealed partial class QuickClient(Uri origin):IDisposable
 
 // Created only after both caller intent and explicit recipient acceptance.
 // Signaling cannot replace or reconfigure a negotiated data channel.
-internal sealed class QuickCall(QuickClient client,QuickPeer peer,string rid,bool host)
+internal sealed class QuickCall(QuickClient client,QuickPeer peer,string rid,bool host,string? permissionId=null)
 {
     public string Origin=>client.Origin;
+    public string? PermissionId=>host?permissionId:null;
+    public bool StillAuthorized(List<RecentDevice> entries)=>PermissionId==null ||
+        (entries.Any(d=>d.Id==PermissionId && d.Origin==Origin && d.Number==Peer.Number) &&
+         RecentDevices.Decide(entries,Origin,Peer,client.Number,client.LocalTag,true)==IncomingDecision.Accept);
     public QuickPeer Peer=>peer;
     public bool Host=>host;
     public bool Opened {get;private set;}

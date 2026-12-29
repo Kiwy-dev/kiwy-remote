@@ -33,6 +33,7 @@
             </WrapPanel>
           </StackPanel>
           <StackPanel Name="Online" Visibility="Collapsed">
+            <TextBlock Name="TrustSummary" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
             <TextBlock Name="Service" Foreground="{DynamicResource PanelInk}" Margin="0,4,0,0"/>
             <WrapPanel>
               <TextBlock Name="Number" FontSize="30" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,12,0"/>
@@ -66,7 +67,7 @@
       <Border Padding="19,15" CornerRadius="16" Background="{DynamicResource Light}">
         <StackPanel>
           <TextBlock Text="Mis equipos y actividad" Style="{StaticResource Heading}"/>
-          <TextBlock Text="El historial es local. Guardar un equipo permite llamarlo sin teclear su número. Siempre debe aceptar." Foreground="{DynamicResource Hint}"/>
+          <TextBlock Text="El historial es local. Guarda un equipo para volver a llamarlo. Tú decides qué llamadas entrantes aceptar automáticamente." Foreground="{DynamicResource Hint}"/>
           <CheckBox Name="SavedOnly" Margin="0,10,0,8" Content="Solo guardados" Foreground="{DynamicResource Ink}" Click="FilterClick"/>
           <TextBlock Name="Empty" Foreground="{DynamicResource Hint}" Text="Aquí aparecerán tus conexiones verificadas."/>
           <ListBox Name="History" Margin="0,4" MaxHeight="190" BorderThickness="0" Background="{DynamicResource Light}" Foreground="{DynamicResource Ink}"
@@ -80,6 +81,12 @@
           <StackPanel Name="Edit" Visibility="Collapsed">
             <Image Name="Picture" Width="192" Height="108" Visibility="Collapsed" HorizontalAlignment="Left" AutomationProperties.Name="Miniatura guardada del equipo seleccionado"/>
             <TextBlock Name="Identity" Margin="0,4"/>
+            <StackPanel Name="TrustSettings" Visibility="Collapsed" Margin="0,6,0,8">
+              <CheckBox Name="Trust" IsChecked="False" Foreground="{DynamicResource Ink}" FontWeight="SemiBold"
+                  Content="Aceptar conexiones automáticamente" Click="TrustClick"
+                  AutomationProperties.HelpText="Solo para llamadas entrantes de este equipo con esta pestaña en primer plano. No concede pantalla, control ni archivos."/>
+              <TextBlock Name="TrustHelp" Foreground="{DynamicResource Hint}" Margin="0,4,0,0"/>
+            </StackPanel>
             <WrapPanel>
               <Button Name="Redial" Content="Volver a llamar" Style="{StaticResource Action}" Click="RedialClick"/>
               <Button Name="Pin" Content="Guardar equipo" Click="PinClick"/>

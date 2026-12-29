@@ -2,8 +2,8 @@ import Foundation
 import Security
 
 enum QuickIdentity {
-    // Empty until the user chooses a trusted coordinator.
-    static let defaultOrigin=""
+    // Suggested URL only. Opening this pane never activates the network.
+    static let defaultOrigin="https://kiwy-remote-quick.kiwystudio.workers.dev"
     static func origin(_ text:String)->String? {
         let value=text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()
         guard value.utf8.count<300,value.range(of:#"^https://[a-z0-9.-]+(?::[0-9]{1,5})?/?\z"#,options:.regularExpression) != nil,

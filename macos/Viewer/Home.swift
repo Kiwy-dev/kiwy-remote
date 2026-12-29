@@ -260,7 +260,7 @@ private struct Overview:View {
             Image(systemName:"number").font(.system(size:32)).foregroundStyle(KiwyStyle.onDark).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:10) {
                 Text("Conexión por código").font(.system(size:20,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
-                Text("Usa un número de 12 dígitos con tu servidor de Kiwy. La otra persona acepta cada conexión. Sin servidor, elige Directo por QR.")
+                Text("Usa un número de 12 dígitos con tu servidor de Kiwy. Tú decides qué equipos son de confianza. Sin servidor, elige Directo por QR.")
                     .fixedSize(horizontal:false,vertical:true).lineSpacing(2)
                 HStack(spacing:12) {
                     Button("Por código y guardados",action:quick).buttonStyle(.plain).font(.headline)

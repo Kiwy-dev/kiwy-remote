@@ -12,15 +12,17 @@ private struct QuickMessage:Decodable {
     let peer:QuickPeer?
 }
 
-/// The coordinator is trusted only for this accepted exchange. Nothing requests
-/// WebRTC candidates before the recipient explicitly accepts the call.
+/// Manual by default. Automatic acceptance authorizes only a data connection
+/// while listening for calls. Screen, control and files keep their own prompts.
 @MainActor final class QuickSession:ObservableObject {
     enum Stage {case idle,connecting,listening,calling,ring,accepting,negotiating,live}
     @Published private(set) var stage=Stage.idle
     @Published private(set) var number=""
+    @Published private(set) var automatic=false
+    private(set) var localTag:String?
     @Published private(set) var peer:QuickPeer?
     @Published private(set) var activeOrigin=""
-    @Published var origin=QuickIdentity.defaultOrigin
+    @Published var origin=""
     @Published var name="Mi Mac"
     @Published var dial=""
     @Published var notice=""
@@ -87,7 +89,7 @@ private struct QuickMessage:Decodable {
     }
     func forgetNumber(){
         guard stage == .idle,let host=QuickIdentity.origin(origin) else{return}
-        do {try credential.forget(origin:host);notice="El número se eliminó de esta Mac. La próxima conexión generará otro."}
+        do {try credential.forget(origin:host);history.invalidateLocalIdentity(origin:host);notice="El número se eliminó de esta Mac. La próxima conexión generará otro."}
         catch {notice="No se pudo eliminar el número del llavero."}
     }
     private func send(_ fields:[String:String],complete:Bool=false) {
@@ -116,6 +118,23 @@ private struct QuickMessage:Decodable {
         origin=host;requestedID=id;enable()
         if stage == .idle {requestedID=nil}
     }
+    func canEnableTrust(_ item:DirectContact)->Bool {
+        guard item.canTrust,let binding=item.binding,activeOrigin==binding.origin,
+              localTag==binding.localTag,number==binding.localNumber else{return false}
+        if stage == .listening {return true}
+        return stage == .live && recordID==item.id && direct.verifies &&
+               direct.screen == .idle && !direct.requested && !direct.control
+    }
+    @discardableResult func setTrust(_ item:DirectContact,enabled:Bool)->Bool {
+        guard !enabled || canEnableTrust(item) else{return false}
+        let ok=history.setTrust(item.id,enabled:enabled,binding:item.binding)
+        if !ok {notice="No se pudo guardar el cambio de confianza en esta Mac."}
+        return ok
+    }
+    private func permitsAutomatic(_ peer:QuickPeer)->Bool {
+        guard callee,let localTag,QuickIdentity.number(localTag)==number else{return false}
+        return history.isTrusted(origin:activeOrigin,localTag:localTag,peer:peer)
+    }
     func accept(){
         guard stage == .ring,let rid else{return}
         stage = .accepting
@@ -136,7 +155,8 @@ private struct QuickMessage:Decodable {
             guard stage == .connecting,let id=msg.id,let tag=msg.tag,tag==expectedTag,QuickIdentity.number(tag)==id else{
                 stop("El servidor no confirmó la identidad de esta Mac.");return
             }
-            timeout?.cancel();number=id;expectedTag=nil
+            timeout?.cancel();number=id;expectedTag=nil;localTag=tag
+            history.invalidateLocalIdentity(origin:activeOrigin,keeping:tag)
             stage = .listening;event?("number")
             if let requestedID {dial=requestedID;self.requestedID=nil;call()}
         case "ring","calling":
@@ -154,10 +174,15 @@ private struct QuickMessage:Decodable {
             }
             rid=callID;peer=other;callee=incoming;notice=""
             stage=incoming ? .ring:.calling;limit(60)
-            event?(msg.t)
+            if incoming,permitsAutomatic(other) {
+                automatic=true
+                accept()
+                event?("automatic")
+            } else {event?(msg.t)}
         case "accepted":
-            guard let rid,msg.rid==rid,peer != nil,
+            guard let rid,msg.rid==rid,let peer,
                   (callee ? stage == .accepting : stage == .calling) else{return}
+            if automatic && !permitsAutomatic(peer) {cancel();return}
             stage = .negotiating;limit(120)
             direct.role=callee ? .create:.join
             if callee {direct.begin()}
@@ -202,7 +227,8 @@ private struct QuickMessage:Decodable {
         case "verified":
             guard open,stage == .negotiating else{return}
             timeout?.cancel();stage = .live
-            recordID=history.record(origin:activeOrigin,peer:peer)
+            if automatic && !permitsAutomatic(peer) {stop("Se retiró la confianza. Conexión finalizada.");return}
+            recordID=history.record(origin:activeOrigin,peer:peer,localTag:localTag)
             event?("verified")
         case "error","closed":stop(direct.notice)
         default:event?(eventName)
@@ -223,13 +249,13 @@ private struct QuickMessage:Decodable {
     }
     private func reset(_ message:String) {
         timeout?.cancel();timeout=nil;expectedTag=nil
-        rid=nil;requestedID=nil;peer=nil;sent=false;exchanged=false;callee=false;open=false
+        automatic=false;rid=nil;requestedID=nil;peer=nil;sent=false;exchanged=false;callee=false;open=false
         direct.stop();recordID=nil
         stage=socket==nil ? .idle:.listening;notice=message
         if !message.isEmpty {event?("error")}
     }
     func stop(_ message:String=""){
-        retireSocket();number="";activeOrigin=""
+        retireSocket();number="";activeOrigin="";localTag=nil
         reset(message)
         if message.isEmpty {event?("closed")}
     }

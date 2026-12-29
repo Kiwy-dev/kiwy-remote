@@ -24,7 +24,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     KiwyTheme theme;
     private LinearLayout root,content;
     private ScrollView scroll;
-    private TextView notice;
+    private TextView notice,automatic;
     private Button exit,controls;
     private CheckBox stun;
     private EditText field;
@@ -87,6 +87,8 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         setContentView(root);
         scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
+        automatic=label("",16,true);automatic.setVisibility(View.GONE);
+        automatic.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(automatic);
         notice=label("",15,false);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(notice);
         thumbnail=button("Guardar miniatura",false,this::saveThumbnail);
         thumbnail.setVisibility(View.GONE);root.addView(thumbnail);
@@ -212,11 +214,15 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         }))progress("Espera a recibir la imagen.");
         else progress("Esperando el siguiente cuadro…");
     }
+    void autoIndicator(String text){
+        automatic.setText(text);automatic.setVisibility(text==null?View.GONE:View.VISIBLE);
+    }
     void ready(String message){
         if(!available())return;
         page("Conexión verificada");
         paragraph("Cada persona elige qué acepta y dónde lo guarda. "+(link.streaming()?"Hasta 300 GB por archivo.":"Este equipo admite hasta 25 MiB por archivo."));
         if(quick!=null)action(quick.saved()?"Editar alias":"Guardar equipo",false,quick::save);
+        if(quick!=null)quick.sessionOption();
         action("Enviar archivo",true,this::choose);
         if(link.host){
             action("Compartir este Android",false,this::share);

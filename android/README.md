@@ -4,14 +4,22 @@ Aplicación nativa para teléfonos ARM64 con Android 9 o posterior. La APK de pr
 
 ## Por código
 
-Este modo usa un número estable de 12 dígitos por instalación y servidor. **No hay servidor público configurado por defecto.** Si no conoces un servidor HTTPS de Kiwy compatible con [Quick v2](../pairing/QUICK.md), elige **Directo · QR o código** para conectar sin este servicio.
+Este modo usa un número estable de 12 dígitos por instalación y servidor. Se sugiere `https://kiwy-remote-quick.kiwystudio.workers.dev` al abrir esta sección. La aplicación espera a que apruebes la conexión. Si no conoces un servidor HTTPS de Kiwy compatible con [Quick v2](../pairing/QUICK.md), elige **Directo · QR o código** para conectar sin este servicio.
 
 1. Abre **Por código**, indica el mismo servidor HTTPS de confianza en ambos dispositivos y escribe el nombre que verá la otra persona. El servidor asigna y confirma identidades. Al cambiar de servidor, Android genera otra credencial y usa otra libreta. La credencial queda cifrada localmente con Android Keystore y no se envía al otro equipo.
 2. Toca **Conectarme**. Para recibir una llamada, mantén abierta la pantalla **Tu número**. El número sigue siendo el mismo al volver. Reinstalar la app o borrar sus datos puede cambiarlo.
 3. Para ver otra pantalla, escribe el número del otro equipo y toca **Llamar**. Quien recibe comprueba el número y el nombre declarado antes de aceptar o rechazar. La conexión directa se negocia solo después de la aceptación. Cloudflare STUN recibe la IP pública durante la búsqueda de rutas. Algunas redes pueden impedir la conexión.
 4. Al aceptar se abre una sesión cifrada. Cada archivo exige aceptación y elección de destino. Para ver la pantalla, el equipo que recibió la llamada debe ofrecerla. También debe autorizar los gestos de control cuando corresponda. Nadie obtiene acceso permanente por conocer tu número.
 
-**Guardados y recientes** conserva localmente los números, nombres y fechas de las conexiones verificadas para cada servidor. Toca **Guardar equipo** para añadir un alias. Usa **Llamar a…** para volver a conectar sin escribir el número. Siempre se requiere una nueva aceptación. Si cambia la identidad de un número, Kiwy lo bloquea. Confírmalo con el dueño por otro canal antes de olvidar el registro.
+**Guardados y recientes** conserva localmente los números, nombres y fechas de las conexiones verificadas para cada servidor. Toca **Guardar equipo** para añadir un alias. Usa **Llamar a…** para volver a conectar sin escribir el número. La primera llamada se acepta manualmente. Si cambia la identidad de un número, Kiwy lo bloquea. Confírmalo con el dueño por otro canal antes de olvidar el registro.
+
+### Aceptar conexiones automáticamente
+
+Al guardar un equipo que ya verificaste puedes marcar **Aceptar conexiones automáticamente** y confirmar con **Activar**. Comprueba el servidor, los dos números y el nombre del dispositivo antes de hacerlo. La casilla está apagada por defecto. Los guardados anteriores a esta versión conservan su alias y su miniatura. Antes de activar la opción, confirma otra conexión para vincular ambas identidades.
+
+La autorización afecta solo a las llamadas que recibes de ese equipo mientras tu Android esté desbloqueado y **Tu número** permanezca visible y en primer plano. El otro dispositivo decide por separado qué llamadas acepta. Kiwy comprueba el servidor y las dos identidades completas. Un alias o un número por sí solo no concede acceso.
+
+**Llamada automática** indica que el equipo entró sin otro aviso. Usa **Cerrar conexión** para desconectarlo. Compartir la pantalla, autorizar control o recibir cada archivo sigue requiriendo una decisión tuya. Desmarca la casilla en la sesión o en **Guardados y recientes** para volver a confirmar cada llamada. **Olvidar** y **Borrar historial y guardados** también eliminan la autorización.
 
 Mientras ves video de un equipo guardado puedes tocar **Guardar miniatura**. Se guarda un solo cuadro remoto en los archivos privados de este Android. No se captura la pantalla local. Usa **Editar u olvidar → Olvidar** para retirar la miniatura y el registro o **Borrar historial y guardados** para vaciar la lista de ese servidor.
 

@@ -45,7 +45,14 @@ internal partial class DirectWindow : Window
         if(quick!=null){
             if(quick.Host!=host || quick.Closed)throw new InvalidOperationException();
             quick.Changed+=QuickChanged;
-            Title="Kiwy Remote · Por código";
+            Title="Kiwy Remote · Por código";ModeHeading.Text="Por código";
+            if(quick.PermissionId!=null){
+                if(!quick.StillAuthorized(DeviceStore.Load()))throw new InvalidOperationException();
+                Title="Kiwy Remote · Conexión automática";
+                MainWindow.EnableAnnouncements(AutomaticPeer);
+                AutomaticBanner.Visibility=Visibility.Visible;
+                AutomaticPeer.Text="Llamada aceptada automáticamente · "+quick.Peer.Description;
+            }
             PeerLabel.Text=quick.Peer.Description;
             PeerLabel.Visibility=Visibility.Visible;
             Feedback.Text="Conectando con "+quick.Peer.Description+"…";
@@ -100,6 +107,13 @@ internal partial class DirectWindow : Window
             if(quick!=null && !history.Favorite)Remember.Visibility=Visibility.Visible;
         }catch(Exception){Feedback.Text="Sesión verificada. No se pudo guardar el historial local.";}
     }
+    void RevokeTrust(object sender,RoutedEventArgs e){
+        if(ended || quick?.PermissionId is not {} id)return;
+        string result="Se retiró la confianza y se cerró la sesión.";
+        try{DeviceStore.Change(id,d=>d with{Permission=null});}
+        catch(Exception){result="Sesión terminada. No se pudo retirar la confianza. Desmárcala en Mis equipos antes de volver a activar el número.";}
+        Finish(result);
+    }
     void StopClick(object sender,RoutedEventArgs e)=>Close();
     void Finish(string result){
         if(ended)return;
@@ -110,7 +124,7 @@ internal partial class DirectWindow : Window
         if(initialized)try{Post(new{type="end"});}catch(Exception){}
         Surface.Dispose();Surface.Visibility=Visibility.Collapsed;
         ResetCodes();Check.Text="";
-        Actions.Visibility=Compare.Visibility=Visibility.Collapsed;
+        AutomaticBanner.Visibility=Actions.Visibility=Compare.Visibility=Visibility.Collapsed;
         Filename.Text=TimeLeft.Text=FileState.Text="";
         Stop.Content="Cerrar";Feedback.Text=result;Stop.Focus();
         lifetime.Dispose();
@@ -282,6 +296,9 @@ internal partial class DirectWindow : Window
                     if(value.Length!=20 || !value.All(char.IsAsciiHexDigitUpper))throw new InvalidDataException();
                     opened=true;ResetCodes();
                     if(quick!=null){
+                        if(quick.PermissionId!=null && !quick.StillAuthorized(DeviceStore.Load())){
+                            Finish("Se retiró la confianza antes de completar la llamada.");return;
+                        }
                         quick.Established();approved=true;Post(new{type="approve"});
                         Feedback.Text="Esperando al equipo que aceptó la llamada.";
                         break;
@@ -295,7 +312,8 @@ internal partial class DirectWindow : Window
                     files.Version2=msg.GetProperty("v").GetInt32()==2;
                     FileHelp.Text="Hasta "+FileLimit+" por archivo. La otra persona debe aceptar y elegir un destino.";
                     Compare.Visibility=Visibility.Collapsed;Actions.Visibility=Visibility.Visible;
-                    Feedback.Text="Ambos confirmaron. La pantalla sigue privada.";
+                    Feedback.Text=quick?.PermissionId==null?"Ambos confirmaron. La pantalla sigue privada.":
+                        "Conexión automática activa. La pantalla sigue privada.";
                     RegisterDevice();
                     RenderFile();SendFile.Focus();break;
                 case "packet" when ready:

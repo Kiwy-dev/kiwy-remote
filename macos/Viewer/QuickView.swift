@@ -37,7 +37,7 @@ struct QuickView:View {
     private var panelHeight:CGFloat {
         switch model.stage {
         case .live:return 630
-        case .listening:return history.entries.isEmpty ? 505:610
+        case .listening:return history.entries.isEmpty ? 505:638
         case .ring,.calling,.negotiating,.accepting:return 440
         case .idle:return history.entries.isEmpty ? 515:610
         case .connecting:return 420
@@ -53,7 +53,7 @@ struct QuickView:View {
                 }
                 Spacer()
                 if model.stage == .live {
-                    Button("Terminar sesión",role:.destructive){model.stop()}.controlSize(.large)
+                    Button("Desconectar",role:.destructive){model.stop()}.controlSize(.large)
                 } else {
                     Button("Cerrar",action:close).controlSize(.large)
                 }
@@ -69,7 +69,7 @@ struct QuickView:View {
                     case .listening:lobby
                     case .calling,.accepting,.negotiating,.ring:request
                     case .live:
-                        QuickReady(direct:model.direct,files:model.direct.files,permission:permission,
+                        QuickReady(model:model,direct:model.direct,files:model.direct.files,permission:permission,
                                    showShare:$options.showShare,history:history,recordID:model.recordID)
                     }
                     if model.stage == .idle || model.stage == .listening {
@@ -87,6 +87,10 @@ struct QuickView:View {
         .onChange(of:model.stage){stage in
             if stage == .listening {saveSettings()}
             if stage == .idle {options.copied=false;options.showShare=false}
+            if stage == .live,model.automatic,let peer=model.peer {
+                NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,
+                    userInfo:[.announcement:"Conexión automática con "+peer.id.map(String.init).joined(separator:" ")+". Tu pantalla sigue privada.",.priority:NSAccessibilityPriorityLevel.high.rawValue])
+            }
             if stage == .ring,let peer=model.peer {
                 NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,
                      userInfo:[.announcement:"Solicitud de "+peer.name+", número "+peer.id.map(String.init).joined(separator:" "),.priority:NSAccessibilityPriorityLevel.high.rawValue])
@@ -98,14 +102,16 @@ struct QuickView:View {
         .onDisappear{model.stop()}
     }
     private var subtitle:String {
-        if model.stage == .live,let peer=model.peer {return "Sesión cifrada  ·  "+DirectContact.display(peer.id)}
+        if model.stage == .live,let peer=model.peer {
+            return (model.automatic ? "Conexión automática  ·  ":"Sesión cifrada  ·  ")+DirectContact.display(peer.id)
+        }
         if !model.activeOrigin.isEmpty {return model.activeOrigin}
         return "Conecta dos equipos con un solo número"
     }
     private var entry:some View {
         VStack(alignment:.leading,spacing:13) {
             SectionCaption("Activa el número de esta Mac")
-            Guidance(text:"Los dos equipos deben usar el mismo servidor de Kiwy. Solo recibirás solicitudes mientras tengas abierta esta pantalla. Siempre podrás aceptar o rechazar.")
+            Guidance(text:"Usa el mismo servidor en ambos equipos. Solo recibes solicitudes aquí. Puedes activar la aceptación automática para equipos guardados de confianza.")
             VStack(alignment:.leading,spacing:5) {
                 Text("Servidor de confianza").font(.headline)
                 TextField("https://…",text:$model.origin).accessibilityLabel("Servidor HTTPS de confianza")
@@ -150,7 +156,7 @@ struct QuickView:View {
                     Button("Solicitar conexión"){model.call()}.buttonStyle(KiwyAction())
                         .disabled(DirectContact.number(model.dial)==nil)
                 }
-                Guidance(text:"La otra persona debe aceptar. Compartir pantalla, dar control y enviar archivos se autorizan por separado.")
+                Guidance(text:"La otra persona decide si acepta automáticamente a esta Mac. Pantalla, control y archivos requieren permisos separados.")
             }.card()
         }
     }
@@ -176,11 +182,15 @@ struct QuickView:View {
                 }
             }.card()
         }
-        if model.stage != .ring {waiting(model.stage == .calling ? "Esperando que acepten…":"Preparando la conexión cifrada…")}
+        if model.stage != .ring {
+            waiting(model.automatic ? "Aceptada automáticamente. Preparando la conexión…":
+                     model.stage == .calling ? "Esperando que acepten…":"Preparando la conexión cifrada…")
+        }
     }
 }
 
 private struct QuickReady:View {
+    @ObservedObject var model:QuickSession
     @ObservedObject var direct:DirectSession
     @ObservedObject var files:DirectFiles
     let permission:(String)->Void
@@ -188,6 +198,13 @@ private struct QuickReady:View {
     @ObservedObject var history:DirectHistory
     let recordID:UUID?
     var body:some View {
+        if model.automatic && direct.screen == .idle {
+            Label("Conexión aceptada automáticamente. Tu pantalla sigue privada.",systemImage:"checkmark.shield")
+                .font(.callout).foregroundStyle(KiwyStyle.tint)
+        }
+        if let item=history.entries.first(where:{$0.id==recordID}),item.saved {
+            QuickTrustSwitch(model:model,entry:item)
+        }
         if !direct.notice.isEmpty {Notice(message:direct.notice)}
         DirectReady(model:direct,files:files,permission:permission,showShare:$showShare,history:history,recordID:recordID)
     }
@@ -222,7 +239,7 @@ private struct QuickContacts:View {
                     SectionCaption("Equipos guardados y recientes")
                     Spacer();Button("Borrar recientes…"){forget()}
                 }
-                Guidance(text:"Volver a conectar usa el servidor y el número guardados. Cada conexión necesita aceptación.")
+                Guidance(text:"Guardar un equipo no le da acceso. Activa la confianza solo para equipos que reconoces.")
                 ForEach(history.entries.sorted{$0.saved && !$1.saved}) {entry in
                     Divider()
                     HStack(spacing:11) {
@@ -251,8 +268,52 @@ private struct QuickContacts:View {
                         } label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).fixedSize()
                             .accessibilityLabel("Opciones de "+entry.name)
                     }
+                    if entry.saved,entry.number != nil {
+                        QuickTrustSwitch(model:model,entry:entry)
+                    }
                 }
             }.card()
+        }
+    }
+}
+
+/// An explicit, local, per-device choice. Saving a number, renaming a device
+/// and reconnecting never enable this permission.
+private struct QuickTrustSwitch:View {
+    @ObservedObject var model:QuickSession
+    let entry:DirectContact
+    private func change(_ enabled:Bool) {
+        if !enabled {model.setTrust(entry,enabled:false);return}
+        guard model.canEnableTrust(entry),let binding=entry.binding else{return}
+        let prompt=NSAlert()
+        prompt.messageText="¿Aceptar automáticamente a "+entry.name+"?"
+        prompt.informativeText="Equipo de confianza  ·  "+DirectContact.display(binding.remoteNumber)+"\nEsta Mac  ·  "+DirectContact.display(binding.localNumber)+"\nServidor  ·  "+binding.origin+"\n\nMientras estés escuchando en Por código, ese equipo podrá conectarse sin otro aviso. Tendrás que autorizar cada archivo, compartir la pantalla y dar control por separado. Puedes desactivar esta opción en Equipos guardados y recientes."
+        prompt.addButton(withTitle:"Cancelar")
+        prompt.addButton(withTitle:"Aceptar automáticamente")
+        guard prompt.runModal() == .alertSecondButtonReturn,model.canEnableTrust(entry) else{return}
+        model.setTrust(entry,enabled:true)
+    }
+    private var explanation:String? {
+        if entry.trusted {return "Equipo de confianza. Solo se acepta la conexión mientras Por código está activo."}
+        if !entry.canTrust {return "Confirma primero una sesión con este equipo y el número actual de esta Mac."}
+        if model.stage == .live && model.direct.screen != .idle {return "Activa la confianza fuera de la pantalla compartida."}
+        if !model.canEnableTrust(entry) {return "Para activar la confianza, conecta el número de esta Mac al mismo servidor."}
+        return nil
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:4) {
+            HStack(spacing:10) {
+                Toggle("Aceptar conexiones automáticamente",isOn:Binding(get:{entry.trusted},set:change))
+                    .toggleStyle(.switch).controlSize(.small)
+                    .disabled(!entry.trusted && !model.canEnableTrust(entry))
+                    .accessibilityLabel("Aceptar conexiones automáticamente de "+entry.name)
+                    .accessibilityHint("Solo autoriza la conexión. Pantalla, control y archivos se autorizan por separado.")
+                if entry.trusted {
+                    Label("Activado",systemImage:"checkmark.shield.fill")
+                        .font(.callout.weight(.medium)).foregroundStyle(KiwyStyle.tint).accessibilityHidden(true)
+                }
+            }
+            if let explanation {Text(explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)}
         }
     }
 }

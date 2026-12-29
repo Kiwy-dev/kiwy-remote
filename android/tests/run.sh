@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 export PATH="${JAVA_HOME:-/opt/homebrew/opt/openjdk@17}/bin:$PATH"
 mkdir -p .build/tests
-javac -d .build/tests tests/*.java src/dev/kiwy/remote/{Address,DirectCode,DirectFile,QuickProfile,TouchCommand,IncomingFile,TransferBatch,PairingPolicy,MediaHealth,RemoteKey,Pinch,Trackpad,Shortcut,Quality,PointerMotion}.java
+javac -d .build/tests tests/*.java src/dev/kiwy/remote/{Address,DirectCode,DirectFile,QuickProfile,QuickTrust,TouchCommand,IncomingFile,TransferBatch,PairingPolicy,MediaHealth,RemoteKey,Pinch,Trackpad,Shortcut,Quality,PointerMotion}.java
 java -ea -cp .build/tests dev.kiwy.remote.TrackpadTest
 java -ea -cp .build/tests dev.kiwy.remote.GestureAndAddressTest
 java -ea -cp .build/tests dev.kiwy.remote.ShortcutTest
@@ -15,3 +15,4 @@ java -ea -cp .build/tests dev.kiwy.remote.PairingPolicyTest
 java -ea -cp .build/tests dev.kiwy.remote.TouchCommandTest
 java -ea -cp .build/tests dev.kiwy.remote.DirectTest
 java -Xmx24m -ea -cp .build/tests dev.kiwy.remote.QuickTest
+java -ea -cp .build/tests dev.kiwy.remote.QuickTrustTest

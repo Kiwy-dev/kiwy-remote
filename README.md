@@ -30,10 +30,11 @@ Desde Android 0.14 y Mac 0.5 elige **Entrar a Windows** para usar el cliente RDP
 
 ## Por código y equipos guardados
 
-1. Ambos equipos deben abrir **Por código** con la misma dirección HTTPS de confianza. Esta versión requiere configurar el [servicio de vinculación](pairing/QUICK.md). Si no tienes uno, utiliza el intercambio de dos QR de **Directo**.
+1. Ambos equipos deben abrir **Por código** con la misma dirección HTTPS de confianza. El [servicio de Kiwy](pairing/QUICK.md) viene sugerido en los equipos nuevos. Comprueba que el servidor sea `https://kiwy-remote-quick.kiwystudio.workers.dev` o tu propio servicio de confianza. Solo se conecta cuando activas tu número. Para prescindir del servidor, utiliza el intercambio de dos QR de **Directo**.
 2. Escribe una vez el número de 12 dígitos del otro equipo. Ahí verán la solicitud y podrán aceptarla o rechazarla. Confirma con la otra persona quién llama. El nombre lo elige cada usuario. Si no esperabas la llamada, recházala.
-3. Una vez conectado, guarda el equipo con un alias. Para volver a contactar, selecciónalo en guardados. Debe estar disponible y aceptar de nuevo. Cada permiso de compartir pantalla, controlar o recibir un archivo se decide por separado.
-4. La miniatura se guarda en este dispositivo solo cuando tú lo eliges mientras ves una pantalla autorizada. Evita capturar datos sensibles. Puedes olvidar el equipo, su alias y su miniatura. Un cambio de servidor o de identidad requiere volver a comprobar el equipo.
+3. Una vez conectado, guarda el equipo con un alias. Para volver a contactar, selecciónalo en guardados. El receptor debe estar disponible. Guardar un equipo por sí solo conserva la confirmación manual.
+4. Para omitir la confirmación en futuras llamadas de ese equipo, **en el receptor** activa **Aceptar conexiones automáticamente** en su ficha y confirma la identidad. Funciona mientras el receptor esté disponible en Por código. Desmarca la opción para volver a preguntar. Para cortar la llamada actual, elige terminar o cerrar la conexión. Compartir pantalla, dar control y recibir cada archivo siguen necesitando permisos separados.
+5. La miniatura se guarda en este dispositivo solo cuando tú lo eliges mientras ves una pantalla autorizada. Evita capturar datos sensibles. Puedes olvidar el equipo, su alias y su miniatura. Un cambio de servidor o de identidad requiere volver a comprobar el equipo.
 
 La solicitud pendiente vence al minuto. Una sesión verificada sigue abierta hasta que uno de los dos la termine o se pierda la conexión. Cierra la sesión antes de dejar el equipo sin supervisión. En cualquiera de los dos modos directos una red restrictiva puede impedir el enlace entre dispositivos.
 

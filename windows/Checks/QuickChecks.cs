@@ -25,7 +25,40 @@ internal sealed partial class QuickClient
 internal static class QuickChecks
 {
     static void Check(bool condition){if(!condition)throw new InvalidDataException("Quick protocol mismatch");}
+    static void TrustedCalls(){
+        const string service="https://one.example";
+        string peerTag=Tag(new string('a',64)),localTag=Tag(new string('b',64));
+        // Full tag checks must also catch changes that leave the 12-digit number unchanged.
+        string changedPeer=peerTag[..12]+new string('0',52),changedLocal=localTag[..12]+new string('1',52);
+        string local=FromTag(localTag);
+        var remote=new QuickPeer(FromTag(peerTag),"Sample","windows",peerTag);
+        var entries=new List<RecentDevice>();
+        IncomingDecision Decide()=>RecentDevices.Decide(entries,service,remote,local,localTag,true);
+        Check(Decide()==IncomingDecision.Ask);
+        var first=RecentDevices.Record(entries,true,service,remote,10);
+        try{first.Authorize(service,local,localTag);throw new Exception("Unsaved device trusted");}catch(InvalidOperationException){}
+        entries[0]=first.SetFavorite(true);
+        Check(Decide()==IncomingDecision.Ask);
+        var old=JsonSerializer.SerializeToElement(entries[0]);
+        var fields=old.EnumerateObject().Where(p=>p.Name!="Permission").ToDictionary(p=>p.Name,p=>p.Value);
+        entries[0]=JsonSerializer.Deserialize<RecentDevice>(JsonSerializer.Serialize(fields))!;
+        Check(Decide()==IncomingDecision.Ask);
+        entries[0]=entries[0].Authorize(service,local,localTag);
+        Check(Decide()==IncomingDecision.Accept);
+        var saved=RecentDevices.Record(entries,false,service,remote with{Name="New name"},12);
+        Check(Decide()==IncomingDecision.Accept);
+        Check(RecentDevices.Decide(entries,service,remote,local,localTag,false)==IncomingDecision.Ask);
+        Check(RecentDevices.Decide(entries,"https://two.example",remote,local,localTag,true)==IncomingDecision.Ask);
+        Check(RecentDevices.Decide(entries,service,remote with{Tag=changedPeer},local,localTag,true)==IncomingDecision.Reject);
+        Check(RecentDevices.Decide(entries,service,remote,local,changedLocal,true)==IncomingDecision.Reject);
+        Check(RecentDevices.Decide(entries,service,remote,"000000000000",localTag,true)==IncomingDecision.Reject);
+        entries[0]=saved with{Permission=null};Check(Decide()==IncomingDecision.Ask);
+        entries[0]=saved.SetFavorite(false).SetFavorite(true);Check(Decide()==IncomingDecision.Ask);
+        entries.Clear();Check(Decide()==IncomingDecision.Ask);
+        Console.WriteLine("Receiver trust: legacy opt-out, exact identity pair, origin, foreground, revocation and forget passed");
+    }
     public static void Validate(){
+        TrustedCalls();
         Check(Number("0123 4567 8901")=="012345678901" && FromTag(new string('0',64))=="000000000000");
         foreach(string invalid in new[]{"12345678901","１２３４５６７８９０１２","1234 5678 ab12"})
             try{Number(invalid);throw new Exception();}catch(FormatException){}
@@ -64,7 +97,8 @@ internal static class QuickChecks
         await Expect(a,"end");Check(Field(await Expect(b,"end"),"reason")=="rejected");
         rid=await Ring();await a.Send(new{t="accept",rid});
         await Expect(a,"accepted");await Expect(b,"accepted");
-        var alice=new QuickCall(a,new QuickPeer(b.Number,"B","windows",""),rid,true);
+        var remote=new QuickPeer(b.Number,"B","windows",b.LocalTag);
+        var alice=new QuickCall(a,remote,rid,true);
         var bob=new QuickCall(b,new QuickPeer(a.Number,"A","windows",""),rid,false);
         var expires=DateTimeOffset.UtcNow.ToUnixTimeSeconds()+240;
         var offer=$"K1O.{expires}.fixture";
@@ -75,6 +109,13 @@ internal static class QuickChecks
         await bob.Local(reply);
         alice.Remote("answer",Field(await Expect(a,"answer"),"code"));Check(alice.Take()==reply);
         Check(alice.Exchanged && bob.Exchanged);
+        var recent=new List<RecentDevice>();
+        var device=RecentDevices.Record(recent,true,a.Origin,remote,10);
+        recent[0]=device.SetFavorite(true).Authorize(a.Origin,a.Number,a.LocalTag);
+        var authorized=new QuickCall(a,remote,rid,true,device.Id);
+        Check(authorized.StillAuthorized(recent));
+        recent[0]=recent[0] with{Permission=null};
+        Check(!authorized.StillAuthorized(recent));
         b.Dispose();alice.Established();bob.Established();
         Check(alice.Opened && bob.Opened);
         Console.WriteLine("Windows WSS local fixtures: identity, reject, redial, accept, offer/answer and signaling loss after exchange passed");

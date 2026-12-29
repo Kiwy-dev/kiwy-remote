@@ -1,6 +1,23 @@
 import Foundation
 import Combine
 
+/// Local consent is tied to both complete identities, never just the displayed
+/// number. Store only the coordinator's public tags, never the device secret.
+struct QuickBinding:Codable,Equatable {
+    let origin:String
+    let localNumber:String
+    let localTag:String
+    let remoteNumber:String
+    let remoteTag:String
+
+    init?(origin:String,localTag:String,peer:QuickPeer) {
+        guard let normalized=QuickIdentity.origin(origin),let local=QuickIdentity.number(localTag),
+              peer.valid,local != peer.id else{return nil}
+        self.origin=normalized;localNumber=local;self.localTag=localTag
+        remoteNumber=peer.id;remoteTag=peer.tag
+    }
+}
+
 /// Identity is scoped to a coordinator. An ordinary manual code is single use,
 /// so it produces a history entry, never a reusable sign-in or a device number.
 struct DirectContact:Identifiable,Codable {
@@ -14,6 +31,19 @@ struct DirectContact:Identifiable,Codable {
     var lastSeen:Date?
     var saved:Bool
     var preview:Data?
+    // Absent in contacts made before 0.8.1. Old contacts remain manual until
+    // the first verified connection with this Mac's current identity.
+    var binding:QuickBinding?
+    var automatic:Bool?
+    var canTrust:Bool {
+        guard saved,lastSeen != nil,let binding else{return false}
+        return origin==binding.origin && QuickIdentity.origin(binding.origin)==binding.origin &&
+            number==binding.remoteNumber && tag==binding.remoteTag &&
+            QuickIdentity.number(binding.localTag)==binding.localNumber &&
+            QuickIdentity.number(binding.remoteTag)==binding.remoteNumber &&
+            binding.localNumber != binding.remoteNumber
+    }
+    var trusted:Bool {canTrust && automatic==true}
     var name:String {
         if !alias.isEmpty {return alias}
         if let label {return label}
@@ -65,10 +95,14 @@ struct DirectContact:Identifiable,Codable {
         }
         error="";entries=rows
     }
-    @discardableResult func record(origin:String?=nil,peer:QuickPeer?=nil)->UUID {
+    @discardableResult func record(origin:String?=nil,peer:QuickPeer?=nil,localTag:String?=nil)->UUID {
         let number=peer?.id
         let old=entries.first{$0.origin==origin && $0.number==number && number != nil && origin != nil}
         var item=old ?? DirectContact(id:UUID(),number:number,origin:origin,alias:"",saved:false)
+        var binding:QuickBinding?
+        if let origin,let localTag,let peer {binding=QuickBinding(origin:origin,localTag:localTag,peer:peer)}
+        if item.binding != binding || !item.saved || !item.canTrust {item.automatic=nil}
+        item.binding=binding
         item.lastSeen=Date();item.tag=peer?.tag;item.label=peer?.name;item.platform=peer?.platform
         var recent=0
         let rows=([item]+entries.filter{$0.id != item.id}).filter { row in
@@ -84,7 +118,30 @@ struct DirectContact:Identifiable,Codable {
         guard let index=rows.firstIndex(where:{$0.id==id}) else{return}
         edit(&rows[index]);update(rows)
     }
-    func setSaved(_ id:UUID,_ value:Bool){change(id){$0.saved=value;if !value {$0.preview=nil}}}
+    func setSaved(_ id:UUID,_ value:Bool){
+        change(id){$0.saved=value;if !value {$0.preview=nil;$0.automatic=nil}}
+    }
+    func isTrusted(origin:String,localTag:String,peer:QuickPeer)->Bool {
+        guard error.isEmpty,let current=QuickBinding(origin:origin,localTag:localTag,peer:peer),
+              let entry=contact(current.origin,current.remoteNumber) else{return false}
+        return entry.trusted && entry.binding==current
+    }
+    @discardableResult func setTrust(_ id:UUID,enabled:Bool,binding:QuickBinding?)->Bool {
+        guard let item=entries.first(where:{$0.id==id}) else{return false}
+        if enabled {
+            guard item.canTrust,let binding,item.binding==binding else{return false}
+        }
+        change(id){$0.automatic=enabled ? true:nil}
+        return error.isEmpty && entries.first(where:{$0.id==id})?.trusted==enabled
+    }
+    func invalidateLocalIdentity(origin:String,keeping tag:String?=nil) {
+        var rows=entries,changed=false
+        for index in rows.indices where rows[index].origin==origin {
+            guard let known=rows[index].binding,known.localTag != tag else{continue}
+            rows[index].binding=nil;rows[index].automatic=nil;changed=true
+        }
+        if changed {update(rows)}
+    }
     func renameAlias(_ id:UUID,_ value:String) {
         let clean=value.trimmingCharacters(in:.whitespacesAndNewlines)
         guard clean.count<=48,clean.range(of:#"[\p{Cc}\p{Cf}]"#,options:.regularExpression)==nil else{

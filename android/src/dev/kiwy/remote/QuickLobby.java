@@ -15,7 +15,7 @@ import static dev.kiwy.remote.PairAPI.json;
 
 /** Only an accepted, matching request id can initiate a Direct offer or answer. */
 final class QuickLobby {
-    static final String DEFAULT_ORIGIN="";
+    static final String DEFAULT_ORIGIN="https://kiwy-remote-quick.kiwystudio.workers.dev";
     private enum State {OFF,CONNECTING,IDLE,DIALING,RING,CALLING,ACCEPTING,WAIT_OFFER,NEGOTIATING,OPEN}
     private final DirectActivity app;
     private final Handler main=new Handler(Looper.getMainLooper());
@@ -25,7 +25,8 @@ final class QuickLobby {
     private QuickProfile peer;
     private QuickStore store;
     private QuickSocket socket;
-    private boolean automaticHost,offered,applied;
+    private boolean automaticHost,offered,applied,autoAccepted;
+    private String localTag;
     QuickLobby(DirectActivity context){
         app=context;
         android.content.SharedPreferences prefs=app.getSharedPreferences("quick",0);
@@ -82,6 +83,9 @@ final class QuickLobby {
         TextView id=app.label(QuickProfile.group(number),27,true);id.setTextColor(app.theme.accent);
         id.setTextIsSelectable(true);id.setContentDescription(QuickProfile.group(number).replace(""," ").trim());app.add(id,6);
         app.paragraph("Disponible en "+origin+" mientras tengas abierta esta pantalla.");
+        int allowed=0;
+        for(QuickProfile p:store.list())if(store.enabled(p))allowed++;
+        if(allowed>0)app.add(app.label("Aceptación automática activa · "+allowed+(allowed==1?" equipo":" equipos"),16,true),8);
         EditText other=input("Número del otro equipo","","12 dígitos",InputType.TYPE_CLASS_NUMBER);
         app.action("Llamar",true,()->dial(other.getText().toString().replace(" ","")));
         app.action("Dejar de recibir llamadas",false,()->abort("Ya no estás disponible."));
@@ -91,7 +95,7 @@ final class QuickLobby {
         java.util.List<QuickProfile> contacts=store.list();
         if(contacts.isEmpty())return;
         app.add(app.label("Guardados y recientes",19,true),16);
-        app.paragraph("Registro local de "+origin+". Llamar de nuevo requiere que el otro equipo acepte.");
+        app.paragraph("Registro local de "+origin+". Cada equipo decide si acepta tus llamadas automáticamente.");
         for(QuickProfile p:contacts){
             if(p.saved && store.image(p).isFile()){
                 Bitmap photo=BitmapFactory.decodeFile(store.image(p).getPath());
@@ -105,12 +109,58 @@ final class QuickLobby {
                 java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT).format(new java.util.Date(p.time)));
             app.action("Llamar a "+p.title(),false,()->{if(state==State.OFF)listen(p.id);else dial(p.id);});
             app.action(p.saved?"Editar u olvidar":"Guardar u olvidar",false,()->edit(p));
+            if(p.saved)trustOption(p);
         }
         app.action("Borrar historial y guardados",false,()->{
             new AlertDialog.Builder(app).setTitle("¿Olvidar todos los equipos de este servidor?")
                 .setMessage("También se eliminan los alias, las identidades de confianza y las miniaturas de esta lista.")
                 .setNegativeButton("Cancelar",null).setPositiveButton("Borrar",(d,i)->{store.clear();refresh();}).show();
         });
+    }
+    void sessionOption(){if(saved())trustOption(peer);}
+    private void trustOption(QuickProfile p){
+        android.widget.CheckBox choice=new android.widget.CheckBox(app);
+        choice.setText("Aceptar conexiones automáticamente");
+        choice.setContentDescription("Aceptar conexiones automáticamente de "+p.title()+" · "+QuickProfile.group(p.id));
+        choice.setTextSize(16);choice.setTextColor(app.theme.ink);choice.setMinHeight(app.dp(50));
+        choice.setChecked(store.enabled(p));choice.setSaveEnabled(false);app.add(choice,4);
+        choice.setOnClickListener(v->{
+            if(!choice.isChecked()){
+                store.revoke(p);
+                if(state==State.IDLE)lobby();
+                app.progress("Desactivado. La próxima llamada requerirá tu confirmación.");
+                return;
+            }
+            choice.setChecked(false);
+            String own=store.localFor(p),binding=store.proofFor(p);
+            if(own==null || (number!=null && !number.equals(own))){
+                app.progress("Confirma una llamada con este equipo antes de activar la aceptación automática.");return;
+            }
+            QuickStore authorized=store;State before=state;
+            new AlertDialog.Builder(app).setTitle("¿Aceptar llamadas sin confirmar?")
+                .setMessage("Solo de "+p.title()+" · "+QuickProfile.group(p.id)+" en "+origin+
+                    ".\n\nEste Android ("+QuickProfile.group(own)+") aceptará las próximas llamadas mientras esté desbloqueado y tengas Tu número en primer plano. La pantalla, el control y cada archivo seguirán pidiendo permiso. Puedes desmarcar esta opción en cualquier momento.")
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Activar",(d,i)->{
+                    if(!app.active || store!=authorized || state!=before || !choice.isAttachedToWindow())return;
+                    if(!store.allow(p,binding)){app.progress("No se pudo autorizar. Comprueba de nuevo la identidad.");return;}
+                    choice.setChecked(true);
+                    if(state==State.IDLE)lobby();
+                    app.progress("Aceptación automática activada para "+p.title()+".");
+                }).show();
+        });
+    }
+    private boolean visible(){
+        return app.active && app.hasWindowFocus() && !app.isFinishing() &&
+            !app.getSystemService(android.app.KeyguardManager.class).isDeviceLocked() &&
+            app.getSystemService(android.os.PowerManager.class).isInteractive();
+    }
+    private void rejectIdentity(){
+        store.invalidate(peer);
+        String request=rid;rid=null;
+        if(automaticHost)send(json("t","reject","rid",request));
+        else send(json("t","cancel","rid",request));
+        abort("Cambió la identidad. Se rechazó la llamada y se desactivó la aceptación automática.");
     }
     private void refresh(){if(state==State.OFF)home();else if(state==State.IDLE)lobby();else if(state==State.OPEN)app.profileUpdated();}
     void edit(QuickProfile p){
@@ -168,7 +218,7 @@ final class QuickLobby {
             if("hello".equals(t) && state==State.CONNECTING){
                 String tag=event.getString("tag");number=event.getString("id");
                 if(!tag.equals(source.expectedTag) || !number.equals(QuickProfile.number(tag)))throw new IllegalArgumentException();
-                String dial=target;lobby();if(dial!=null)dial(dial);return;
+                localTag=tag;String dial=target;lobby();if(dial!=null)dial(dial);return;
             }
             if(!request.matches("[a-f0-9]{32}"))return;
             if(("ring".equals(t) && state==State.IDLE) || ("calling".equals(t) && state==State.DIALING)){
@@ -176,7 +226,17 @@ final class QuickLobby {
                 peer=new QuickProfile(o.getString("id"),o.getString("tag"),o.getString("name"),o.getString("platform"));
                 automaticHost="ring".equals(t);
                 if(peer.id.equals(number) || !automaticHost && !peer.id.equals(target))throw new IllegalArgumentException();
-                rid=request;store.check(peer);
+                rid=request;
+                try{store.check(peer);}catch(IllegalStateException changed){rejectIdentity();return;}
+                QuickTrust.Decision choice=store.decision(peer,number,localTag,automaticHost,state==State.IDLE);
+                if(choice==QuickTrust.Decision.REJECT){rejectIdentity();return;}
+                if(choice==QuickTrust.Decision.ACCEPT && visible()){
+                    autoAccepted=true;state=State.ACCEPTING;
+                    app.autoIndicator("Llamada automática · "+peer.title()+" · "+QuickProfile.group(peer.id));
+                    app.page("Aceptando equipo de confianza");
+                    app.paragraph("Puedes cancelar la conexión. Compartir pantalla o archivos sigue requiriendo permiso.");
+                    waitFor(60000);send(json("t","accept","rid",rid));return;
+                }
                 state=automaticHost?State.RING:State.CALLING;
                 app.page(automaticHost?"Llamada entrante":"Esperando respuesta");
                 app.add(app.label(QuickProfile.group(peer.id),24,true),12);
@@ -201,6 +261,9 @@ final class QuickLobby {
                 return;
             }
             if("accepted".equals(t) && (automaticHost?state==State.ACCEPTING:state==State.CALLING)){
+                if(autoAccepted && (!visible() || store.decision(peer,number,localTag,true,true)!=QuickTrust.Decision.ACCEPT)){
+                    abort("Se canceló la aceptación automática.");return;
+                }
                 main.removeCallbacks(timedOut);waitFor(120000);
                 if(automaticHost){state=State.NEGOTIATING;app.begin(true,null);}
                 else{state=State.WAIT_OFFER;app.page("Conectando con "+peer.title()+"…");}
@@ -229,7 +292,11 @@ final class QuickLobby {
         }
         app.link.confirm();
     }
-    void verified(){peer.time=System.currentTimeMillis();store.remember(peer);}
+    void verified(){
+        peer.time=System.currentTimeMillis();
+        if(autoAccepted)store.remember(peer);
+        else store.verified(peer,number,localTag);
+    }
     void save(){if(state==State.OPEN && peer!=null)edit(peer);}
     boolean saved(){return state==State.OPEN && peer!=null && peer.saved;}
     void thumbnail(Bitmap bitmap){
@@ -246,7 +313,7 @@ final class QuickLobby {
             if(rid!=null && old.isOpen())try{old.send(json("t","cancel","rid",rid).toString());}catch(RuntimeException ignored){}
             old.retire();
         }
-        peer=null;target=rid=number=null;
+        peer=null;target=rid=number=localTag=null;autoAccepted=false;app.autoIndicator(null);
         offered=applied=automaticHost=false;state=State.OFF;
     }
 }

@@ -305,7 +305,7 @@ public final class MainActivity extends Activity {
         account=null;stars=false;layout(previous!=null?"Agregar equipo":"¿Cómo quieres conectarte?");
         LinearLayout quick=card();gradient(quick);
         TextView byCode=section("Por código",Color.WHITE);mark(byCode,"connect",theme.highlight);add(quick,byCode,0);
-        add(quick,text("Usa el número de 12 dígitos de un equipo o vuelve a llamar desde tus guardados. Cada llamada necesita aprobación.",15,0xffe2e3e6,false),6);
+        add(quick,text("Usa el número de 12 dígitos o llama desde tus guardados. Tú decides en quién confiar para las próximas llamadas.",15,0xffe2e3e6,false),6);
         add(quick,hero("Por código","connect",()->startActivity(new Intent(this,DirectActivity.class).putExtra("quick",true))),12);
         LinearLayout direct=card();
         TextView manualHeader=section("Conexión directa",ink);mark(manualHeader,"qr",accent);add(direct,manualHeader,0);

@@ -10,10 +10,58 @@ import WebRTC
         }
         preconditionFailure("Timeout: "+description)
     }
+    @MainActor private static func trustChecks(_ folder:URL)throws {
+        let store=folder.appendingPathComponent("trust.json")
+        let host="https://coordinator.example"
+        let local=QuickIdentity.tag("local test identity"),remote=QuickIdentity.tag("other test identity")
+        let peer=QuickPeer(id:QuickIdentity.number(remote)!,name:"Original",platform:"windows",tag:remote)
+        let next=QuickPeer(id:peer.id,name:"Renamed",platform:"windows",tag:remote)
+        let binding=QuickBinding(origin:host,localTag:local,peer:peer)!
+        let book=DirectHistory(url:store)
+        let legacy=book.record(origin:host,peer:peer)
+        book.setSaved(legacy,true)
+        // Older histories have neither a local binding nor an opt-in.
+        let reopened=DirectHistory(url:store)
+        precondition(reopened.entries.first?.id==legacy && reopened.entries.first?.trusted==false)
+        precondition(!reopened.setTrust(legacy,enabled:true,binding:binding))
+        let id=reopened.record(origin:host,peer:peer,localTag:local)
+        precondition(id==legacy && !reopened.isTrusted(origin:host,localTag:local,peer:peer))
+        precondition(reopened.setTrust(id,enabled:true,binding:binding))
+        let current=DirectHistory(url:store)
+        precondition(current.isTrusted(origin:"HTTPS://COORDINATOR.EXAMPLE:443/",localTag:local,peer:peer))
+        current.renameAlias(id,"Alias")
+        precondition(current.isTrusted(origin:host,localTag:local,peer:next))
+        precondition(!current.isTrusted(origin:"https://another.example",localTag:local,peer:peer))
+        precondition(!current.isTrusted(origin:host+":8443",localTag:local,peer:peer))
+        // Both displayed numbers stay identical even when the rest of a tag changes.
+        let otherLocal=String(local.prefix(12))+String(repeating:"a",count:52)
+        let otherRemote=String(remote.prefix(12))+String(repeating:"b",count:52)
+        let impostor=QuickPeer(id:peer.id,name:peer.name,platform:peer.platform,tag:otherRemote)
+        precondition(QuickIdentity.number(otherLocal)==binding.localNumber && impostor.valid)
+        precondition(!current.isTrusted(origin:host,localTag:local,peer:impostor))
+        precondition(!current.isTrusted(origin:host,localTag:otherLocal,peer:peer))
+        current.invalidateLocalIdentity(origin:host,keeping:otherLocal)
+        precondition(!current.isTrusted(origin:host,localTag:local,peer:peer))
+        precondition(!current.setTrust(id,enabled:true,binding:binding))
+        current.record(origin:host,peer:peer,localTag:local)
+        precondition(current.setTrust(id,enabled:true,binding:binding))
+        precondition(current.setTrust(id,enabled:false,binding:nil))
+        precondition(!current.isTrusted(origin:host,localTag:local,peer:peer))
+        precondition(current.setTrust(id,enabled:true,binding:binding))
+        current.setSaved(id,false)
+        precondition(!current.setTrust(id,enabled:true,binding:binding))
+        current.setSaved(id,true)
+        precondition(!current.isTrusted(origin:host,localTag:local,peer:peer))
+        precondition(current.setTrust(id,enabled:true,binding:binding))
+        current.forget(id)
+        precondition(!DirectHistory(url:store).isTrusted(origin:host,localTag:local,peer:peer))
+        print("PASS · aceptación opcional con ambas identidades, servidor, historial anterior, revocación y olvido")
+    }
     @MainActor static func main()async throws {
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         defer{try? FileManager.default.removeItem(at:folder)}
+        try trustChecks(folder)
         let bytes=Data((0..<932119).map{UInt8(truncatingIfNeeded:$0)})
         let source=folder.appendingPathComponent("original.bin")
         try bytes.write(to:source)

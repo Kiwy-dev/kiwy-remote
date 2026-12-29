@@ -44,7 +44,7 @@ internal static class QuickProtocol
     internal static string Error(string reason)=>reason switch{
         "rejected"=>"El otro equipo rechazó la llamada.",
         "busy"=>"El otro equipo está ocupado.",
-        "offline"=>"El equipo no está disponible. Pídele que abra Por código y active su número.",
+        "offline"=>"El equipo no está disponible. Pídele que active su número en Inicio o Por código.",
         "timeout" or "expired"=>"La llamada venció. Vuelve a intentarlo.",
         "limit"=>"Se alcanzó el límite de solicitudes. Inténtalo más tarde.",
         "duplicate"=>"Tu número ya está activo. Cierra la otra ventana y vuelve a intentarlo.",

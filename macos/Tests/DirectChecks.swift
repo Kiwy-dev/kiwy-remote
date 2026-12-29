@@ -19,7 +19,12 @@ import WebRTC
         let binding=QuickBinding(origin:host,localTag:local,peer:peer)!
         let book=DirectHistory(url:store)
         let legacy=book.record(origin:host,peer:peer)
+        book.pin(legacy,true)
+        precondition(book.entries.first?.pinned != true)
         book.setSaved(legacy,true)
+        book.pin(legacy,true)
+        precondition(DirectHistory(url:store).entries.first?.pinned==true)
+        precondition(book.entries.first?.trusted==false)
         // Older histories have neither a local binding nor an opt-in.
         let reopened=DirectHistory(url:store)
         precondition(reopened.entries.first?.id==legacy && reopened.entries.first?.trusted==false)
@@ -49,6 +54,8 @@ import WebRTC
         precondition(!current.isTrusted(origin:host,localTag:local,peer:peer))
         precondition(current.setTrust(id,enabled:true,binding:binding))
         current.setSaved(id,false)
+        precondition(current.entries.first?.pinned != true && current.entries.first?.trusted==false)
+        print("PASS · fijar un equipo no le otorga acceso y quitarlo revoca la confianza")
         precondition(!current.setTrust(id,enabled:true,binding:binding))
         current.setSaved(id,true)
         precondition(!current.isTrusted(origin:host,localTag:local,peer:peer))

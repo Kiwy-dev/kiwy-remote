@@ -35,6 +35,7 @@ struct DirectContact:Identifiable,Codable {
     // the first verified connection with this Mac's current identity.
     var binding:QuickBinding?
     var automatic:Bool?
+    var pinned:Bool?
     var canTrust:Bool {
         guard saved,lastSeen != nil,let binding else{return false}
         return origin==binding.origin && QuickIdentity.origin(binding.origin)==binding.origin &&
@@ -118,8 +119,11 @@ struct DirectContact:Identifiable,Codable {
         guard let index=rows.firstIndex(where:{$0.id==id}) else{return}
         edit(&rows[index]);update(rows)
     }
+    func pin(_ id:UUID,_ value:Bool){
+        change(id){if $0.saved {$0.pinned=value ? true:nil}}
+    }
     func setSaved(_ id:UUID,_ value:Bool){
-        change(id){$0.saved=value;if !value {$0.preview=nil;$0.automatic=nil}}
+        change(id){$0.saved=value;if !value {$0.preview=nil;$0.automatic=nil;$0.pinned=nil}}
     }
     func isTrusted(origin:String,localTag:String,peer:QuickPeer)->Bool {
         guard error.isEmpty,let current=QuickBinding(origin:origin,localTag:localTag,peer:peer),

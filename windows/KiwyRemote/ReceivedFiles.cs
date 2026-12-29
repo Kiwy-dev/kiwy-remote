@@ -59,6 +59,5 @@ public partial class MainWindow
     }
     void ShowFiles(object sender,RoutedEventArgs e){FilesTab.IsSelected=true;FilesTab.Focus();}
     void ShowShare(object sender,RoutedEventArgs e){ShareTab.IsSelected=true;ShareTab.Focus();}
-    void ShowSettings(object sender,RoutedEventArgs e){SettingsTab.IsSelected=true;SettingsTab.Focus();}
-    void ShowPairing(object sender,RoutedEventArgs e){PairTab.IsSelected=true;PairTab.Focus();}
+    internal void ShowPairing(object sender,RoutedEventArgs e){PairTab.IsSelected=true;PairTab.Focus();}
 }

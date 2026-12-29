@@ -34,7 +34,7 @@ struct DirectView:View {
     private func insert(_ value:String){
         let text=value.trimmingCharacters(in:.whitespacesAndNewlines)
         guard text.utf8.count<=24576,text.hasPrefix(model.creating ? "K1A.":"K1O.") else{
-            model.notice=model.creating ? "Pega la respuesta K1A del otro equipo.":"Pega una invitación K1O de Directo."
+            model.notice=model.creating ? "Pega la respuesta del otro equipo.":"Pega una invitación de Directo por QR."
             return
         }
         model.input=text;model.notice="Código cargado. Comprueba su procedencia antes de continuar."
@@ -73,7 +73,7 @@ struct DirectView:View {
             HStack(spacing:12) {
                 RoleIcon(symbol:"qrcode")
                 VStack(alignment:.leading,spacing:3) {
-                    Text("Directo").font(.system(size:23,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
+                    Text("Directo por QR").font(.system(size:23,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
                     Text(subtitle).font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -97,7 +97,7 @@ struct DirectView:View {
                     }
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(22)
             }.id(model.phase)
-        }.frame(width:706,height:model.screen == .watching ? 590:505)
+        }.frame(width:706,height:model.phase == .entry ? 415 : (model.screen == .watching ? 590:505))
         .background(KiwyStyle.surface).tint(KiwyStyle.tint)
         .interactiveDismissDisabled(model.phase != .entry)
         .onDisappear {model.stop()}
@@ -111,7 +111,7 @@ struct DirectView:View {
     }
     private var subtitle:String {
         switch model.phase {
-        case .entry:return "1 de 3  ·  Elige cómo conectar"
+        case .entry:return "1 de 3  ·  Invitación válida por 5 minutos"
         case .exchange,.working:return "2 de 3  ·  Intercambia los códigos"
         case .compare:return "3 de 3  ·  Verifica ambos equipos"
         case .ready:return "Conexión cifrada  ·  Solo esta sesión"
@@ -124,37 +124,30 @@ struct DirectView:View {
                 Text("Tengo una invitación").tag(DirectRole.join)
             }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
                 .onChange(of:model.role){_ in model.input="";model.notice=""}
-            VStack(alignment:.leading,spacing:11) {
-                SectionCaption(model.creating ? "Esta Mac inicia la conexión":"Conéctate desde esta Mac")
-                if model.creating {
-                    StepLine(1,"Envía el QR o código al otro equipo. Tu pantalla sigue privada.")
-                    StepLine(2,"Pega aquí la respuesta que genere ese equipo.")
-                    StepLine(3,"Compara la huella. Después podrán enviarse archivos y tú podrás compartir esta pantalla.")
-                } else {
-                    Guidance(text:"Pega el código K1O o abre su QR. Envía tu respuesta a quien te invitó y comparen la huella.")
-                    importCode
-                }
-            }.card()
-            VStack(alignment:.leading,spacing:6) {
-                Picker("Red",selection:$model.internet) {
-                    Text("Internet · STUN").tag(true)
-                    Text("Sin STUN").tag(false)
-                }.pickerStyle(.segmented).controlSize(.regular).fixedSize()
-                Guidance(text:model.internet ?
-                    "Cloudflare recibe tu IP para buscar una ruta directa mediante STUN. Los códigos incluyen direcciones de red. Envíalos solo a quien conoces." :
-                    "Sin consulta de IP a Cloudflare. Recomendado para una misma red. Esto no limita la dirección del otro equipo a la red local.")
+            if model.creating {
+                Guidance(text:"Envía el QR al otro equipo y pídele su respuesta. Tras verificar ambos equipos podrás compartir esta Mac o enviar archivos.")
+            } else {
+                Guidance(text:"Abre el QR o pega la invitación. Después envía tu respuesta a quien te invitó.")
+                importCode
             }
-            HStack {
+            HStack(spacing:12) {
                 Button(model.creating ? "Generar invitación":"Generar respuesta"){model.begin()}
                     .buttonStyle(KiwyAction()).disabled(options.reading || (!model.creating && model.input.isEmpty))
-                Spacer()
-                Text("Código válido por 5 minutos").font(.callout).foregroundStyle(.secondary)
+                Label("Tu pantalla sigue privada",systemImage:"lock").font(.callout).foregroundStyle(.secondary)
             }
+            Divider()
+            DisclosureGroup("Opciones de red") {
+                Toggle("Consultar mi IP pública con Cloudflare (STUN)",isOn:$model.internet)
+                    .frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,4)
+            }
+            Guidance(text:model.internet ?
+                "Cloudflare recibe tu IP para conectar redes distintas. Los códigos incluyen direcciones de red. Compártelos solo con personas de confianza." :
+                "Sin consulta a Cloudflare. Útil en la misma red, aunque admite conexiones externas. Comparte los códigos solo con personas de confianza porque incluyen direcciones de red.")
         }
     }
     private var importCode:some View {
         VStack(alignment:.leading,spacing:9) {
-            TextField(model.creating ? "Respuesta K1A…":"Invitación K1O…",text:$model.input)
+            TextField(model.creating ? "Código de respuesta":"Código de invitación",text:$model.input)
                 .textFieldStyle(.roundedBorder).controlSize(.large)
                 .accessibilityLabel(model.creating ? "Código de respuesta":"Código de invitación")
             HStack(spacing:10) {
@@ -177,7 +170,7 @@ struct DirectView:View {
             VStack(alignment:.leading,spacing:13) {
                 SectionCaption(model.creating ? "Envía la invitación":"Devuelve tu respuesta")
                 Guidance(text:model.creating ?
-                    "En el otro equipo abre Directo → Tengo una invitación. Pega el código o lee este QR y genera la respuesta." :
+                    "En el otro equipo, elige «Tengo una invitación». Abre el QR o pega el código y genera la respuesta." :
                     "Envíala al equipo que te invitó. Ahí deben pegarla o abrir tu QR y pulsar Conectar.")
                 Button(action:{copy()}){Label(model.creating ? "Copiar invitación":"Copiar respuesta",systemImage:"doc.on.doc")}.buttonStyle(KiwyAction())
                 if image==nil {Guidance(text:"El código es demasiado largo para un QR. Cópialo completo.")}
@@ -349,7 +342,7 @@ struct DirectReady:View {
             }.card()
         case .watching:
             VStack(alignment:.leading,spacing:9) {
-                DirectCanvas(view:model.media.view).frame(width:660,height:380)
+                DirectCanvas(view:model.media.view).aspectRatio(660.0/380.0,contentMode:.fit).frame(maxWidth:.infinity)
                     .accessibilityLabel("Pantalla del equipo verificado")
                 HStack {
                     Guidance(text:model.control ? "Haz clic en la imagen para controlar. Pulsa "+releaseKey+" para volver.":"Solo imagen.")

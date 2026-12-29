@@ -12,14 +12,14 @@ object Release(string tag,bool draft=false,string asset=setup,string? digest=nul
         browser_download_url=url??$"https://github.com/Kiwy-dev/kiwy-remote/releases/download/{tag}/{asset}"
     }}
 };
-var feed=JsonSerializer.SerializeToElement(new[]{Release("windows-v0.8.0"),Release("android-v2.1.0"),
-    Release("windows-v0.9.0",draft:true),Release("windows-v0.8.1"),Release("windows-v1.0.0",asset:"Portable.zip")});
-var update=WindowsUpdate.Latest(feed,new Version(0,6,0,0));
-if(update?.Version!=new Version(0,8,1) || update.Digest!=hash ||
-   !update.Url.EndsWith("/windows-v0.8.1/KiwyRemote-Setup-x64.exe") ||
-   WindowsUpdate.Latest(feed,new Version(0,8,1,0))!=null)throw new Exception("Windows update selection");
-foreach(var invalid in new[]{Release("windows-v0.8.1",digest:"sha256:bad"),
-    Release("windows-v0.8.1",url:"https://example.org/KiwyRemote-Setup-x64.exe")}){
+var feed=JsonSerializer.SerializeToElement(new[]{Release("windows-v0.8.1"),Release("android-v2.1.0"),
+    Release("windows-v0.9.0",draft:true),Release("windows-v0.8.2"),Release("windows-v1.0.0",asset:"Portable.zip")});
+var update=WindowsUpdate.Latest(feed,new Version(0,8,1,0));
+if(update?.Version!=new Version(0,8,2) || update.Digest!=hash ||
+   !update.Url.EndsWith("/windows-v0.8.2/KiwyRemote-Setup-x64.exe") ||
+   WindowsUpdate.Latest(feed,new Version(0,8,2,0))!=null)throw new Exception("Windows update selection");
+foreach(var invalid in new[]{Release("windows-v0.8.2",digest:"sha256:bad"),
+    Release("windows-v0.8.2",url:"https://example.org/KiwyRemote-Setup-x64.exe")}){
     try{WindowsUpdate.Latest(JsonSerializer.SerializeToElement(new[]{invalid}),new Version(0,6,0));
         throw new Exception("Unexpected Windows installer accepted");}
     catch(InvalidDataException){}
@@ -31,7 +31,7 @@ try{
     await File.AppendAllTextAsync(fixture,"changed");
     if(await WindowsUpdate.Verified(fixture,hash,default))throw new Exception("Changed installer accepted");
 }finally{File.Delete(fixture);}
-Console.WriteLine("Windows 0.6.0 to 0.8.1 update tag, installer URL, digest and tamper checks passed");
+Console.WriteLine("Windows 0.8.1 to 0.8.2 update tag, installer URL, digest and tamper checks passed");
 
 var origin=AddressPolicy.Parse("desktop.example.ts.net");
 if(origin.AbsoluteUri!="https://desktop.example.ts.net:7443/")throw new Exception();

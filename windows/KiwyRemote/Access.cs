@@ -48,17 +48,17 @@ public partial class MainWindow
         try{
             bool requested=Startup.IsChecked==true;
             if(requested && !grants.Any(g=>g.Remember)){
-                Status.Text="Primero autoriza un equipo durante 30 días.";return;
+                StartupNotice.Text="Primero autoriza un equipo durante 30 días.";return;
             }
             if(requested && !Confirm("Al entrar a Windows, Kiwy Remote se abrirá minimizado y compartirá el escritorio con los equipos recordados. ¿Activar?"))return;
             Profile.Startup=requested;
-            Status.Text=requested?"Inicio automático activado.":"Inicio automático desactivado.";
-        }catch(Exception){Status.Text="No se pudo cambiar el inicio automático.";}
+            StartupNotice.Text=requested?"Inicio automático activado.":"Inicio automático desactivado.";
+        }catch(Exception){StartupNotice.Text="No se pudo cambiar el inicio automático.";}
         finally{ReadSettings();}
     }
     void RdpSettings(object sender,RoutedEventArgs e){
         try{Process.Start(new ProcessStartInfo("ms-settings:remotedesktop"){UseShellExecute=true});}
-        catch(Exception){Status.Text="Abre Configuración → Sistema → Escritorio remoto.";}
+        catch(Exception){RdpStatus.Text="Abre Configuración → Sistema → Escritorio remoto.";}
     }
     void OpenRdp(object sender,RoutedEventArgs e){
         try{

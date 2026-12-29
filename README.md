@@ -22,7 +22,7 @@
 
 Los paquetes preliminares se publican por plataforma en [Releases de Kiwy Remote](https://github.com/Kiwy-dev/kiwy-remote/releases). Comprueba el nombre del archivo y su SHA-256. Los paquetes de esta etapa son para pruebas.
 
-- **Android ARM64**. Abre **Configuración → Buscar actualizaciones**. La APK principal `Kiwy-Remote-Android-arm64.apk` actualiza la app original y se instala por separado de **Kiwy Remote Prueba**. [Cómo mantener los datos de cada edición](android/README.md).
+- **Android ARM64**. Abre **☰ → Ajustes → Buscar actualizaciones** (en 0.20.1, **Configuración**). La APK principal `Kiwy-Remote-Android-arm64.apk` actualiza la app original y se instala por separado de **Kiwy Remote Prueba**. [Cómo mantener los datos de cada edición](android/README.md).
 - **macOS Apple Silicon**. En 0.8.2 o posterior, abre **Kiwy Remote → Buscar actualizaciones…**. El aviso enlaza a la publicación de `KiwyRemote-macOS-arm64.dmg`. La instalación es manual. La versión preliminar tiene firma local y carece de notarización de Apple.
 - **Windows x64**. En la aplicación completa, usa **Ajustes** para revisar el estado. El cliente verifica `KiwyRemote-Setup-x64.exe` y pide confirmación antes de abrir el instalador.
 
@@ -38,10 +38,10 @@ Desde Android 0.14 y Mac 0.5 elige **Entrar a Windows** para usar el cliente RDP
 
 ## Por código y equipos guardados
 
-1. Ambos equipos deben abrir **Por código** con la misma dirección HTTPS de confianza. El [servicio de Kiwy](pairing/QUICK.md) viene sugerido en los equipos nuevos. Comprueba que el servidor sea `https://kiwy-remote-quick.kiwystudio.workers.dev` o tu propio servicio de confianza. Solo se conecta cuando activas tu número. Para prescindir del servidor, utiliza el intercambio de dos QR de **Directo**.
+1. En Mac 0.8.3, Windows 0.8.2 y Android 0.20.2, abre **Inicio**. En Android 0.20.1, abre **Por código**. En el equipo que recibirá la llamada, activa tu código o número. Ambos equipos deben usar el mismo [servicio de Kiwy](pairing/QUICK.md). La opción predeterminada es `https://kiwy-remote-quick.kiwystudio.workers.dev`. En Mac puedes cambiarla en **Ajustes → Servidor y privacidad**. Para conectarte sin servidor, selecciona **Usar QR**.
 2. Escribe una vez el número de 12 dígitos del otro equipo. Ahí verán la solicitud y podrán aceptarla o rechazarla. Confirma con la otra persona quién llama. El nombre lo elige cada usuario. Si no esperabas la llamada, recházala.
 3. Una vez conectado, guarda el equipo con un alias. Para volver a contactar, selecciónalo en guardados. El receptor debe estar disponible. Guardar un equipo por sí solo conserva la confirmación manual.
-4. Para omitir la confirmación en futuras llamadas de ese equipo, **en el receptor** activa **Aceptar conexiones automáticamente** en su ficha y confirma la identidad. Funciona mientras el receptor esté disponible en Por código. Desmarca la opción para volver a preguntar. Para cortar la llamada actual, elige terminar o cerrar la conexión. Compartir pantalla, dar control y recibir cada archivo siguen necesitando permisos separados.
+4. Para omitir la confirmación en futuras llamadas de ese equipo, **en el receptor** activa **Aceptar conexiones automáticamente** en su ficha y confirma la identidad. Funciona mientras el receptor tenga su número activo. En Android 0.20.2, abre **☰ → Equipos → ⋯ → Aceptar llamadas automáticamente**. En Mac abre **Equipos → ⋯ → Acceso de confianza** en la fila correspondiente. Desmarca la opción para volver a preguntar. Para cortar la llamada actual, elige terminar o cerrar la conexión. Compartir pantalla, dar control y recibir cada archivo siguen necesitando permisos separados.
 5. La miniatura se guarda en este dispositivo solo cuando tú lo eliges mientras ves una pantalla autorizada. Evita capturar datos sensibles. Puedes olvidar el equipo, su alias y su miniatura. Un cambio de servidor o de identidad requiere volver a comprobar el equipo.
 
 La solicitud pendiente vence al minuto. Una sesión verificada sigue abierta hasta que uno de los dos la termine o se pierda la conexión. Cierra la sesión antes de dejar el equipo sin supervisión. En cualquiera de los dos modos directos una red restrictiva puede impedir el enlace entre dispositivos.
@@ -82,12 +82,14 @@ Usa las herramientas de desarrollo de Apple, Rust, Python 3 y CMake. Ejecuta des
 ./macos/build.sh
 ```
 
-La compilación genera una aplicación en `macos/.build/Kiwy Remote.app`. Usa `./macos/install.sh` para instalarla y actualizarla. El instalador comprueba la firma antes de reemplazar la versión anterior, rechaza una firma temporal y evita interrumpir sesiones activas. Al pasar por primera vez de una firma temporal a una estable, macOS puede solicitar Grabación de pantalla, Accesibilidad y la aprobación del servicio de desbloqueo. Si aparece una entrada activada de la versión anterior, quítala en Ajustes y agrega la copia de Aplicaciones. Comprueba los permisos en **Compartir esta Mac**.
+La compilación genera una aplicación en `macos/.build/Kiwy Remote.app`. Usa `./macos/install.sh` para instalarla y actualizarla. El instalador comprueba la firma antes de reemplazar la versión anterior, rechaza una firma temporal y evita interrumpir sesiones activas. Al pasar por primera vez de una firma temporal a una estable, macOS puede solicitar Grabación de pantalla, Accesibilidad y la aprobación del servicio de desbloqueo. Si aparece una entrada activada de la versión anterior, quítala en Ajustes y agrega la copia de Aplicaciones. Comprueba los permisos en **Ajustes → Permisos de pantalla y control**.
 
 La firma privada opcional se realiza con rcodesign 0.29.0 para Apple Silicon, instalado en `~/.local/libexec/kiwy-remote/rcodesign`. El archivo `~/.credentials/kiwy-remote-signing.env` usa permisos 600 dentro de un directorio 700. Contiene la variable `KIWY_REMOTE_SIGNING_PEM_B64` con la clave privada PKCS#8 y el certificado de firma en PEM, codificados juntos en base64. Mantén la misma identidad para cada actualización y protege el archivo como una contraseña. La firma local solo sirve para uso privado. Para distribuir a terceros utiliza Developer ID y notarización. Nunca incluyas la clave privada en un paquete, informe o repositorio.
 
-- **Mis equipos** → elige una computadora → **Conectar**. El otro equipo debe autorizar a esta Mac. Si necesitas escribir una dirección, pulsa **Usar enlace**. Las estrellas colocan tus favoritos al principio.
-- **Compartir esta Mac** → revisa los permisos → **Vincular dispositivo**. Autoriza el equipo y escanea el QR o copia el enlace. Una vez vinculado, conecta desde el otro equipo.
+- **Inicio** → escribe el código del otro equipo y pulsa **Conectar**. Para recibir solicitudes, pulsa **Activar código**. El número de una sesión anterior puede aparecer inactivo. Cerrar, minimizar u ocultar la ventana pausa la recepción de nuevas llamadas. Para terminar una sesión por código, usa **Desconectar**.
+- **Equipos** → busca un nombre o código, filtra los guardados y revisa los equipos de confianza. La estrella guarda un equipo. En **⋯** puedes cambiar su apodo o fijarlo al principio. Las invitaciones QR son de un solo uso.
+- **Archivos** → revisa las carpetas de Tailscale. En las conexiones por código o QR, elige la ubicación al aceptar cada archivo.
+- **Ajustes → Más formas de conectar** incluye **Equipos de Tailscale**, **Compartir por Tailscale** y **Asistencia con servidor**. Activa Tailscale solo si usas una de las opciones de red privada.
 - **Ajustes** (⌘,) reúne desbloqueo remoto, inicio automático, cuenta, sesiones y opciones de red. Consulta [Desbloquear la Mac desde Android](android/README.md#desbloquear-la-mac-desde-android).
 - **⌘W** cierra la ventana y mantiene el anfitrión en la barra de menús. **⌘Q** cierra Kiwy Remote y termina el servicio de escritorio remoto.
 

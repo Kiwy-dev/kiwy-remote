@@ -47,7 +47,7 @@ struct LinkedDevices: View {
                         }
                         VStack(alignment:.leading,spacing:10) {
                             SectionCaption("2. Ver y controlar · Tailscale")
-                            Text("En Android, abre Controlar con Tailscale → Escanear QR. En otra Mac, ve a Mis equipos → Usar enlace y pega la dirección privada.")
+                            Text("En Android, abre Controlar con Tailscale → Escanear QR. En otra Mac, ve a Ajustes → Más formas de conectar → Equipos de Tailscale → Usar enlace y pega la dirección privada.")
                                 .fixedSize(horizontal:false,vertical:true)
                             if let raw=info.url, let address=PrivateAddress.parse(raw) {
                                 Button(store.copied ? "Enlace copiado":"Copiar enlace") {

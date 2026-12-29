@@ -38,7 +38,6 @@ struct Preferences: View {
     @ObservedObject var store:Directory
     let unlock:(Bool)throws->Void
     final class Options: ObservableObject {
-        @Published var showFolders=false
         @Published var port=""
         @Published var saved=false
         @Published var sessions=false
@@ -50,19 +49,7 @@ struct Preferences: View {
     @AppStorage("KiwyMapCommand") private var mapCommand=false
 
     var body: some View {
-        PageHeading("Ajustes","Personaliza el visor, los archivos recibidos y el acceso a esta Mac.")
         UpdateCard()
-        HStack(spacing:12) {
-            RoleIcon(symbol:"folder")
-            VStack(alignment:.leading,spacing:4) {
-                Text("Archivos recibidos").font(.headline)
-                Guidance(text:"Revisa el destino de los archivos enviados desde cada equipo o elige otra carpeta.")
-            }
-            Spacer()
-            Button {options.showFolders=true} label:{Label("Carpetas de recepción…",systemImage:"folder")}
-                .sheet(isPresented:$options.showFolders){ReceiveFoldersView()}
-        }.card()
-        if !store.message.isEmpty { Text(store.message).foregroundStyle(.secondary) }
         VStack(alignment:.leading,spacing:10) {
             SectionCaption("Control remoto y accesibilidad")
             Picker("Volver a los controles locales",selection:$useF9) {

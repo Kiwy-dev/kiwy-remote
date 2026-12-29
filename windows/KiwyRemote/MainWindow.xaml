@@ -26,15 +26,14 @@
     <WrapPanel DockPanel.Dock="Top">
       <Rectangle Fill="{DynamicResource Brand}" OpacityMask="{StaticResource KiwyMark}" Width="54" Height="54" DockPanel.Dock="Left" Margin="0,0,12,0"/>
 
-      <StackPanel>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,16,0">
         <TextBlock Text="Kiwy Remote" FontWeight="SemiBold" FontSize="23" AutomationProperties.HeadingLevel="Level1"/>
       </StackPanel>
-      <Button Name="GuideButton" Content="Guía rápida" Margin="18,4,8,4" Click="Guide"/>
       <Button Name="RefreshButton" Content="Actualizar VPN" Click="Refresh"/>
       <Button Name="InstallUpdate" Content="Instalar actualización" Background="{DynamicResource Primary}" Foreground="{DynamicResource OnPrimary}" Visibility="Collapsed" Click="ApplyUpdate"/>
     </WrapPanel>
     <TextBlock DockPanel.Dock="Top" Name="Status" Foreground="{DynamicResource StatusInk}" FontSize="14" AutomationProperties.LiveSetting="Polite"/>
-    <Border DockPanel.Dock="Bottom" Margin="0,10,0,0" Background="{DynamicResource Footer}" CornerRadius="14" Padding="14,6">
+    <Border Name="SharingStatus" DockPanel.Dock="Bottom" Margin="0,10,0,0" Background="{DynamicResource Footer}" CornerRadius="14" Padding="14,6">
       <DockPanel>
         <Button Name="Stop" DockPanel.Dock="Right" Content="Dejar de compartir" AutomationProperties.HelpText="Detiene la asistencia de Kiwy y cancela reintentos. Las sesiones de Escritorio remoto de Windows son independientes."
                 Click="End" Foreground="{DynamicResource DangerInk}" Background="{DynamicResource Danger}" Visibility="Collapsed"/>
@@ -67,23 +66,149 @@
               </ControlTemplate>
             </Setter.Value>
           </Setter>
+          <Style.Triggers>
+            <MultiTrigger>
+              <MultiTrigger.Conditions>
+                <Condition Property="Tag" Value="Advanced"/>
+                <Condition Property="IsSelected" Value="False"/>
+              </MultiTrigger.Conditions>
+              <Setter Property="Visibility" Value="Collapsed"/>
+            </MultiTrigger>
+          </Style.Triggers>
         </Style>
       </TabControl.Resources>
 
-      <TabItem Name="QuickTab" Header="Por código" AutomationProperties.Name="Por código de dispositivo e historial">
-        <ui:QuickPanel x:Name="Quick"/>
+      <TabItem Name="QuickTab" IsSelected="True" Header="Inicio" AutomationProperties.Name="Inicio, conectar por código">
+        <ContentControl Name="HomeHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+          <ui:QuickPanel x:Name="Quick"/>
+        </ContentControl>
       </TabItem>
-      <TabItem Name="DirectTab" Header="Directo" AutomationProperties.Name="Directo, sin VPN ni servidor de vinculación">
+      <TabItem Name="DevicesTab" Header="Equipos" AutomationProperties.Name="Equipos guardados y recientes">
+        <ContentControl Name="DevicesHost" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+      </TabItem>
+      <TabItem Name="FilesTab" Header="Archivos">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="Recibidos en esta PC" Style="{StaticResource Section}"/>
+              <TextBlock Text="Por código o QR, los archivos quedan donde elegiste al aceptar. Aquí aparecen las carpetas de Descargas para los envíos por Tailscale." Foreground="{DynamicResource Hint}"/>
+              <TextBlock Name="InboxStatus" Margin="0,10" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+              <ListBox Name="Inboxes" DisplayMemberPath="Label" AutomationProperties.Name="Carpetas de equipos emisores"
+                       MinHeight="68" MaxHeight="190" Padding="8" SelectionChanged="SelectInbox" PreviewKeyDown="InboxKey" BorderBrush="{DynamicResource Line}"/>
+              <TextBlock Text="Ubicación" FontWeight="SemiBold" Margin="0,12,0,4"/>
+              <TextBox Name="InboxPath" AutomationProperties.Name="Ubicación de la carpeta" IsReadOnly="True" TextWrapping="Wrap" Padding="8"/>
+              <WrapPanel Margin="0,10,0,0">
+                <Button Name="OpenInboxButton" Content="Abrir carpeta" Click="OpenInbox" IsEnabled="False" Background="{DynamicResource Primary}" Foreground="{DynamicResource OnPrimary}"/>
+                <Button Content="Actualizar lista" Click="RefreshInbox"/>
+                <Button Content="Abrir Descargas" Click="OpenDownloads"/>
+              </WrapPanel>
+              <Expander Header="Cómo pasar un archivo desde una Mac">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Step}" Text="1. Conecta la Mac a esta PC con el enlace de Tailscale. En el visor abre Pasar datos."/>
+                  <TextBlock Style="{StaticResource Step}" Text="2. Elige Enviar archivos o Enviar carpeta como ZIP. Espera la confirmación antes de repetir el envío."/>
+                  <TextBlock Style="{StaticResource Step}" Text="3. Vuelve a esta pestaña, actualiza la lista y abre la carpeta de la Mac. Si elegiste otro destino explícito, revisa ese lugar."/>
+                  <TextBlock Style="{StaticResource Step}" Text="Para enviar en sentido contrario, copia un archivo en el Explorador y usa Recibir archivo copiado desde la Mac."/>
+                </StackPanel>
+              </Expander>
+            </StackPanel>
+          </Border>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+
+      <TabItem Name="SettingsTab" Header="Ajustes">
+        <ScrollViewer Name="SettingsScroll" VerticalScrollBarVisibility="Auto"><StackPanel>
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="Otras formas de conectar" Style="{StaticResource Section}"/>
+              <TextBlock Text="Usa Inicio para conectar por número sin VPN. Estas opciones son para invitaciones o redes configuradas por ti." Foreground="{DynamicResource Hint}"/>
+              <WrapPanel Margin="0,8,0,0">
+                <Button Content="Invitación QR" Click="ShowDirect"/>
+                <Button Content="Con servidor propio" Click="ShowPairing"/>
+              </WrapPanel>
+              <Expander Name="PrivateNetwork" Header="Tailscale y Escritorio remoto">
+                <StackPanel Margin="12,10,0,0">
+                  <TextBlock Text="Usa tu red privada para entrar por enlace, compartir esta PC o administrar sus permisos." Foreground="{DynamicResource Hint}"/>
+                  <WrapPanel>
+                    <Button Content="Conectar por Tailscale" Click="ShowConnect"/>
+                    <Button Content="Compartir esta PC" Click="ShowShare"/>
+                  </WrapPanel>
+                  <Border Name="ExchangeCard" Style="{StaticResource Card}">
+                    <StackPanel>
+                      <TextBlock Text="Carpeta de intercambio" Style="{StaticResource Section}"/>
+                      <TextBlock Name="ExchangePath" Focusable="True" Margin="0,8"/>
+                      <TextBlock Name="ExchangeNotice" Foreground="{DynamicResource StatusInk}" AutomationProperties.LiveSetting="Polite"/>
+                      <WrapPanel>
+                        <Button Content="Abrir carpeta" Click="OpenExchange"/>
+                        <Button Content="Elegir carpeta" Click="ChooseExchange"/>
+                      </WrapPanel>
+                      <TextBlock Text="En Tailscale, Solo carpeta permite enviar y descargar archivos del primer nivel. Usa una carpeta dedicada. Todos los equipos con ese permiso ven el mismo contenido." Foreground="{DynamicResource Hint}" Margin="0,6,0,0"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                      <TextBlock Name="StartupNotice" Foreground="{DynamicResource StatusInk}" AutomationProperties.LiveSetting="Polite"/>
+                      <TextBlock Text="Inicio automático por Tailscale" Style="{StaticResource Section}"/>
+                      <CheckBox Name="Startup" Click="ChangeStartup" Margin="0,8">
+                        <TextBlock Text="Iniciar Kiwy Remote al entrar a Windows y reanudar el acceso"/>
+                      </CheckBox>
+                      <TextBlock Name="StartupHint" Text="Solo podrán entrar los equipos recordados. Dejar de compartir desactiva también este inicio automático." Foreground="{DynamicResource Hint}"/>
+                    </StackPanel>
+                  </Border>
+                  <Border Style="{StaticResource Card}">
+                    <StackPanel>
+                      <Expander Name="RdpOptions" Header="Escritorio remoto de Microsoft" Margin="0">
+                        <StackPanel Margin="10,12,0,0">
+                      <TextBlock Name="RdpStatus" FontWeight="SemiBold"/>
+                      <TextBlock Name="NativeIdentity" Margin="0,6" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryInk}"/>
+                      <TextBlock Text="Escritorio remoto de Microsoft usa permisos independientes de Kiwy. Al conectar puede bloquear la pantalla local."/>
+                      <Expander Header="Preparar el acceso desde una Mac">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Step}" Text="1. Necesitas Windows Pro, Enterprise o Education. Pide permiso al administrador para activar Escritorio remoto y autorizar tu cuenta de Windows."/>
+                          <TextBlock Style="{StaticResource Step}" Text="2. Mantén habilitada la autenticación de nivel de red. Limita el acceso a Tailscale y evita publicar el puerto en Internet."/>
+                          <TextBlock Style="{StaticResource Step}" Text="3. Deja iniciada tu sesión de Windows con Kiwy abierto. Si acabas de activar Escritorio remoto, vuelve a compartir y comprueba el código de esta PC."/>
+                          <TextBlock Style="{StaticResource Step}" Text="4. En la Mac abre la ficha de esta PC, elige Entrar a Windows y compara los 12 caracteres. Si difieren, cancela. Usa la contraseña de Windows, no el PIN."/>
+                          <TextBlock Style="{StaticResource Step}" Text="5. Para terminar la sesión de Windows, ciérrala dentro de Windows. Dejar de compartir solo detiene la asistencia de Kiwy."/>
+                        </StackPanel>
+                      </Expander>
+                      <TextBlock Text="Desde otra PC selecciona el favorito y pulsa Entrar a Windows bloqueado. En la sesión de Microsoft usa Ctrl + Alt + Fin para abrir la pantalla de seguridad." Foreground="{DynamicResource Hint}"/>
+                      <Button Name="RdpButton" Content="Abrir ajustes de Escritorio remoto" Click="RdpSettings" HorizontalAlignment="Left" Margin="0,12,0,0"/>
+                        </StackPanel>
+                      </Expander>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Expander>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="Actualizaciones" Style="{StaticResource Section}"/>
+              <WrapPanel>
+                <TextBlock Name="Machine" FontWeight="SemiBold" Margin="0,0,10,0"/>
+                <TextBlock Name="VersionBadge" Foreground="{DynamicResource Hint}"/>
+              </WrapPanel>
+              <TextBlock Text="Kiwy busca versiones de Windows al abrir y cada 6 horas. Si hay una nueva, la descarga y verifica. Tú eliges cuándo instalarla." Foreground="{DynamicResource Hint}" Margin="0,6,0,8"/>
+              <TextBlock Name="UpdateStatus" Foreground="{DynamicResource PrimaryInk}" AutomationProperties.LiveSetting="Polite"/>
+              <Button Content="Buscar actualizaciones" Click="CheckUpdate" HorizontalAlignment="Left"/>
+            </StackPanel>
+          </Border>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+      <TabItem Name="DirectTab" Tag="Advanced" Header="Por QR" AutomationProperties.Name="Por QR, invitación directa">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
           <Border Background="{DynamicResource Panel}" CornerRadius="16" Padding="22,18" Margin="0,0,0,12">
             <StackPanel>
-              <TextBlock Text="De equipo a equipo" Foreground="{DynamicResource HeroInk}" FontSize="25" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2"/>
-              <TextBlock Text="Comparte pantalla o envía archivos cifrados en ambos sentidos. Funciona con Kiwy en Windows, Mac y Android. Sin cuenta, VPN ni servidor de vinculación." Foreground="{DynamicResource PanelInk}" Margin="0,6,0,15"/>
+              <TextBlock Text="Conectar con una invitación QR" Foreground="{DynamicResource HeroInk}" FontSize="25" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2"/>
+              <TextBlock Text="Crea una invitación si vas a compartir esta PC. Si te enviaron un QR o un código de invitación, elige Tengo una invitación." Foreground="{DynamicResource PanelInk}" Margin="0,6,0,15"/>
+              <Expander Header="Opciones de red" Foreground="{DynamicResource HeroInk}">
+                <StackPanel Margin="8,8,0,0">
               <CheckBox Name="Internet" IsChecked="True" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,0,0,5" Content="Intentar conexión entre redes distintas"/>
               <TextBlock Text="Cloudflare recibe tu IP para localizar la ruta mediante STUN. Desmarca para omitir STUN, por ejemplo en tu red local. No hay retransmisión si la red bloquea la conexión directa." Foreground="{DynamicResource PanelInk}" Margin="0,0,0,12"/>
               <CheckBox Name="IncludeIPv4" IsChecked="False" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,0,0,5" Content="Incluir mi IPv4 local en el código"
                         AutomationProperties.HelpText="Opcional para Android en la misma Wi-Fi si falla mDNS. Quien reciba el código podrá ver tu dirección IPv4 local."/>
               <TextBlock Text="Actívalo solo si Android en la misma Wi-Fi no conecta por mDNS. Quien reciba el QR o el código podrá ver tu IPv4 local. Se aplica a una sesión." Foreground="{DynamicResource PanelInk}" Margin="0,0,0,12"/>
+                </StackPanel>
+              </Expander>
               <WrapPanel>
                 <Button Name="Invite" Click="OpenDirect" Content="Crear invitación" Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentInk}"/>
                 <Button Click="OpenDirect" Content="Tengo una invitación"/>
@@ -92,10 +217,13 @@
           </Border>
           <Border Style="{StaticResource Card}">
             <StackPanel>
-              <TextBlock Text="Cómo conectar dos equipos" Style="{StaticResource Section}"/>
+              <Expander Header="Cómo funciona el intercambio de invitaciones">
+                <StackPanel Margin="12,8,0,0">
               <TextBlock Text="1. En el equipo que podría compartir pantalla, crea una invitación y envía el código completo por un canal privado. También puedes mostrar el QR."/>
-              <TextBlock Margin="0,9,0,0" Text="2. En el otro dispositivo, abre Directo, introduce la invitación y devuelve la respuesta. Pégala en el primer equipo antes de cinco minutos."/>
+              <TextBlock Margin="0,9,0,0" Text="2. En el otro dispositivo, abre la opción de QR, introduce la invitación y devuelve la respuesta. Pégala en el primer equipo antes de cinco minutos."/>
               <TextBlock Margin="0,9,0,0" Text="3. Comparen los cinco grupos por llamada o en persona. Solo si son idénticos, confirmen en los dos equipos. La sesión sigue activa hasta que alguien termine o se pierda el enlace."/>
+                </StackPanel>
+              </Expander>
               <Expander Header="Qué permisos voy a dar">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Step}" Text="Archivos · Elige uno por vez, de hasta 300 GB entre versiones compatibles. Con versiones anteriores, hasta 25 MiB. Quien recibe decide si lo acepta y dónde guardarlo. El archivo no se abre automáticamente."/>
@@ -111,7 +239,7 @@
         </StackPanel></ScrollViewer>
       </TabItem>
 
-      <TabItem Name="ConnectTab" Header="Conectarme">
+      <TabItem Name="ConnectTab" Tag="Advanced" Header="Conectar por Tailscale">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
           <Grid Name="Workspace" SizeChanged="Reflow">
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Name="SideWidth" Width="0"/></Grid.ColumnDefinitions>
@@ -192,7 +320,7 @@
         </StackPanel></ScrollViewer>
       </TabItem>
 
-      <TabItem Name="ShareTab" Header="Compartir esta PC">
+      <TabItem Name="ShareTab" Tag="Advanced" Header="Compartir por Tailscale">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
           <Border Style="{StaticResource Card}">
             <StackPanel>
@@ -203,16 +331,16 @@
                   <TextBlock Style="{StaticResource Step}" Text="1. En Windows y en la Mac abre Tailscale y conecta ambos a la misma red. El administrador debe habilitar MagicDNS y HTTPS."/>
                   <TextBlock Style="{StaticResource Step}" Text="2. Pulsa Actualizar VPN en esta PC. Compara el nombre y la IP de la Mac con su ficha de Tailscale y selecciónala abajo."/>
                   <TextBlock Style="{StaticResource Step}" Text="3. Si es un equipo de confianza, puedes recordar el permiso. Pulsa Autorizar y mostrar QR, confirma y elige Copiar enlace."/>
-                  <TextBlock Style="{StaticResource Step}" Text="4. En Kiwy para Mac elige Conectarme → Usar enlace. Pega la dirección, pulsa Conectar, inicia sesión y selecciona Conectar en la ficha de esta PC."/>
+                  <TextBlock Style="{StaticResource Step}" Text="4. En Kiwy para Mac abre la opción de Tailscale. Pega la dirección, pulsa Conectar, inicia sesión y selecciona Conectar en la ficha de esta PC."/>
                   <TextBlock Style="{StaticResource Step}" Text="5. Para ver esta PC no necesitas dar permiso de grabación de pantalla en la Mac. Ese permiso corresponde a compartir la propia Mac."/>
                   <TextBlock Style="{StaticResource Step}" Text="6. Mantén Windows despierto y Kiwy minimizado. Cuando termines pulsa Dejar de compartir. Para una PC bloqueada consulta Ajustes."/>
-                  <Button HorizontalAlignment="Left" Margin="22,10,0,0" Content="Revisar Windows bloqueado" Click="ShowSettings"/>
+                  <Button HorizontalAlignment="Left" Margin="22,10,0,0" Content="Revisar Windows bloqueado" Click="ShowRdp"/>
                 </StackPanel>
               </Expander>
               <ComboBox Name="Peers" DisplayMemberPath="Description" Margin="0,12,0,0" Padding="8" AutomationProperties.Name="Dispositivo de Tailscale"/>
               <TextBlock Name="PeerHint" Margin="0,6" Foreground="{DynamicResource Hint}"/>
               <TextBlock Text="¿Solo quieres pasar archivos? Solo carpeta permite leer y agregar archivos a la carpeta de intercambio sin mostrar la pantalla. El permiso es temporal, incluso si marcas Recordar." Foreground="{DynamicResource Hint}"/>
-              <Button Content="Revisar carpeta de intercambio" HorizontalAlignment="Left" Click="ShowSettings"/>
+              <Button Content="Revisar carpeta de intercambio" HorizontalAlignment="Left" Click="ShowExchange"/>
               <CheckBox Name="Remember" Content="Recordar este dispositivo durante 30 días" Margin="0,8,0,6"/>
               <TextBlock Text="Sin marcar, el permiso termina al dejar de compartir o a las 24 horas. La sesión temporal dura hasta 8 horas." Foreground="{DynamicResource Hint}"/>
               <WrapPanel Margin="0,10,0,0">
@@ -250,94 +378,10 @@
         </StackPanel></ScrollViewer>
       </TabItem>
 
-      <TabItem Name="PairTab" Header="Con servidor" AutomationProperties.Name="Con servidor HTTPS. Compartir o ver pantalla sin VPN, con control opcional.">
+      <TabItem Name="PairTab" Tag="Advanced" Header="Con servidor" AutomationProperties.Name="Con servidor HTTPS. Compartir o ver pantalla sin VPN, con control opcional.">
         <Border Style="{StaticResource Card}" Padding="6"><ui:PairingPanel x:Name="Pairing"/></Border>
       </TabItem>
 
-      <TabItem Name="FilesTab" Header="Archivos">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
-          <Border Style="{StaticResource Card}">
-            <StackPanel>
-              <TextBlock Text="Recibidos en esta PC" Style="{StaticResource Section}"/>
-              <TextBlock Text="Los nuevos envíos a Descargas se guardan dentro de Kiwy Remote, separados por equipo. Los archivos anteriores siguen en su ubicación original." Foreground="{DynamicResource Hint}"/>
-              <TextBlock Name="InboxStatus" Margin="0,10" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
-              <ListBox Name="Inboxes" DisplayMemberPath="Label" AutomationProperties.Name="Carpetas de equipos emisores"
-                       MinHeight="68" MaxHeight="190" Padding="8" SelectionChanged="SelectInbox" PreviewKeyDown="InboxKey" BorderBrush="{DynamicResource Line}"/>
-              <TextBlock Text="Ubicación" FontWeight="SemiBold" Margin="0,12,0,4"/>
-              <TextBox Name="InboxPath" AutomationProperties.Name="Ubicación de la carpeta" IsReadOnly="True" TextWrapping="Wrap" Padding="8"/>
-              <WrapPanel Margin="0,10,0,0">
-                <Button Name="OpenInboxButton" Content="Abrir carpeta" Click="OpenInbox" IsEnabled="False" Background="{DynamicResource Primary}" Foreground="{DynamicResource OnPrimary}"/>
-                <Button Content="Actualizar lista" Click="RefreshInbox"/>
-                <Button Content="Abrir Descargas" Click="OpenDownloads"/>
-              </WrapPanel>
-              <Expander Header="Cómo pasar un archivo desde una Mac">
-                <StackPanel>
-                  <TextBlock Style="{StaticResource Step}" Text="1. Conecta la Mac a esta PC con el enlace de Tailscale. En el visor abre Pasar datos."/>
-                  <TextBlock Style="{StaticResource Step}" Text="2. Elige Enviar archivos o Enviar carpeta como ZIP. Espera la confirmación antes de repetir el envío."/>
-                  <TextBlock Style="{StaticResource Step}" Text="3. Vuelve a esta pestaña, actualiza la lista y abre la carpeta de la Mac. Si elegiste otro destino explícito, revisa ese lugar."/>
-                  <TextBlock Style="{StaticResource Step}" Text="Para enviar en sentido contrario, copia un archivo en el Explorador y usa Recibir archivo copiado desde la Mac."/>
-                </StackPanel>
-              </Expander>
-            </StackPanel>
-          </Border>
-        </StackPanel></ScrollViewer>
-      </TabItem>
-
-      <TabItem Name="SettingsTab" Header="Ajustes">
-        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
-          <Border Style="{StaticResource Card}">
-            <StackPanel>
-              <TextBlock Text="Carpeta de intercambio" Style="{StaticResource Section}"/>
-              <TextBlock Name="ExchangePath" Margin="0,8"/>
-              <WrapPanel>
-                <Button Content="Abrir carpeta" Click="OpenExchange"/>
-                <Button Content="Elegir carpeta" Click="ChooseExchange"/>
-              </WrapPanel>
-              <TextBlock Text="Solo carpeta permite enviar y descargar archivos del primer nivel. Usa una carpeta dedicada. Todos los equipos con ese permiso ven el mismo contenido." Foreground="{DynamicResource Hint}" Margin="0,6,0,0"/>
-            </StackPanel>
-          </Border>
-          <Border Style="{StaticResource Card}">
-            <StackPanel>
-              <TextBlock Text="Actualizaciones" Style="{StaticResource Section}"/>
-              <WrapPanel>
-                <TextBlock Name="Machine" FontWeight="SemiBold" Margin="0,0,10,0"/>
-                <TextBlock Name="VersionBadge" Foreground="{DynamicResource Hint}"/>
-              </WrapPanel>
-              <TextBlock Text="Kiwy busca versiones de Windows al abrir y cada 6 horas. Si hay una nueva, la descarga y verifica. Tú eliges cuándo instalarla." Foreground="{DynamicResource Hint}" Margin="0,6,0,8"/>
-              <TextBlock Name="UpdateStatus" Foreground="{DynamicResource PrimaryInk}" AutomationProperties.LiveSetting="Polite"/>
-              <Button Content="Buscar actualizaciones" Click="CheckUpdate" HorizontalAlignment="Left"/>
-            </StackPanel>
-          </Border>
-          <Border Style="{StaticResource Card}">
-            <StackPanel>
-              <TextBlock Text="Al iniciar Windows" Style="{StaticResource Section}"/>
-              <CheckBox Name="Startup" Click="ChangeStartup" Margin="0,8">
-                <TextBlock Text="Iniciar Kiwy Remote al entrar a Windows y reanudar el acceso"/>
-              </CheckBox>
-              <TextBlock Name="StartupHint" Text="Solo podrán entrar los equipos recordados. Dejar de compartir desactiva también este inicio automático." Foreground="{DynamicResource Hint}"/>
-            </StackPanel>
-          </Border>
-          <Border Style="{StaticResource Card}">
-            <StackPanel>
-              <TextBlock Text="Entrar a Windows bloqueado" Style="{StaticResource Section}"/>
-              <TextBlock Name="RdpStatus" FontWeight="SemiBold"/>
-              <TextBlock Name="NativeIdentity" Margin="0,6" FontWeight="SemiBold" Foreground="{DynamicResource PrimaryInk}"/>
-              <TextBlock Text="Escritorio remoto de Microsoft usa permisos independientes de Kiwy. Al conectar puede bloquear la pantalla local."/>
-              <Expander Header="Preparar el acceso desde una Mac">
-                <StackPanel>
-                  <TextBlock Style="{StaticResource Step}" Text="1. Necesitas Windows Pro, Enterprise o Education. Pide permiso al administrador para activar Escritorio remoto y autorizar tu cuenta de Windows."/>
-                  <TextBlock Style="{StaticResource Step}" Text="2. Mantén habilitada la autenticación de nivel de red. Limita el acceso a Tailscale y evita publicar el puerto en Internet."/>
-                  <TextBlock Style="{StaticResource Step}" Text="3. Deja iniciada tu sesión de Windows con Kiwy abierto. Si acabas de activar Escritorio remoto, vuelve a compartir y comprueba el código de esta PC."/>
-                  <TextBlock Style="{StaticResource Step}" Text="4. En la Mac abre la ficha de esta PC, elige Entrar a Windows y compara los 12 caracteres. Si difieren, cancela. Usa la contraseña de Windows, no el PIN."/>
-                  <TextBlock Style="{StaticResource Step}" Text="5. Para terminar la sesión de Windows, ciérrala dentro de Windows. Dejar de compartir solo detiene la asistencia de Kiwy."/>
-                </StackPanel>
-              </Expander>
-              <TextBlock Text="Desde otra PC selecciona el favorito y pulsa Entrar a Windows bloqueado. En la sesión de Microsoft usa Ctrl + Alt + Fin para abrir la pantalla de seguridad." Foreground="{DynamicResource Hint}"/>
-              <Button Name="RdpButton" Content="Abrir ajustes de Escritorio remoto" Click="RdpSettings" HorizontalAlignment="Left" Margin="0,12,0,0"/>
-            </StackPanel>
-          </Border>
-        </StackPanel></ScrollViewer>
-      </TabItem>
     </TabControl>
   </DockPanel>
 </Window>

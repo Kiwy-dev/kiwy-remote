@@ -7,6 +7,19 @@ struct DirectoryView: View {
     let back: () -> Void
     let permissions, folders:()->Void
     var local: Bool { store.origin == PrivateEndpoint.local }
+    private var needsNetwork:Bool {
+        guard local,let status=store.status else{return false}
+        return status.url.flatMap(PrivateAddress.parse)==nil && status.networkError?.isEmpty==false
+    }
+    private var message:String {
+        guard local else{return store.message}
+        // The local account endpoint may still report the previous network state after reconnecting.
+        switch store.message {
+        case "Conecta Tailscale en la Mac e inténtalo de nuevo.", "Connect to Tailscale.", "Connect Tailscale to continue.":
+            return store.status==nil ? "Conecta Tailscale en esta Mac." : ""
+        default:return store.message
+        }
+    }
 
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
@@ -22,12 +35,10 @@ struct DirectoryView: View {
                 }
             }
             if sharing {
-                PageHeading("Compartir esta Mac","Autoriza solo equipos de confianza en tu red de Tailscale. Las personas autorizadas también podrán intercambiar archivos y texto.")
+                PageHeading("Compartir por Tailscale","Autoriza solo equipos de confianza. Podrán controlar esta Mac e intercambiar archivos y texto.")
                 ShareGuide(store:store,permissions:permissions,folders:folders)
             }
-            if !store.message.isEmpty {
-                Notice(message:store.message)
-            }
+            if !message.isEmpty {Notice(message:message)}
             if !store.loaded || store.busy {
                 HStack {
                     ProgressView().controlSize(.small)
@@ -44,13 +55,15 @@ struct DirectoryView: View {
                     }
                     devices(info).disabled(store.busy)
                 }
+            } else if needsNetwork {
+                if !sharing {TailscaleSetup(store:store).card()}
             } else if store.loaded && !store.busy {
                 VStack(alignment:.leading,spacing:14) {
-                    SectionCaption(local ? "Inicia sesión en Kiwy" : "Autoriza esta Mac en el otro equipo")
+                    SectionCaption(local ? "Acceso a tu red privada" : "Autoriza esta Mac en el otro equipo")
                     if local {
-                        Guidance(text:"Usa la cuenta activa de Tailscale. Al iniciar sesión podrás ver tus equipos y elegir quién puede conectarse.")
+                        Guidance(text:"Usa tu cuenta de Tailscale para ver y autorizar equipos.")
                     } else {
-                        StepLine(1,"En el equipo remoto abre Kiwy Remote → Compartir. Busca esta Mac y autoriza su acceso.")
+                        StepLine(1,"En el otro equipo, abre las opciones de Tailscale en Kiwy Remote y autoriza esta Mac.")
                         StepLine(2,"Vuelve aquí y pulsa Continuar con Tailscale.")
                     }
                     if store.temporaryHost {
@@ -80,7 +93,7 @@ struct DirectoryView: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
         if rows.isEmpty {
-            Text("No hay computadoras en tu VPN. También puedes usar el enlace del otro equipo.").card()
+            Text("No hay equipos disponibles. Puedes usar el enlace de Tailscale del otro equipo.").card()
         }
         ForEach(rows) { d in
             HStack(spacing:14) {
@@ -88,7 +101,7 @@ struct DirectoryView: View {
                     .font(.title2).foregroundStyle(.tint).frame(width:36,height:36)
                 VStack(alignment:.leading,spacing:4){
                     Text(d.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                    Text(d.os+" · "+(d.online ? (local ? "En VPN · acceso sin comprobar" : "Kiwy autorizado"):"Sin conexión")).foregroundStyle(.secondary)
+                    Text(d.os+" · "+(d.online ? (local ? "En línea · acceso sin comprobar" : "Kiwy autorizado"):"Sin conexión")).foregroundStyle(.secondary)
                         .fixedSize(horizontal:false,vertical:true)
                 }.help(d.details)
                 Spacer()
@@ -106,6 +119,48 @@ struct DirectoryView: View {
     }
 }
 
+private struct TailscaleSetup:View {
+    @ObservedObject var store:Directory
+    private var detail:String {
+        let error=store.status?.networkError ?? ""
+        if error.contains("login.tailscale.com/admin/dns") {
+            return "Activa MagicDNS y los certificados HTTPS en el panel de administración de Tailscale."
+        }
+        if error.contains("requires a private Serve route") {
+            return "El puerto es público. Configura una ruta privada en Tailscale antes de compartir."
+        }
+        if error.contains("already serves a different application") {
+            return "Otra aplicación usa el puerto de Tailscale. Revisa los detalles de red."
+        }
+        if error=="Tailscale is reconnecting..." {return "Esperando a que Tailscale vuelva a conectarse…"}
+        return "Inicia sesión en Tailscale en ambos equipos con la misma cuenta."
+    }
+    private func open() {
+        if let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macos") ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macsys") {
+            NSWorkspace.shared.open(app)
+        } else {
+            store.message="No encontré Tailscale en Aplicaciones. También puedes conectar por código desde Inicio."
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:8) {
+            HStack(spacing:14) {
+                RoleIcon(symbol:"network")
+                VStack(alignment:.leading,spacing:4) {
+                    Text("Red privada pendiente").font(.headline)
+                    Guidance(text:detail)
+                }
+                Spacer()
+                Button("Abrir Tailscale",action:open)
+            }
+            if let error=store.status?.networkError,!error.isEmpty,
+               !["Connect to Tailscale.","Connect Tailscale to continue.","Tailscale is reconnecting..."].contains(error) {
+                DisclosureGroup("Detalles de red") {Text(error).font(.callout).textSelection(.enabled)}
+            }
+        }
+    }
+}
+
 struct ShareGuide: View {
     @ObservedObject var store:Directory
     let permissions,folders:()->Void
@@ -116,31 +171,32 @@ struct ShareGuide: View {
                 HStack {
                     SectionCaption(ComputerName.local)
                     Spacer()
-                    StateBadge(text:status.connections == 1 ? "1 conexión":"\(status.connections) conexiones",symbol:"display")
+                    if status.connections>0 {
+                        StateBadge(text:status.connections == 1 ? "1 conexión":"\(status.connections) conexiones",symbol:"display")
+                    } else if connected {
+                        StateBadge(text:"Red conectada",symbol:"network")
+                    }
                 }
                 Divider()
+                if !connected {
+                    TailscaleSetup(store:store)
+                    Divider()
+                }
                 check("Pantalla y control",icon:"desktopcomputer",ready:status.screenRecording && status.accessibility,
-                      detail:status.screenRecording ? (status.accessibility ? "Tus equipos autorizados pueden ver y controlar la pantalla." : "Solo pantalla. Permite Accesibilidad para usar el mouse y el teclado.") : "Permite grabar la pantalla para que el otro equipo pueda verla.",
+                      detail:status.screenRecording ? (status.accessibility ? "" : "Activa Accesibilidad para usar el mouse y el teclado.") : "Permite la grabación de pantalla para compartir esta Mac.",
                       button:"Permisos",action:permissions)
                 Divider()
-                check("Red privada",icon:"network",ready:connected,
-                      detail:connected ? (store.account == nil ? "Tailscale conectado. Inicia sesión en Kiwy para administrar el acceso.":"Tailscale conectado. Puedes vincular un equipo de esta cuenta."):"Abre Tailscale e inicia sesión en esta Mac y en el otro equipo con la misma cuenta.",
-                      button:connected ? nil:"Abrir Tailscale",action:{
-                          if let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macos") ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macsys") {
-                              NSWorkspace.shared.open(app)
-                          } else {store.message="Instala Tailscale o ábrelo desde Aplicaciones. Para compartir sin Tailscale, abre Directo."}
-                      })
-                Divider()
-                check("Archivos entrantes",icon:"folder",ready:nil,
-                      detail:"La carpeta predeterminada es Descargas. Puedes definir otra por equipo.",button:"Ver carpetas",action:folders)
-                if let message=status.networkError,!message.isEmpty {Notice(message:message)}
+                check("Archivos recibidos",icon:"folder",ready:nil,
+                      detail:"Elige una carpeta para cada equipo.",button:"Ver carpetas",action:folders)
                 if let message=status.displayError,!message.isEmpty {Notice(message:message)}
                 if let message=status.lastSessionError,!message.isEmpty {Notice(message:"Última sesión · "+message)}
             } else {
                 ProgressView("Comprobando esta Mac…")
             }
         }.card()
-        Guidance(text:"Con ⌘W cierras la ventana y sigues disponible. Para terminar todas las conexiones de Kiwy Remote, usa ⌘Q.")
+        if store.status?.url.flatMap(PrivateAddress.parse) != nil {
+            Guidance(text:"Con ⌘W cierras la ventana y sigues disponible por Tailscale. Con ⌘Q terminas todas las conexiones.")
+        }
     }
     private func check(_ title:String,icon:String,ready:Bool?,detail:String,button:String?,action:@escaping()->Void)->some View {
         HStack(spacing:14) {
@@ -153,7 +209,7 @@ struct ShareGuide: View {
                             .foregroundStyle(ready ? KiwyStyle.tint:Color.secondary).font(.callout)
                     }
                 }
-                Guidance(text:detail)
+                if !detail.isEmpty {Guidance(text:detail)}
             }
             Spacer()
             if let button {Button(button,action:action)}

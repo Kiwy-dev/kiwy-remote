@@ -1,164 +1,123 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
+/// The window owns the connection so changing a sidebar page doesn't tear it down.
 struct QuickView:View {
-    @Environment(\.dismiss) private var dismiss
-    @StateObject private var model:QuickSession
-    @ObservedObject private var history:DirectHistory
     private final class Options:ObservableObject {
-        @Published var showShare=false
         @Published var copied=false
+        @Published var showShare=false
     }
     @StateObject private var options=Options()
+    @ObservedObject var model:QuickSession
+    @ObservedObject var history:DirectHistory
     let permission:(String)->Void
+    let contacts,qr,settings:()->Void
 
-    @MainActor init(permission:@escaping(String)->Void) {
-        let book=DirectHistory.shared
-        history=book
-        _model=StateObject(wrappedValue:QuickSession(history:book))
-        self.permission=permission
-    }
-    private func close(){model.stop();dismiss()}
-    private func saveSettings(){
-        UserDefaults.standard.set(model.activeOrigin,forKey:"KiwyQuickOrigin")
-        UserDefaults.standard.set(model.name,forKey:"KiwyQuickName")
-    }
-    private func forgetNumber(){
-        let prompt=NSAlert()
-        prompt.messageText="¿Olvidar el número de esta Mac?"
-        prompt.informativeText="Se eliminará la identidad de "+model.origin+" del llavero. Para que vuelvan a llamarte tendrás que compartir el nuevo número."
-        prompt.addButton(withTitle:"Cancelar");prompt.addButton(withTitle:"Olvidar número")
-        if prompt.runModal() == .alertSecondButtonReturn {model.forgetNumber()}
+    private var displayed:String? {
+        if !model.number.isEmpty {return model.number}
+        let defaults=UserDefaults.standard
+        if defaults.string(forKey:"KiwyQuickOrigin")==model.origin,
+           let value=defaults.string(forKey:"KiwyQuickLastNumber") {return DirectContact.number(value)}
+        // A previous verified session can supply the public number on upgrade.
+        // Reading the list never touches the keychain or registers a listener.
+        return history.entries.compactMap(\.binding).first(where:{
+            $0.origin==model.origin && QuickIdentity.number($0.localTag)==$0.localNumber
+        })?.localNumber
     }
     private func copyID(){
+        guard model.stage == .listening else{return}
         let clipboard=NSPasteboard.general
         clipboard.clearContents();options.copied=clipboard.setString(model.number,forType:.string)
     }
-    private var panelHeight:CGFloat {
-        switch model.stage {
-        case .live:return 630
-        case .listening:return history.entries.isEmpty ? 505:638
-        case .ring,.calling,.negotiating,.accepting:return 440
-        case .idle:return history.entries.isEmpty ? 515:610
-        case .connecting:return 420
-        }
-    }
     var body:some View {
-        VStack(alignment:.leading,spacing:0) {
-            HStack(spacing:12){
-                RoleIcon(symbol:"number")
-                VStack(alignment:.leading,spacing:3) {
-                    Text("Por código").font(.system(size:23,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
-                    Text(subtitle).font(.callout).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                if model.stage == .live {
-                    Button("Desconectar",role:.destructive){model.stop()}.controlSize(.large)
-                } else {
-                    Button("Cerrar",action:close).controlSize(.large)
-                }
-            }.padding(.horizontal,22).padding(.vertical,15)
-            Divider()
-            ScrollView {
-                VStack(alignment:.leading,spacing:15) {
-                    if !model.notice.isEmpty {Notice(message:model.notice)}
-                    if !history.error.isEmpty {Notice(message:history.error)}
-                    switch model.stage {
-                    case .idle:entry
-                    case .connecting:waiting("Conectando al servidor…")
-                    case .listening:lobby
-                    case .calling,.accepting,.negotiating,.ring:request
-                    case .live:
-                        QuickReady(model:model,direct:model.direct,files:model.direct.files,permission:permission,
-                                   showShare:$options.showShare,history:history,recordID:model.recordID)
-                    }
-                    if model.stage == .idle || model.stage == .listening {
-                        QuickContacts(model:model,history:history)
-                    }
-                }.frame(maxWidth:.infinity,alignment:.leading).padding(22)
-            }.id(model.stage)
-        }.frame(width:714,height:panelHeight)
-        .background(KiwyStyle.surface).tint(KiwyStyle.tint)
-        .interactiveDismissDisabled(model.stage != .idle)
-        .onAppear{
-            if model.origin.isEmpty {model.origin=UserDefaults.standard.string(forKey:"KiwyQuickOrigin") ?? QuickIdentity.defaultOrigin}
-            model.name=UserDefaults.standard.string(forKey:"KiwyQuickName") ?? ComputerName.local
-        }
-        .onChange(of:model.stage){stage in
-            if stage == .listening {saveSettings()}
-            if stage == .idle {options.copied=false;options.showShare=false}
-            if stage == .live,model.automatic,let peer=model.peer {
-                NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,
-                    userInfo:[.announcement:"Conexión automática con "+peer.id.map(String.init).joined(separator:" ")+". Tu pantalla sigue privada.",.priority:NSAccessibilityPriorityLevel.high.rawValue])
-            }
-            if stage == .ring,let peer=model.peer {
-                NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,
-                     userInfo:[.announcement:"Solicitud de "+peer.name+", número "+peer.id.map(String.init).joined(separator:" "),.priority:NSAccessibilityPriorityLevel.high.rawValue])
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)){_ in
-            if model.stage != .live {model.stop("Se pausaron las solicitudes al ocultar Kiwy.")}
-        }
-        .onDisappear{model.stop()}
-    }
-    private var subtitle:String {
-        if model.stage == .live,let peer=model.peer {
-            return (model.automatic ? "Conexión automática  ·  ":"Sesión cifrada  ·  ")+DirectContact.display(peer.id)
-        }
-        if !model.activeOrigin.isEmpty {return model.activeOrigin}
-        return "Conecta dos equipos con un solo número"
-    }
-    private var entry:some View {
-        VStack(alignment:.leading,spacing:13) {
-            SectionCaption("Activa el número de esta Mac")
-            Guidance(text:"Usa el mismo servidor en ambos equipos. Solo recibes solicitudes aquí. Puedes activar la aceptación automática para equipos guardados de confianza.")
-            VStack(alignment:.leading,spacing:5) {
-                Text("Servidor de confianza").font(.headline)
-                TextField("https://…",text:$model.origin).accessibilityLabel("Servidor HTTPS de confianza")
-                Text("Nombre visible para la otra persona").font(.headline).padding(.top,4)
-                TextField("Mi Mac",text:$model.name)
-            }.textFieldStyle(.roundedBorder).controlSize(.large)
-            Guidance(text:model.origin.isEmpty ?
-                "No hay servidor configurado. Pide su dirección a quien lo administra o usa Directo por QR desde Inicio sin configurar un servidor." :
-                "Al activar, Kiwy guarda en el llavero una identidad exclusiva de este servidor. El servidor conoce tu número, nombre y datos de conexión. Cloudflare recibe tu IP para encontrar la ruta directa.")
+        if !model.notice.isEmpty {Notice(message:model.notice)}
+        if !history.error.isEmpty {Notice(message:history.error)}
+        switch model.stage {
+        case .idle,.listening:
             HStack {
-                Button("Activar mi número"){model.enable()}.buttonStyle(KiwyAction()).disabled(model.origin.isEmpty || model.name.isEmpty)
+                Text("Conexión remota").font(.system(size:26,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button("Olvidar mi número…",action:forgetNumber).disabled(QuickIdentity.origin(model.origin)==nil)
+                Button(action:qr){Label("Usar QR",systemImage:"qrcode")}
+                    .controlSize(.large)
+                    .help("Crea o abre una invitación. Se pausarán las solicitudes por código.")
+            }
+            codeCard
+            dialer
+            QuickContacts(model:model,history:history,compact:true,showAll:contacts)
+        case .connecting:waiting("Activando el código de esta Mac…")
+        case .calling,.accepting,.negotiating,.ring:request
+        case .live:
+            HStack {
+                VStack(alignment:.leading,spacing:4) {
+                    let alias=history.entries.first(where:{$0.id==model.recordID})?.name
+                    Text(alias ?? model.peer?.name ?? "Sesión activa")
+                        .font(.system(size:22,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
+                    if let peer=model.peer {
+                        Label("Sesión cifrada  ·  "+DirectContact.display(peer.id),systemImage:"lock")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Button("Desconectar",role:.destructive){model.stop()}.controlSize(.large)
+            }
+            QuickReady(model:model,direct:model.direct,files:model.direct.files,permission:permission,
+                       showShare:$options.showShare,history:history,recordID:model.recordID)
+        }
+    }
+    private var codeCard:some View {
+        HStack(spacing:12){
+            VStack(alignment:.leading,spacing:7){
+                HStack {
+                    Text("Código de esta Mac").font(.headline)
+                    if model.stage == .listening {
+                        Label("Activo",systemImage:"checkmark.circle.fill").font(.callout).foregroundStyle(KiwyStyle.onDark)
+                    }
+                }
+                if let value=displayed {
+                    Text(DirectContact.display(value)).font(.system(size:26,weight:.bold,design:.monospaced))
+                        .foregroundStyle(model.stage == .listening ? KiwyStyle.onDark:Color.white.opacity(0.8))
+                        .textSelection(.enabled).lineLimit(1).minimumScaleFactor(0.8)
+                        .accessibilityLabel(value.map(String.init).joined(separator:" "))
+                }
+                Text(model.stage == .listening ? "Dáselo a quien quieras invitar. Tu pantalla sigue privada." : "Actívalo para recibir solicitudes.")
+                    .font(.callout).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal:false,vertical:true)
+            }
+            Spacer(minLength:4)
+            if model.stage == .listening {
+                Button(action:copyID){Label(options.copied ? "Copiado":"Copiar",systemImage:options.copied ? "checkmark":"doc.on.doc")}
+                    .buttonStyle(CodeButton()).accessibilityLabel("Copiar código de esta Mac")
+                Button {model.stop()} label:{Image(systemName:"pause.circle").font(.title2).frame(width:32,height:36)}
+                    .buttonStyle(.plain).help("Dejar de recibir solicitudes").accessibilityLabel("Desactivar código")
+            } else {
+                Button("Activar código"){model.enable()}.buttonStyle(CodeButton())
+            }
+        }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
+            .foregroundStyle(.white).background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:15))
+    }
+    private var dialer:some View {
+        VStack(alignment:.leading,spacing:11) {
+            SectionCaption("Conectar a otro equipo")
+            HStack(spacing:10) {
+                TextField("Código de 12 dígitos",text:$model.dial)
+                    .font(.system(size:16,design:.monospaced)).textFieldStyle(.roundedBorder).controlSize(.large)
+                    .accessibilityLabel("Código del otro equipo, 12 dígitos")
+                    .onSubmit{if DirectContact.number(model.dial) != nil {model.connect()}}
+                Button("Conectar"){model.connect()}.buttonStyle(KiwyAction())
+                    .disabled(DirectContact.number(model.dial)==nil)
+            }
+            if !model.dial.isEmpty && DirectContact.number(model.dial)==nil {
+                Text("Escribe 12 dígitos. Puedes pegar el código con espacios o guiones.").font(.callout).foregroundStyle(.secondary)
+            }
+            if model.stage == .idle {
+                let server=model.origin==QuickIdentity.defaultOrigin ? "Kiwy":model.origin
+                HStack(alignment:.firstTextBaseline) {
+                    Text("Al activar o conectar, "+server+" recibe tu nombre, código e IP.").fixedSize(horizontal:false,vertical:true)
+                    Button("Ajustes",action:settings).buttonStyle(.plain).foregroundStyle(KiwyStyle.tint).underline()
+                }.font(.callout).foregroundStyle(.secondary)
+            } else if model.activeOrigin != QuickIdentity.defaultOrigin {
+                Text("Servidor personalizado · "+model.activeOrigin).font(.callout).foregroundStyle(.secondary)
             }
         }.card()
-    }
-    private var lobby:some View {
-        VStack(alignment:.leading,spacing:15){
-            HStack(spacing:14) {
-                VStack(alignment:.leading,spacing:7){
-                    Text("Tu número en esta Mac").font(.headline)
-                    Text(DirectContact.display(model.number)).font(.system(size:27,weight:.bold,design:.monospaced))
-                        .foregroundStyle(KiwyStyle.onDark).textSelection(.enabled)
-                        .accessibilityLabel(model.number.map(String.init).joined(separator:" "))
-                }
-                Spacer()
-                Button(options.copied ? "Copiado":"Copiar número",action:copyID)
-                    .buttonStyle(.plain).font(.headline).padding(.horizontal,14).frame(height:36)
-                    .foregroundStyle(.black).background(KiwyStyle.onDark,in:RoundedRectangle(cornerRadius:10))
-            }.padding(18).foregroundStyle(.white).background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:15))
-            HStack {
-                Label("Esperando solicitudes",systemImage:"antenna.radiowaves.left.and.right")
-                    .font(.callout).foregroundStyle(KiwyStyle.tint)
-                Spacer()
-                Button("Desactivar"){model.stop()}
-            }
-            VStack(alignment:.leading,spacing:10) {
-                SectionCaption("Conectar a otro equipo")
-                HStack {
-                    TextField("Número de 12 dígitos",text:$model.dial).textFieldStyle(.roundedBorder)
-                        .font(.system(size:16,design:.monospaced)).controlSize(.large).onSubmit{model.call()}
-                    Button("Solicitar conexión"){model.call()}.buttonStyle(KiwyAction())
-                        .disabled(DirectContact.number(model.dial)==nil)
-                }
-                Guidance(text:"La otra persona decide si acepta automáticamente a esta Mac. Pantalla, control y archivos requieren permisos separados.")
-            }.card()
-        }
     }
     private func waiting(_ message:String)->some View {
         HStack(spacing:14) {ProgressView().controlSize(.small);Text(message);Spacer();Button("Cancelar"){model.cancel()}}.card()
@@ -174,7 +133,7 @@ struct QuickView:View {
                     .accessibilityLabel(peer.id.map(String.init).joined(separator:" "))
                 Text("Nombre indicado por el equipo  ·  "+peer.name+"  ·  "+(peer.platform=="macos" ? "macOS":peer.platform.capitalized))
                 if model.stage == .ring {
-                    Guidance(text:"Confirma el número con la otra persona. Aceptar solo establece una conexión cifrada. Tu pantalla sigue privada y conservas el control de esta Mac.")
+                    Guidance(text:"Confirma el número con la otra persona. Aceptar solo establece una conexión cifrada. Tu pantalla sigue privada.")
                     HStack {
                         Button("Aceptar conexión"){model.accept()}.buttonStyle(KiwyAction())
                         Button("Rechazar",role:.destructive){model.reject()}.controlSize(.large)
@@ -210,9 +169,33 @@ private struct QuickReady:View {
     }
 }
 
-private struct QuickContacts:View {
+struct QuickContacts:View {
+    private final class Options:ObservableObject {
+        @Published var search=""
+        @Published var filter=0
+        @Published var editingAccess:UUID?
+    }
+    @StateObject private var options=Options()
     @ObservedObject var model:QuickSession
     @ObservedObject var history:DirectHistory
+    let compact:Bool
+    let showAll:()->Void
+    private var matches:[DirectContact] {
+        let term=options.search.trimmingCharacters(in:.whitespacesAndNewlines)
+        let digits=term.filter(\.isNumber)
+        return history.entries.filter { entry in
+            if !compact {
+                if options.filter==1 && !entry.saved {return false}
+                if options.filter==2 && !entry.trusted {return false}
+                if !term.isEmpty {
+                    let text=[entry.name,entry.label ?? "",entry.platform ?? ""].joined(separator:" ")
+                    let byNumber = !digits.isEmpty && term.allSatisfy{$0.isNumber || $0==" " || $0=="-"} && entry.number?.contains(digits)==true
+                    if !byNumber && !text.localizedStandardContains(term) {return false}
+                }
+            }
+            return true
+        }.sorted { ($0.pinned==true) && ($1.pinned != true) }
+    }
     private func rename(_ entry:DirectContact){
         let alert=NSAlert()
         alert.messageText="Alias en esta Mac"
@@ -224,6 +207,16 @@ private struct QuickContacts:View {
         alert.addButton(withTitle:"Guardar");alert.addButton(withTitle:"Cancelar")
         if alert.runModal() == .alertFirstButtonReturn {history.renameAlias(entry.id,field.stringValue)}
     }
+    private func removeSaved(_ entry:DirectContact){
+        if entry.trusted || entry.preview != nil {
+            let alert=NSAlert()
+            alert.messageText="¿Quitar de guardados a "+entry.name+"?"
+            alert.informativeText="El equipo permanecerá en recientes. Se quitarán su miniatura y el permiso de conexión automática."
+            alert.addButton(withTitle:"Cancelar");alert.addButton(withTitle:"Quitar")
+            guard alert.runModal() == .alertSecondButtonReturn else{return}
+        }
+        history.setSaved(entry.id,false)
+    }
     private func forget(_ entry:DirectContact?=nil){
         let alert=NSAlert()
         alert.messageText=entry==nil ? "¿Borrar las conexiones recientes?":"¿Olvidar este equipo?"
@@ -233,46 +226,177 @@ private struct QuickContacts:View {
         if let entry {history.forget(entry.id)} else {history.clearRecent()}
     }
     var body:some View {
-        if !history.entries.isEmpty {
-            VStack(alignment:.leading,spacing:12) {
-                HStack {
-                    SectionCaption("Equipos guardados y recientes")
-                    Spacer();Button("Borrar recientes…"){forget()}
-                }
-                Guidance(text:"Guardar un equipo no le da acceso. Activa la confianza solo para equipos que reconoces.")
-                ForEach(history.entries.sorted{$0.saved && !$1.saved}) {entry in
-                    Divider()
-                    HStack(spacing:11) {
-                        if let data=entry.preview,let image=NSImage(data:data) {
-                            Image(nsImage:image).resizable().scaledToFit().frame(width:70,height:48).accessibilityLabel("Miniatura de "+entry.name)
-                        } else {RoleIcon(symbol:entry.platform=="android" ? "iphone":"display")}
-                        VStack(alignment:.leading,spacing:3){
-                            Text(entry.name).font(.headline)
-                            if let number=entry.number,let origin=entry.origin {
-                                Text(DirectContact.display(number)+"  ·  "+origin).font(.callout).textSelection(.enabled)
-                            } else {Text("Directo por QR · Sin número reutilizable").font(.callout)}
-                            if let date=entry.lastSeen {Text(date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)}
-                        }
-                        Spacer()
-                        if entry.saved,entry.number != nil {
-                            Button("Reconectar"){model.reconnect(entry)}
-                                .accessibilityLabel("Reconectar a "+entry.name)
-                        } else if !entry.saved {
-                            Button("Guardar"){history.setSaved(entry.id,true)}.accessibilityLabel("Guardar "+entry.name)
-                        }
-                        Menu {
-                            Button("Cambiar alias…"){rename(entry)}
-                            if entry.preview != nil {Button("Quitar miniatura"){history.preview(entry.id,nil)}}
-                            if entry.saved {Button("Quitar de guardados"){history.setSaved(entry.id,false)}}
-                            Button("Olvidar…",role:.destructive){forget(entry)}
-                        } label:{Image(systemName:"ellipsis.circle")}.menuStyle(.borderlessButton).fixedSize()
-                            .accessibilityLabel("Opciones de "+entry.name)
-                    }
-                    if entry.saved,entry.number != nil {
-                        QuickTrustSwitch(model:model,entry:entry)
-                    }
+        let rows=matches
+        if !compact {
+            HStack {
+                Text("Equipos").font(.system(size:26,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                if history.entries.contains(where:{!$0.saved}) {Button("Borrar recientes…"){forget()}}
+            }
+            TextField("Buscar por nombre, apodo o código",text:$options.search)
+                .accessibilityLabel("Buscar equipos").textFieldStyle(.roundedBorder).controlSize(.large)
+            Picker("Mostrar",selection:$options.filter){
+                Text("Todos").tag(0)
+                Text("Guardados").tag(1)
+                Text("De confianza").tag(2)
+            }.pickerStyle(.segmented).labelsHidden()
+            if !model.notice.isEmpty {Notice(message:model.notice)}
+            if !history.error.isEmpty {Notice(message:history.error)}
+        } else {
+            HStack {
+                SectionCaption("Recientes")
+                Spacer()
+                if !rows.isEmpty {Button("Ver todos",action:showAll).buttonStyle(.plain).foregroundStyle(KiwyStyle.tint).underline()}
+            }
+        }
+        if rows.isEmpty {
+            HStack(spacing:12) {
+                RoleIcon(symbol:history.entries.isEmpty ? "laptopcomputer.and.iphone":"magnifyingglass")
+                if history.entries.isEmpty {
+                    Guidance(text:"Tus equipos aparecerán aquí después de la primera conexión.")
+                } else {Guidance(text:"No hay equipos con ese filtro.")}
+            }.card()
+        } else {
+            VStack(alignment:.leading,spacing:13) {
+                ForEach(Array(rows.prefix(compact ? 4:rows.count))) {entry in
+                    if entry.id != rows.first?.id {Divider()}
+                    contact(entry)
                 }
             }.card()
+        }
+    }
+    @ViewBuilder private func contact(_ entry:DirectContact)->some View {
+        HStack(spacing:10) {
+            if let data=entry.preview,let image=NSImage(data:data) {
+                Image(nsImage:image).resizable().scaledToFit().frame(width:66,height:45)
+                    .accessibilityLabel("Miniatura de "+entry.name)
+            } else {RoleIcon(symbol:entry.platform=="android" ? "iphone":"display")}
+            VStack(alignment:.leading,spacing:4){
+                HStack(spacing:5) {
+                    if entry.pinned==true {Image(systemName:"pin.fill").foregroundStyle(KiwyStyle.tint).accessibilityLabel("Fijado")}
+                    Text(entry.name).font(.headline).lineLimit(1).truncationMode(.middle)
+                    if entry.trusted {Image(systemName:"checkmark.shield.fill").foregroundStyle(KiwyStyle.tint).accessibilityLabel("De confianza")}
+                }
+                if let label=entry.label,entry.name != label {Text(label).font(.callout).lineLimit(1)}
+                HStack(spacing:5) {
+                    Text(entry.number.map(DirectContact.display) ?? "Invitación QR").textSelection(.enabled)
+                    if let date=entry.lastSeen {Text("·");Text("Hace \(date,style:.relative)").help(date.formatted())}
+                }.font(.callout).foregroundStyle(.secondary)
+                if let origin=entry.origin,origin != QuickIdentity.defaultOrigin {
+                    Text(origin).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
+            }
+            Spacer(minLength:2)
+            if entry.number != nil {
+                Button("Conectar"){
+                    if entry.saved {model.reconnect(entry)}
+                    else if let origin=entry.origin,let number=entry.number {
+                        if model.stage == .listening && model.activeOrigin != origin {
+                            model.notice="Desactiva el código antes de cambiar de servidor."
+                        } else {
+                            model.origin=origin;model.dial=number;model.connect()
+                        }
+                    }
+                }.accessibilityLabel("Conectar a "+entry.name)
+            }
+            if !entry.saved {
+                Button {history.setSaved(entry.id,true)} label:{Image(systemName:"star").frame(width:23,height:25)}
+                    .buttonStyle(.plain).accessibilityLabel("Guardar "+entry.name).help("Guardar equipo")
+            } else {
+                Button {removeSaved(entry)} label:{Image(systemName:"star.fill").foregroundStyle(KiwyStyle.tint).frame(width:23,height:25)}
+                    .buttonStyle(.plain).accessibilityLabel("Quitar de guardados a "+entry.name).help("Quitar de guardados")
+            }
+            Menu {
+                Button("Cambiar apodo…"){rename(entry)}
+                if entry.saved {
+                    Button(entry.pinned==true ? "Desfijar":"Fijar al principio"){history.pin(entry.id,entry.pinned != true)}
+                    if entry.number != nil {
+                        Button(options.editingAccess==entry.id ? "Ocultar acceso":"Acceso de confianza…"){options.editingAccess=options.editingAccess==entry.id ? nil:entry.id}
+                    }
+                    if entry.preview != nil {Button("Quitar miniatura"){history.preview(entry.id,nil)}}
+                    Button("Quitar de guardados"){removeSaved(entry)}
+                } else {Button("Guardar equipo"){history.setSaved(entry.id,true)}}
+                Divider()
+                Button("Olvidar…",role:.destructive){forget(entry)}
+            } label:{Image(systemName:"ellipsis.circle").font(.title3)}
+                .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Opciones de "+entry.name)
+        }
+        if entry.saved,entry.number != nil,options.editingAccess==entry.id {
+            QuickTrustSwitch(model:model,entry:entry)
+        }
+    }
+}
+
+private struct CodeButton:ButtonStyle {
+    func makeBody(configuration:Configuration)->some View {
+        configuration.label.font(.headline).padding(.horizontal,15).frame(minHeight:36)
+            .foregroundStyle(.black).background(KiwyStyle.onDark.opacity(configuration.isPressed ? 0.7:1),in:RoundedRectangle(cornerRadius:10))
+    }
+}
+
+struct QuickPreferences:View {
+    private final class Options:ObservableObject {
+        @Published var name=""
+        @Published var origin=""
+        @Published var saved=false
+        @Published var expanded=false
+    }
+    @StateObject private var options=Options()
+    @ObservedObject var model:QuickSession
+    let permissions:()->Void
+    private var changed:Bool {options.origin != model.origin || options.name != model.name}
+    private func forget(){
+        let prompt=NSAlert()
+        prompt.messageText="¿Olvidar el código de esta Mac?"
+        prompt.informativeText="Se borrará la identidad de "+model.origin+" del llavero y se revocará la confianza asociada. Tendrás que compartir el nuevo código."
+        prompt.addButton(withTitle:"Cancelar");prompt.addButton(withTitle:"Olvidar código")
+        if prompt.runModal() == .alertSecondButtonReturn && model.forgetNumber() {
+            UserDefaults.standard.removeObject(forKey:"KiwyQuickLastNumber")
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:12){
+            HStack {
+                SectionCaption("Esta Mac")
+                Spacer()
+                Button("Permisos de pantalla y control",action:permissions)
+            }
+            HStack {
+                Text("Nombre visible")
+                TextField("Mi Mac",text:$options.name).textFieldStyle(.roundedBorder).disabled(model.stage != .idle)
+                    .accessibilityLabel("Nombre que ven los otros equipos")
+            }
+            if model.stage == .listening {
+                Button("Desactivar código para editar"){model.stop()}
+            }
+            DisclosureGroup("Servidor y privacidad",isExpanded:$options.expanded) {
+                VStack(alignment:.leading,spacing:9){
+                    Guidance(text:"Kiwy guarda la identidad de este servidor en el llavero. El servidor recibe tu nombre, código y datos de conexión. Cloudflare usa tu IP para encontrar una ruta directa.")
+                    TextField("Servidor HTTPS de confianza",text:$options.origin).textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("Servidor HTTPS de confianza").disabled(model.stage != .idle)
+                    HStack {
+                        Button("Usar servidor de Kiwy"){options.origin=QuickIdentity.defaultOrigin}.disabled(model.stage != .idle)
+                        Spacer()
+                        Button("Olvidar mi código…",role:.destructive,action:forget).disabled(model.stage != .idle || changed)
+                    }
+                }.padding(.top,8)
+            }
+            if changed {
+                let clean=options.name.trimmingCharacters(in:.whitespacesAndNewlines)
+                let valid=QuickIdentity.validName(clean) && QuickIdentity.origin(options.origin) != nil
+                if !valid {Guidance(text:"Usa un nombre de 1 a 48 caracteres y una dirección HTTPS válida.")}
+                Button("Guardar cambios"){
+                    guard let url=QuickIdentity.origin(options.origin) else{return}
+                    let defaults=UserDefaults.standard
+                    if url != model.origin {defaults.removeObject(forKey:"KiwyQuickLastNumber")}
+                    model.name=clean;model.origin=url
+                    defaults.set(url,forKey:"KiwyQuickOrigin");defaults.set(clean,forKey:"KiwyQuickName")
+                    options.name=clean;options.origin=url;model.notice="";options.saved=true
+                }.disabled(!valid || model.stage != .idle)
+            } else if options.saved {Text("Cambios guardados").foregroundStyle(KiwyStyle.tint)}
+            if !model.notice.isEmpty {Notice(message:model.notice)}
+        }.card().onAppear{
+            options.origin=model.origin;options.name=model.name;options.expanded=options.origin != QuickIdentity.defaultOrigin
         }
     }
 }
@@ -287,17 +411,17 @@ private struct QuickTrustSwitch:View {
         guard model.canEnableTrust(entry),let binding=entry.binding else{return}
         let prompt=NSAlert()
         prompt.messageText="¿Aceptar automáticamente a "+entry.name+"?"
-        prompt.informativeText="Equipo de confianza  ·  "+DirectContact.display(binding.remoteNumber)+"\nEsta Mac  ·  "+DirectContact.display(binding.localNumber)+"\nServidor  ·  "+binding.origin+"\n\nMientras estés escuchando en Por código, ese equipo podrá conectarse sin otro aviso. Tendrás que autorizar cada archivo, compartir la pantalla y dar control por separado. Puedes desactivar esta opción en Equipos guardados y recientes."
+        prompt.informativeText="Equipo de confianza  ·  "+DirectContact.display(binding.remoteNumber)+"\nEsta Mac  ·  "+DirectContact.display(binding.localNumber)+"\nServidor  ·  "+binding.origin+"\n\nMientras tu código esté activo, ese equipo podrá conectarse sin otro aviso. Tendrás que autorizar cada archivo, compartir la pantalla y dar control por separado. Puedes desactivar esta opción en Equipos."
         prompt.addButton(withTitle:"Cancelar")
         prompt.addButton(withTitle:"Aceptar automáticamente")
         guard prompt.runModal() == .alertSecondButtonReturn,model.canEnableTrust(entry) else{return}
         model.setTrust(entry,enabled:true)
     }
     private var explanation:String? {
-        if entry.trusted {return "Equipo de confianza. Solo se acepta la conexión mientras Por código está activo."}
+        if entry.trusted {return "Equipo de confianza. Solo se acepta la conexión mientras tu código está activo."}
         if !entry.canTrust {return "Confirma primero una sesión con este equipo y el número actual de esta Mac."}
         if model.stage == .live && model.direct.screen != .idle {return "Activa la confianza fuera de la pantalla compartida."}
-        if !model.canEnableTrust(entry) {return "Para activar la confianza, conecta el número de esta Mac al mismo servidor."}
+        if !model.canEnableTrust(entry) {return "Activa el código de esta Mac en Inicio con el mismo servidor para poder autorizar al equipo."}
         return nil
     }
     var body:some View {

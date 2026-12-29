@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let actions = NSMenu(title: "Kiwy Remote")
         root.submenu = actions
         actions.addItem(withTitle: "Conectarme", action: #selector(openDirectory), keyEquivalent: "e").target = self
-        actions.addItem(withTitle: "Compartir esta Mac", action: #selector(openSharing), keyEquivalent: "2").target = self
+        actions.addItem(withTitle: "Compartir por Tailscale", action: #selector(openSharing), keyEquivalent: "2").target = self
         actions.addItem(withTitle: "Ajustes…", action: #selector(openMainWindow), keyEquivalent: ",").target = self
         actions.addItem(withTitle: "Buscar actualizaciones…", action: #selector(checkKiwyUpdates), keyEquivalent: "").target = self
         actions.addItem(withTitle: "Cerrar ventana", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
@@ -298,11 +298,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Conectarme", action: #selector(openDirectory), keyEquivalent: "e").target = self
-        menu.addItem(withTitle: "Compartir esta Mac", action: #selector(openSharing), keyEquivalent: "2").target = self
         menu.addItem(withTitle: "Ajustes…", action: #selector(openMainWindow), keyEquivalent: ",").target = self
+        let network=NSMenu(title:"Tailscale")
+        network.addItem(withTitle:"Compartir esta Mac",action:#selector(openSharing),keyEquivalent:"2").target=self
         if host.networkError != nil {
-            menu.addItem(withTitle: AppLanguage.t("menu.connectTailscale"), action: #selector(connectAgain), keyEquivalent: "").target = self
+            network.addItem(withTitle:AppLanguage.t("menu.connectTailscale"),action:#selector(connectAgain),keyEquivalent:"").target=self
         }
+        menu.addItem(withTitle:"Tailscale",action:nil,keyEquivalent:"").submenu=network
         menu.addItem(withTitle: "Buscar actualizaciones…", action: #selector(checkKiwyUpdates), keyEquivalent: "").target = self
         #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
         let updateTitle: String?

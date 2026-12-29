@@ -45,10 +45,11 @@ public partial class MainWindow : Window
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Sections.SelectionChanged+=(_,args)=>{
             if(args.OriginalSource!=Sections)return;
-            Status.Visibility=RefreshButton.Visibility=QuickTab.IsSelected || DirectTab.IsSelected || PairTab.IsSelected || FilesTab.IsSelected ? Visibility.Collapsed:Visibility.Visible;
+            ShowSection();
             if(FilesTab.IsSelected)RefreshInbox(this,args);
         };
-        Status.Visibility=RefreshButton.Visibility=Visibility.Collapsed;
+        ShowSection();
+        Pairing.RoomVisibilityChanged+=open=>PairTab.Tag=open?"InUse":"Advanced";
         StateChanged+=(_,_)=>{if(WindowState==WindowState.Minimized)Quick.Stop();};
         EnableAnnouncements(InboxStatus);
         EnableAnnouncements(Status);
@@ -56,12 +57,14 @@ public partial class MainWindow : Window
 #if KIWY_ASSISTANCE_ONLY
         // Standalone WPF preview, independent of the Win32 host and tailnet settings.
         Title="Kiwy Remote · Asistencia temporal";
-        GuideButton.Visibility=Visibility.Collapsed;
+        Quick.AssistanceOnly();
         QuickTab.IsSelected=true;
-        foreach(TabItem tab in Sections.Items)if(tab!=PairTab && tab!=DirectTab && tab!=QuickTab)tab.Visibility=Visibility.Collapsed;
+        foreach(TabItem tab in Sections.Items)if(tab!=PairTab && tab!=DirectTab && tab!=QuickTab && tab!=DevicesTab)tab.Visibility=Visibility.Collapsed;
         Sharing.Text="Asistencia temporal · Tú eliges qué compartir en cada sesión.";
 #else
         EnableAnnouncements(UpdateStatus);
+        EnableAnnouncements(StartupNotice);
+        EnableAnnouncements(ExchangeNotice);
         Machine.Text=Environment.MachineName;
         VersionBadge.Text="Windows  ·  "+typeof(MainWindow).Assembly.GetName().Version!.ToString(3)+"  ·  Vista previa";
         SetupExchange();
@@ -106,7 +109,6 @@ public partial class MainWindow : Window
             UpdateFavorites();
             Refresh(this,e);
             WatchNetwork();
-            if(!startup && !File.Exists(Path.Combine(Folder,"welcome-v1")))Guide(this,e);
             if(!closing)StartUpdates();
         };
 #endif
@@ -127,6 +129,32 @@ public partial class MainWindow : Window
             cleanupComplete=true;
             _=Dispatcher.InvokeAsync(Close);
         };
+    }
+    void ShowSection(){
+        bool network=ConnectTab.IsSelected || ShareTab.IsSelected;
+        Status.Visibility=network ? Visibility.Visible : Visibility.Collapsed;
+        RefreshButton.Visibility=Status.Visibility;
+        if(QuickTab.IsSelected || DevicesTab.IsSelected){
+            // Both pages share one listener, one history and the same explicit consent.
+            var target=DevicesTab.IsSelected ? DevicesHost : HomeHost;
+            if(target.Content!=Quick){
+                HomeHost.Content=DevicesHost.Content=null;
+                target.Content=Quick;
+            }
+            Quick.ShowDirectory(DevicesTab.IsSelected);
+        }else if(Quick.InUse)Quick.Stop();
+        if(SettingsTab.IsSelected)SettingsScroll.ScrollToTop();
+    }
+    internal void ShowDevices(){DevicesTab.IsSelected=true;DevicesTab.Focus();}
+    internal void ShowDirect(object sender,RoutedEventArgs e){DirectTab.IsSelected=true;DirectTab.Focus();}
+    void ShowConnect(object sender,RoutedEventArgs e){ConnectTab.IsSelected=true;ConnectTab.Focus();}
+    void ShowRdp(object sender,RoutedEventArgs e){
+        SettingsTab.IsSelected=true;PrivateNetwork.IsExpanded=RdpOptions.IsExpanded=true;
+        _=Dispatcher.InvokeAsync(()=>{RdpOptions.BringIntoView();RdpOptions.Focus();});
+    }
+    void ShowExchange(object sender,RoutedEventArgs e){
+        SettingsTab.IsSelected=true;PrivateNetwork.IsExpanded=true;
+        _=Dispatcher.InvokeAsync(()=>{ExchangeCard.BringIntoView();ExchangePath.Focus();});
     }
     void OpenDirect(object sender,RoutedEventArgs e){
         if(closing)return;
@@ -312,6 +340,7 @@ public partial class MainWindow : Window
         Files.IsEnabled=Start.IsEnabled=local!=null && self!="" && Peers.Items.Count>0 && (engine==null || ready);
         Resume.IsEnabled=local!=null && engine==null && grants.Count>0;
         Stop.Visibility=engine!=null || Pending?Visibility.Visible:Visibility.Collapsed;
+        SharingStatus.Visibility=engine!=null || Pending?Visibility.Visible:Visibility.Collapsed;
         if(engine==null)Sharing.Text=Pending?"Esperando conexión. Aún no se comparte.":"Sin compartir";
     }
     bool SaveGrants(){

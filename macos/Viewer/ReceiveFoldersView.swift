@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct ReceiveFoldersView:View {
+    var embedded=false
     @Environment(\.dismiss) private var dismiss
     private final class Options:ObservableObject {
         @Published var devices:[Device]=[]
@@ -35,52 +36,67 @@ struct ReceiveFoldersView:View {
     }
     var body:some View {
         VStack(alignment:.leading,spacing:16) {
-            HStack {
-                RoleIcon(symbol:"tray.and.arrow.down.fill")
-                Text("Recibir en esta Mac").font(.system(size:22,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button("Listo"){dismiss()}.keyboardShortcut(.cancelAction)
-            }
-            Text("Elige dónde guardar los archivos que te envían. Puedes usar una carpeta para todos o asignar una distinta a cada equipo.")
-                .fixedSize(horizontal:false,vertical:true)
-            Picker("Cuando recibo de",selection:$options.selection){
-                Text("Todos los equipos · Predeterminada").tag("")
-                ForEach(options.devices){row in Text(row.name+" · "+row.os+" · "+row.ip).tag(row.id)}
-            }.onChange(of:options.selection){_ in options.feedback=""}
-            VStack(alignment:.leading,spacing:10){
-                HStack(spacing:12) {
-                    Image(systemName:"folder.fill").font(.system(size:32)).foregroundStyle(KiwyStyle.tint).accessibilityHidden(true)
-                    VStack(alignment:.leading,spacing:4){
-                        Text(folders.customized(device?.id) ? "Carpeta personalizada" : device == nil ? "Descargas" : "Usa la predeterminada").font(.headline)
-                        Text(folders.display(device?.id)).textSelection(.enabled).font(.callout).fixedSize(horizontal:false,vertical:true)
-                    }.id(options.revision)
-                }
+            if !embedded {
                 HStack {
-                    Button("Abrir en Finder",action:open).buttonStyle(KiwyAction())
-                    Button("Cambiar…",action:pick)
-                    if folders.customized(device?.id) {
-                        Button(device == nil ? "Usar Descargas":"Usar predeterminada"){
-                            folders.reset(device?.id);options.revision+=1
-                            options.feedback="Se usará la nueva ubicación en la próxima transferencia."
-                        }
-                    }
+                    RoleIcon(symbol:"tray.and.arrow.down.fill")
+                    Text("Archivos recibidos").font(.system(size:22,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button("Listo"){dismiss()}.keyboardShortcut(.cancelAction)
                 }
-            }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
-                .background(KiwyStyle.tint.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
-            if !options.feedback.isEmpty {Text(options.feedback).fixedSize(horizontal:false,vertical:true).accessibilityLabel("Estado. "+options.feedback)}
-            if options.offline {Text("Para ver los equipos, conecta Tailscale, inicia sesión en Kiwy en esta Mac y vuelve a abrir Archivos recibidos.").foregroundStyle(.secondary)}
-            Divider()
-            Text("Cómo traer un archivo del otro equipo").font(.headline)
-            Text("1. En el otro equipo, selecciona el archivo en Finder o el Explorador y cópialo.\n2. En tu sesión en la Mac, elige Archivos → Recibir archivo copiado.\n3. Revisa la ubicación, pulsa Guardar y usa Mostrar en Finder para encontrarlo.")
-                .fixedSize(horizontal:false,vertical:true).lineSpacing(3)
-            Text("La carpeta por equipo se aplica a tu red privada. En Directo eliges dónde guardar cada archivo. La asistencia con servidor solo admite pantalla y control.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-        }.padding(24).frame(width:570,alignment:.leading)
+            }
+            VStack(alignment:.leading,spacing:8) {
+                SectionCaption("Por código o QR")
+                Guidance(text:"Al aceptar cada archivo, elige dónde guardarlo en esta Mac.")
+            }.card()
+            VStack(alignment:.leading,spacing:12) {
+                SectionCaption("Carpetas de Tailscale")
+                Guidance(text:"Usa una carpeta predeterminada o elige otra para cada equipo de tu red privada.")
+                folderSelection
+                if options.offline {
+                    Guidance(text:"Para ver tus equipos, inicia sesión en Tailscale y en Kiwy. Después vuelve a Archivos.")
+                }
+                DisclosureGroup("Cómo recibir un archivo copiado") {
+                    VStack(alignment:.leading,spacing:6) {
+                        StepLine(1,"Copia el archivo en Finder o el Explorador del otro equipo.")
+                        StepLine(2,"En la sesión de esta Mac, elige Archivos → Recibir archivo copiado.")
+                        StepLine(3,"Revisa la ubicación y pulsa Guardar. Usa Mostrar en Finder para encontrarlo.")
+                    }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,6)
+                }
+            }.card()
+            Guidance(text:"La asistencia con servidor solo permite compartir la pantalla y el control.")
+        }.padding(embedded ? 0:24).frame(width:embedded ? nil:570,alignment:.leading)
         .task {
             let api=PrivateEndpoint(PrivateEndpoint.local)
             let login:Login?=try? await api.request("kiwy/me")
             options.devices=(login?.devices ?? []).filter{$0.mine && !$0.host}
             options.offline=login?.authenticated != true
         }
+    }
+    @ViewBuilder private var folderSelection:some View {
+        Picker("Equipo",selection:$options.selection){
+            Text("Todos · Carpeta predeterminada").tag("")
+            ForEach(options.devices){row in Text(row.name+" · "+row.os+" · "+row.ip).lineLimit(1).truncationMode(.middle).tag(row.id)}
+        }.onChange(of:options.selection){_ in options.feedback=""}
+        VStack(alignment:.leading,spacing:10){
+            HStack(spacing:12) {
+                Image(systemName:"folder.fill").font(.system(size:32)).foregroundStyle(KiwyStyle.tint).accessibilityHidden(true)
+                VStack(alignment:.leading,spacing:4){
+                    Text(folders.customized(device?.id) ? "Carpeta personalizada" : device == nil ? "Descargas" : "Usa la predeterminada").font(.headline)
+                    Text(folders.display(device?.id)).textSelection(.enabled).font(.callout).fixedSize(horizontal:false,vertical:true)
+                }.id(options.revision)
+            }
+            HStack {
+                Button("Abrir en Finder",action:open).buttonStyle(KiwyAction())
+                Button("Cambiar carpeta…",action:pick)
+                if folders.customized(device?.id) {
+                    Button(device == nil ? "Usar Descargas":"Usar predeterminada"){
+                        folders.reset(device?.id);options.revision+=1
+                        options.feedback="Se usará la nueva ubicación en la próxima transferencia."
+                    }
+                }
+            }
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading)
+            .background(KiwyStyle.tint.opacity(0.07),in:RoundedRectangle(cornerRadius:14))
+        if !options.feedback.isEmpty {Text(options.feedback).fixedSize(horizontal:false,vertical:true).accessibilityLabel("Estado. "+options.feedback)}
     }
 }

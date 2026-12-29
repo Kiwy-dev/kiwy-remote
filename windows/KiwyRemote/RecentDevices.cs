@@ -15,8 +15,10 @@ internal sealed record RecentDevice(string Id,string Origin,string Number,string
 {
     [JsonIgnore] public string Display=>(Favorite?"★ ":"")+(Alias.Length>0?Alias:Label)+
         (Permission==null?"":" · Aceptación automática");
-    [JsonIgnore] public string Detail=>(Number.Length==12?Grouped(Number)+" · "+Origin:"Directo por QR")+
+    [JsonIgnore] public bool Reconnectable=>Number.Length==12;
+    [JsonIgnore] public string Detail=>(Reconnectable?Grouped(Number)+" · "+PlatformLabel:"Invitación QR")+
         " · "+(Host?"Recibida":"Iniciada")+" · "+DateTimeOffset.FromUnixTimeSeconds(LastSeen).LocalDateTime.ToString("g");
+    [JsonIgnore] public string PlatformLabel=>Platform switch {"macos"=>"Mac","android"=>"Android","windows"=>"Windows",_=>"Equipo"};
     internal RecentDevice SetFavorite(bool saved)=>this with{
         Favorite=saved,Permission=saved?Permission:null,Thumbnail=saved?Thumbnail:null
     };
@@ -39,6 +41,15 @@ internal sealed record RecentDevice(string Id,string Origin,string Number,string
 internal static class RecentDevices
 {
     public const int Capacity=60,MaxSaved=30;
+    internal static IEnumerable<RecentDevice> List(IEnumerable<RecentDevice> all,bool directory,string query,bool saved,bool automatic){
+        if(!directory)return all.OrderByDescending(d=>d.LastSeen).Take(5);
+        string term=query.Trim(),digits=term.Replace(" ","").Replace("-","");
+        return all.Where(d=>(!saved || d.Favorite) && (!automatic || d.Permission!=null) &&
+            (term.Length==0 || d.Label.Contains(term,StringComparison.OrdinalIgnoreCase) ||
+             d.Alias.Contains(term,StringComparison.OrdinalIgnoreCase) ||
+             digits.Length>0 && d.Number.Contains(digits,StringComparison.Ordinal)))
+            .OrderByDescending(d=>d.Favorite).ThenByDescending(d=>d.LastSeen);
+    }
     internal static IncomingDecision Decide(List<RecentDevice> entries,string origin,QuickPeer peer,
         string localNumber,string localTag,bool listening){
         // Only a pinned, verified number in this exact service can use the exception.

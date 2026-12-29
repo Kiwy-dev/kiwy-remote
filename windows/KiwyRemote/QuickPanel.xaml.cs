@@ -14,6 +14,10 @@ public partial class QuickPanel:UserControl
     enum Phase {Off,Connecting,Available,Calling,Ringing,Accepting,Negotiating}
     Phase phase;
     internal bool InUse=>phase!=Phase.Off;
+    bool directory;
+    List<RecentDevice> devices=[];
+    internal static readonly DependencyProperty CanConnectProperty=DependencyProperty.Register(nameof(CanConnect),typeof(bool),typeof(QuickPanel),new PropertyMetadata(true));
+    public bool CanConnect {get=>(bool)GetValue(CanConnectProperty);private set=>SetValue(CanConnectProperty,value);}
     QuickClient? client;
     QuickCall? session;
     QuickPeer? peer;
@@ -28,23 +32,67 @@ public partial class QuickPanel:UserControl
         Server.Text=DefaultServer;
         MainWindow.EnableAnnouncements(TrustSummary);
         MainWindow.EnableAnnouncements(Feedback);MainWindow.EnableAnnouncements(Caller);
-        Loaded+=(_,_)=>Refresh();
-        Unloaded+=(_,_)=>Stop();
+        Server.TextChanged+=(_,_)=>{if(!InUse)InactiveNumber();};
+        MainWindow.EnableAnnouncements(Number);
+        Set(Phase.Off,"");
         limit.Tick+=(_,_)=>{if(session?.Opened==true)limit.Stop();else if(Environment.TickCount64>=timeout)Stop("La llamada venció. Vuelve a intentarlo.");};
+    }
+    internal void AssistanceOnly()=>ManualServer.Visibility=Visibility.Visible;
+    internal void ShowDirectory(bool enabled){
+        directory=enabled;
+        Filters.Visibility=Clear.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
+        All.Visibility=enabled?Visibility.Collapsed:Visibility.Visible;
+        Title.Text=enabled?"Mis equipos":"Recientes";
+        History.MaxHeight=enabled?380:245;
+        Help.IsChecked=More.IsChecked=false;
+        Page.ScrollToTop();
+        Refresh();
+    }
+    void Reflow(object sender,SizeChangedEventArgs e){
+        bool sideBySide=e.NewSize.Width>=730;
+        DialWidth.Width=new GridLength(sideBySide?1.18:0,GridUnitType.Star);
+        Grid.SetColumn(Dialer,sideBySide?1:0);Grid.SetRow(Dialer,sideBySide?0:1);
+        Dialer.Margin=sideBySide?new Thickness(18,0,0,0):new Thickness(0,14,0,0);
+    }
+    void AllClick(object sender,RoutedEventArgs e){
+        if(Window.GetWindow(this) is MainWindow owner)owner.ShowDevices();
+    }
+    void OpenPairing(object sender,RoutedEventArgs e){
+        if(Window.GetWindow(this) is MainWindow owner)owner.ShowPairing(sender,e);
+    }
+    void InactiveNumber(){
+        Number.Text="Sin activar";
+        Service.Text="Actívalo para recibir solicitudes.";
+        try{
+            var origin=PairingClient.ParseOrigin(Server.Text).GetLeftPart(UriPartial.Authority);
+            string existing=DeviceStore.ExistingNumber(origin);
+            if(existing.Length==12){
+                Number.Text=RecentDevice.Grouped(existing);
+                Service.Text="Inactivo · Actívalo para recibir solicitudes.";
+            }
+            if(origin!=DefaultServer)Service.Text+=" "+origin;
+        }catch(FormatException){Service.Text="Revisa el servidor en Opciones de conexión.";}
+        catch(Exception){Service.Text="No se pudo leer el número de esta PC.";}
     }
     bool Usable=>IsVisible && Window.GetWindow(this) is MainWindow owner && owner.CanQuick &&
         owner.WindowState!=WindowState.Minimized;
     void Set(Phase state,string text){
         phase=state;Feedback.Text=text;
         UpdateTrust();
-        bool offline=state is Phase.Off or Phase.Connecting;
-        Setup.Visibility=offline?Visibility.Visible:Visibility.Collapsed;
-        Start.IsEnabled=Server.IsEnabled=DeviceName.IsEnabled=state==Phase.Off;
-        Online.Visibility=offline?Visibility.Collapsed:Visibility.Visible;
-        Dialer.Visibility=state==Phase.Available?Visibility.Visible:Visibility.Collapsed;
+        bool offline=state==Phase.Off;
+        CanConnect=state is Phase.Off or Phase.Available;
+        Start.Visibility=offline?Visibility.Visible:Visibility.Collapsed;
+        Server.IsEnabled=DeviceName.IsEnabled=offline;
+        ChangeHint.Visibility=Disconnect.Visibility=offline?Visibility.Collapsed:Visibility.Visible;
+        Disconnect.Content=state is Phase.Calling or Phase.Connecting?"Cancelar":"Desconectar";
+        CopyNumber.Visibility=state is Phase.Off or Phase.Connecting?Visibility.Collapsed:Visibility.Visible;
+        Dialer.Visibility=CanConnect?Visibility.Visible:Visibility.Collapsed;
         Request.Visibility=state==Phase.Ringing?Visibility.Visible:Visibility.Collapsed;
         Options.IsEnabled=state is Phase.Off or Phase.Available or Phase.Ringing;
-        Redial.IsEnabled=state is Phase.Off or Phase.Available;
+        Redial.IsEnabled=CanConnect;
+        if(offline)InactiveNumber();
+        else if(state==Phase.Connecting){Number.Text="Activando…";Service.Text="";}
+        if(!CanConnect)Page.ScrollToTop();
         if(state is Phase.Negotiating or Phase.Calling or Phase.Ringing or Phase.Accepting){
             timeout=Environment.TickCount64+(state==Phase.Negotiating?120000:60000);limit.Start();
         }else limit.Stop();
@@ -62,18 +110,18 @@ public partial class QuickPanel:UserControl
         catch(Exception){Feedback.Text="No se pudo copiar el número.";}
     }
     void OpenManual(object sender,RoutedEventArgs e){
-        if(Window.GetWindow(this) is MainWindow owner)owner.DirectTab.IsSelected=true;
+        if(Window.GetWindow(this) is MainWindow owner)owner.ShowDirect(sender,e);
     }
     async void StartClick(object sender,RoutedEventArgs e)=>await StartAsync(null);
-    async Task StartAsync(RecentDevice? saved){
+    async Task StartAsync(RecentDevice? saved,string? dial=null){
         if(phase!=Phase.Off)return;
         if(!Usable){Feedback.Text="Termina la otra sesión antes de activar tu número.";return;}
         QuickClient? active=null;
         try{
             var origin=PairingClient.ParseOrigin(saved?.Origin??Server.Text);
             string name=RecentDevice.Clean(DeviceName.Text,48);
-            if(saved==null && MessageBox.Show(Window.GetWindow(this),
-                $"¿Confiar en {origin.Authority} para asignar tu número y dirigir las llamadas? El servidor recibe tu identificador privado de este servicio, nombre y datos de conexión.",
+            if(saved?.Favorite!=true && MessageBox.Show(Window.GetWindow(this),
+                $"¿Activar tu número con {origin.Authority}?\n\nEl servidor recibe tu identificador, tu nombre ({name}) y datos de conexión. Cloudflare recibe tu IP para buscar una ruta directa. Tú decides si compartes pantalla, control o archivos.",
                 "Activar número de Kiwy",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
             if(!Usable)return;
             Server.Text=origin.GetLeftPart(UriPartial.Authority);
@@ -82,17 +130,27 @@ public partial class QuickPanel:UserControl
             await active.Connect(DeviceStore.Key(active.Origin),name);
             if(client!=active)return;
             if(!Usable){Stop();return;}
-            Service.Text="Mi número · "+active.Origin;
+            Service.Text="Activo · Mantén Inicio o Equipos abierto."+(active.Origin==DefaultServer?"":" "+active.Origin);
             Number.Text=RecentDevice.Grouped(active.Number);
-            Set(Phase.Available,"Listo para recibir llamadas.");
+            Set(Phase.Available,"");
             _=Listen(active);
             if(saved!=null)await DialAsync(saved.Number);
+            else if(dial!=null)await DialAsync(dial);
+            else Dial.Focus();
         }catch(Exception e){
             if(client==active)Stop(e is FormatException?e.Message:"No se pudo activar tu número. Revisa el servidor HTTPS y la conexión.");
         }
     }
-    async void CallClick(object sender,RoutedEventArgs e)=>await DialAsync(Dial.Text);
-    async void DialKey(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;await DialAsync(Dial.Text);}}
+    async void CallClick(object sender,RoutedEventArgs e)=>await Connect();
+    async void DialKey(object sender,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;await Connect();}}
+    async Task Connect(){
+        if(!CanConnect)return;
+        try{
+            string number=QuickProtocol.Number(Dial.Text);
+            if(phase==Phase.Off)await StartAsync(null,number);
+            else await DialAsync(number);
+        }catch(FormatException ex){Feedback.Text=ex.Message;Dial.Focus();}
+    }
     async Task DialAsync(string number){
         if(phase!=Phase.Available || client is not {} active || !Usable)return;
         try{
@@ -202,13 +260,20 @@ public partial class QuickPanel:UserControl
         finally{if(session==call)Stop("Llamada finalizada. Activa tu número para volver a recibir llamadas.");Refresh();}
     }
     void Refresh(string? selected=null){
-        try{
-            var entries=DeviceStore.Load().Where(d=>d.Favorite || SavedOnly.IsChecked!=true).OrderByDescending(d=>d.Favorite).ToList();
-            History.ItemsSource=entries;
-            Empty.Visibility=entries.Count==0?Visibility.Visible:Visibility.Collapsed;
-            History.SelectedItem=entries.Find(d=>d.Id==selected)??entries.FirstOrDefault();
-            UpdateTrust();
-        }catch(Exception){Feedback.Text="No se pudo leer el historial local.";}
+        try{devices=DeviceStore.Load();}
+        catch(Exception){devices=[];Feedback.Text="No se pudo leer el historial local.";}
+        Filter(selected);
+    }
+    void Filter(string? selected=null){
+        var entries=RecentDevices.List(devices,directory,Search.Text,SavedOnly.IsChecked==true,TrustedOnly.IsChecked==true).ToList();
+        History.ItemsSource=entries;
+        Empty.Text=devices.Count==0?"Al conectar por primera vez, aquí verás tus equipos.":"No hay equipos que coincidan.";
+        Empty.Visibility=entries.Count==0?Visibility.Visible:Visibility.Collapsed;
+        History.Visibility=entries.Count==0?Visibility.Collapsed:Visibility.Visible;
+        All.Visibility=!directory && devices.Count>0?Visibility.Visible:Visibility.Collapsed;
+        Clear.Visibility=directory && devices.Any(d=>!d.Favorite)?Visibility.Visible:Visibility.Collapsed;
+        History.SelectedItem=entries.Find(d=>d.Id==selected);
+        UpdateTrust();
     }
     void UpdateTrust(){
         bool available=phase==Phase.Available && client!=null;
@@ -219,9 +284,9 @@ public partial class QuickPanel:UserControl
         Trust.IsEnabled=enabled || available && selected!=null && selected.Origin==client!.Origin;
         TrustHelp.Text=enabled
             ?"Activado para esta PC y el servidor original. Desmarca para volver a pedir confirmación."
-            :Trust.IsEnabled?"Solo si Por código está en primer plano. La pantalla, el control y los archivos siempre piden permiso."
+            :Trust.IsEnabled?"Solo si Inicio o Equipos está en primer plano. La pantalla, el control y los archivos siempre piden permiso."
             :"Para activarlo, conecta tu número en el servidor original del equipo.";
-        int count=available?History.Items.OfType<RecentDevice>().Count(d=>d.Favorite && d.Origin==client!.Origin &&
+        int count=available?devices.Count(d=>d.Favorite && d.Origin==client!.Origin &&
             d.Permission is {} grant && grant.LocalTag==client.LocalTag && grant.LocalNumber==client.Number):0;
         TrustSummary.Text=count==0?"":$"Aceptación automática activa para {count} equipo(s) con esta pestaña en primer plano.";
         TrustSummary.Visibility=count>0?Visibility.Visible:Visibility.Collapsed;
@@ -233,7 +298,7 @@ public partial class QuickPanel:UserControl
         try{
             if(allow){
                 if(phase!=Phase.Available || !ListeningInForeground || client is not {} active || active.Origin!=d.Origin)return;
-                string prompt=$"¿Aceptar sin preguntar las llamadas de {d.Label} ({RecentDevice.Grouped(d.Number)}) en esta PC ({RecentDevice.Grouped(active.Number)})?\n\nServidor de confianza · {d.Origin}\n\nSolo con tu número activo y Por código en primer plano. Se intercambiarán datos de conexión de red. La pantalla, el control y cada archivo requieren tu permiso. Puedes desmarcar esta opción cuando quieras.";
+                string prompt=$"¿Aceptar sin preguntar las llamadas de {d.Label} ({RecentDevice.Grouped(d.Number)}) en esta PC ({RecentDevice.Grouped(active.Number)})?\n\nServidor de confianza · {d.Origin}\n\nSolo con tu número activo y la ventana de Inicio o Equipos en primer plano. Se intercambiarán datos de conexión de red. La pantalla, el control y cada archivo requieren tu permiso. Puedes desmarcar esta opción cuando quieras.";
                 if(!Confirm(prompt) || phase!=Phase.Available || active!=client || !Usable)return;
                 DeviceStore.Change(d.Id,item=>{
                     if(item.Origin!=d.Origin || item.Number!=d.Number || item.Tag!=d.Tag)throw new InvalidOperationException();
@@ -248,14 +313,16 @@ public partial class QuickPanel:UserControl
             Refresh(d.Id);
         }catch(Exception){Feedback.Text="No se pudo actualizar el permiso de este equipo.";Refresh(d.Id);}
     }
-    void FilterClick(object sender,RoutedEventArgs e)=>Refresh();
+    void FilterClick(object sender,RoutedEventArgs e)=>Filter();
+    void SearchChanged(object sender,TextChangedEventArgs e){if(directory)Filter();}
     void HistoryChanged(object sender,SelectionChangedEventArgs e){
         Edit.Visibility=History.SelectedItem==null?Visibility.Collapsed:Visibility.Visible;
         UpdateTrust();Picture.Source=null;
         if(History.SelectedItem is not RecentDevice d)return;
-        Identity.Text=(d.Favorite?"Guardado · ":"")+d.Label+
-            (d.Number==""?"":" · "+RecentDevice.Grouped(d.Number)+" · "+d.Platform+" · "+d.Origin)+
+        Identity.Text=(d.Favorite?"Guardado · ":"")+d.Label+(d.Alias==""?"":" · "+d.Alias);
+        IdentityDetails.Text=(d.Reconnectable?RecentDevice.Grouped(d.Number)+" · "+d.PlatformLabel+" · "+d.Origin:"Invitación QR de un solo uso")+
             " · "+(d.Count==1?"1 conexión":d.Count+" conexiones");
+        EditOptions.IsExpanded=false;
         Redial.Visibility=d.Number.Length==12?Visibility.Visible:Visibility.Collapsed;
         Pin.Visibility=d.Number.Length==12?Visibility.Visible:Visibility.Collapsed;
         Pin.Content=d.Favorite?"Quitar de guardados":"Guardar equipo";
@@ -263,13 +330,18 @@ public partial class QuickPanel:UserControl
         try{Picture.Source=DeviceStore.Preview(d.Thumbnail);}catch(Exception){}
         Picture.Visibility=DeletePhoto.Visibility=Picture.Source==null?Visibility.Collapsed:Visibility.Visible;
     }
+    async void ContactClick(object sender,RoutedEventArgs e){
+        if(sender is Button {DataContext:RecentDevice d})await Reconnect(d);
+    }
     async void RedialClick(object sender,RoutedEventArgs e){
-        if(History.SelectedItem is not RecentDevice d || d.Number.Length!=12)return;
+        if(History.SelectedItem is RecentDevice d)await Reconnect(d);
+    }
+    async Task Reconnect(RecentDevice d){
+        if(!CanConnect || !d.Reconnectable)return;
+        Page.ScrollToTop();
         if(client!=null && client.Origin!=d.Origin){Feedback.Text="Desconecta tu número para cambiar de servidor.";return;}
-        if(client==null){
-            if(!d.Favorite){Server.Text=d.Origin;Dial.Text=d.Number;Feedback.Text="Activa tu número para volver a llamar o guarda este equipo.";Start.BringIntoView();return;}
-            await StartAsync(d);
-        }else await DialAsync(d.Number);
+        if(client==null)await StartAsync(d);
+        else await DialAsync(d.Number);
     }
     void Change(Func<RecentDevice,RecentDevice?> update){
         if(History.SelectedItem is not RecentDevice d)return;

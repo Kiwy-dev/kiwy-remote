@@ -292,21 +292,26 @@ struct KiwyPairingView:View {
             Picker("Qué quieres hacer",selection:$model.hosting) {
                 Text("Compartir esta Mac").tag(true)
                 Text("Conectarme a otro equipo").tag(false)
-            }.pickerStyle(.segmented).labelsHidden()
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
             Guidance(text:model.hosting ?
-                "Crea un QR o código temporal. Tras comparar los números, elige si la otra persona puede ver o también controlar esta Mac." :
-                "En el otro equipo, abre Con servidor y crea una invitación. Pega el enlace o escribe el servidor y los 12 dígitos.")
-            VStack(alignment:.leading,spacing:6){
-                Text(model.hosting ? "Servidor de vinculación":"Invitación o servidor").font(.headline)
-                TextField("https://…",text:$model.server).accessibilityLabel("Dirección HTTPS de confianza")
-                if !model.hosting {
-                    TextField("12 dígitos si usas solo el servidor",text:$model.code)
+                "Crea un QR de un solo uso. Tras verificar el otro equipo, tú decides si compartes la pantalla o también el control." :
+                "Pega el enlace de invitación o escribe la dirección del servidor y los 12 dígitos del otro equipo.")
+            VStack(alignment:.leading,spacing:6) {
+                Text(model.hosting ? "Servidor de confianza":"Invitación o servidor de confianza").font(.headline)
+                TextField("https://…",text:$model.server)
+                    .accessibilityLabel(model.hosting ? "Servidor HTTPS de confianza":"Enlace de invitación o servidor HTTPS de confianza")
+                if !model.hosting,KiwyInvitation.parse(model.server)?.1 == nil {
+                    TextField("Código de 12 dígitos",text:$model.code)
+                        .accessibilityLabel("Código de 12 dígitos si usas la dirección del servidor")
                 }
-                Text("Tu nombre en el otro equipo").font(.headline).padding(.top,6)
-                TextField("Nombre visible",text:$model.name)
+                Text("Nombre visible").font(.headline).padding(.top,6)
+                TextField("Mi Mac",text:$model.name).accessibilityLabel("Nombre que verá la otra persona")
             }.textFieldStyle(.roundedBorder).controlSize(.large)
-            Guidance(text:"Ambos equipos deben usar el mismo servidor HTTPS de Kiwy. El código caduca en 3 minutos. La sesión sigue activa hasta que terminen o se pierda la conexión.")
-            Button(model.hosting ? "Crear invitación":"Unirme a la sesión"){model.start(host:model.hosting)}.buttonStyle(KiwyAction())
+            HStack(spacing:12) {
+                Button(model.hosting ? "Crear invitación":"Unirme a la sesión"){model.start(host:model.hosting)}
+                    .buttonStyle(KiwyAction())
+                Label("La invitación vence en 3 minutos",systemImage:"clock").font(.callout).foregroundStyle(.secondary)
+            }
         }.onChange(of:model.hosting){_ in model.code="";model.notice=""}
     }
     @ViewBuilder private func access(_ screen:Bool) -> some View {
@@ -384,14 +389,14 @@ struct KiwyPairingView:View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 RoleIcon(symbol:"person.2.wave.2")
-                Text("Asistencia con servidor").font(.system(size:21,weight:.bold,design:.rounded))
+                Text("Asistencia con servidor").font(.system(size:21,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button(model.running ? "Terminar sesión":"Cerrar") {model.stop();dismiss()}.keyboardShortcut(.cancelAction)
             }
             if !model.notice.isEmpty {Notice(message:model.notice)}
             if model.running {active} else {entry}
         }.padding(22).frame(width:model.watching ? 692:550)
-        .background(KiwyStyle.surface)
+        .background(KiwyStyle.surface).tint(KiwyStyle.tint)
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in
             if model.canShare {model.permissions()}
         }

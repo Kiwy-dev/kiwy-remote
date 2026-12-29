@@ -1,104 +1,198 @@
 <UserControl x:Class="KiwyRemote.QuickPanel" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Foreground="{DynamicResource Ink}">
   <UserControl.Resources>
+    <BooleanToVisibilityConverter x:Key="AsVisibility"/>
     <Style x:Key="Action" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
       <Setter Property="Background" Value="{DynamicResource Primary}"/>
       <Setter Property="Foreground" Value="{DynamicResource OnPrimary}"/>
     </Style>
+    <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource Footer}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="Padding" Value="12,7"/>
+    </Style>
+    <Style TargetType="ToggleButton">
+      <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+      <Setter Property="Background" Value="{DynamicResource Footer}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border Name="ToggleBody" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"
+                    CornerRadius="10" BorderThickness="2" BorderBrush="Transparent">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource OnPrimary}"/>
+                <Setter Property="Background" Value="{DynamicResource Primary}"/>
+                <Setter TargetName="ToggleBody" Property="BorderBrush" Value="{DynamicResource PrimaryInk}"/>
+              </Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ToggleBody" Property="Opacity" Value=".83"/></Trigger>
+              <Trigger Property="IsKeyboardFocused" Value="True">
+                <Setter TargetName="ToggleBody" Property="BorderBrush" Value="{Binding Foreground,RelativeSource={RelativeSource TemplatedParent}}"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Heading" TargetType="TextBlock">
       <Setter Property="FontSize" Value="20"/><Setter Property="FontWeight" Value="SemiBold"/>
-      <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,0,0,7"/>
+      <Setter Property="TextWrapping" Value="Wrap"/>
       <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
     </Style>
+    <Style x:Key="Intro" TargetType="TextBlock" BasedOn="{StaticResource Heading}">
+      <Setter Property="Foreground" Value="{DynamicResource HeroInk}"/>
+      <Setter Property="FontSize" Value="18"/>
+    </Style>
   </UserControl.Resources>
-  <ScrollViewer VerticalScrollBarVisibility="Auto">
+  <ScrollViewer Name="Page" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
     <StackPanel>
-      <Border Background="{DynamicResource Panel}" Padding="22,18" CornerRadius="16">
+      <Border Name="Banner" Background="{DynamicResource Panel}" Padding="22,18" CornerRadius="16" SizeChanged="Reflow">
         <StackPanel>
-          <TextBlock Text="Conectar por número" FontSize="23" FontWeight="SemiBold" Foreground="{DynamicResource HeroInk}" AutomationProperties.HeadingLevel="Level2"/>
-          <StackPanel Name="Setup">
-            <TextBlock Text="Ambos usan el mismo servidor HTTPS de confianza. Tu número es estable en ese servidor. Sin uno, usa Directo con QR." Foreground="{DynamicResource PanelInk}" Margin="0,6,0,10"/>
-            <WrapPanel>
-              <StackPanel Margin="0,0,12,6">
-                <TextBlock Text="Servidor HTTPS" Foreground="{DynamicResource PanelInk}"/>
-                <TextBox Name="Server" Width="288" Padding="8" Margin="0,4" MaxLength="300" AutomationProperties.Name="Servidor HTTPS de confianza"/>
-              </StackPanel>
-              <StackPanel>
-                <TextBlock Text="Nombre visible de esta PC" Foreground="{DynamicResource PanelInk}"/>
-                <TextBox Name="DeviceName" Text="Equipo Windows" Width="215" Padding="8" Margin="0,4" MaxLength="48" AutomationProperties.Name="Nombre que verá la otra persona"/>
-              </StackPanel>
-            </WrapPanel>
-            <WrapPanel><Button Name="Start" Click="StartClick" HorizontalAlignment="Left" Content="Activar mi número" Foreground="{DynamicResource AccentInk}" Background="{DynamicResource Accent}"/>
-              <Button Content="Usar Directo con QR" Click="OpenManual"/>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Name="DialWidth" Width="0"/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <StackPanel>
+              <TextBlock Text="Tu número" Style="{StaticResource Intro}"/>
+              <TextBlock Name="Number" FontSize="29" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource Accent}"
+                         AutomationProperties.LiveSetting="Polite" Margin="0,6,0,2"/>
+              <WrapPanel>
+                <Button Name="Start" Click="StartClick" Content="Activar mi número" Style="{StaticResource Quiet}"/>
+                <Button Name="CopyNumber" Click="CopyClick" Content="Copiar" Style="{StaticResource Quiet}" AutomationProperties.Name="Copiar mi número" Visibility="Collapsed"/>
+                <Button Name="Disconnect" Click="StopClick" Content="Desconectar" Style="{StaticResource Quiet}" Visibility="Collapsed"/>
+              </WrapPanel>
+              <TextBlock Name="Service" Foreground="{DynamicResource PanelInk}" Margin="0,4,0,0"/>
+            </StackPanel>
+            <StackPanel Name="Dialer" Grid.Row="1" Margin="0,15,0,0">
+              <TextBlock Text="Conectar a otro equipo" Style="{StaticResource Intro}"/>
+              <TextBlock Foreground="{DynamicResource PanelInk}" Text="Número de 12 dígitos" Margin="0,6,0,4"/>
+              <DockPanel>
+                <Button Name="Call" Content="Conectar" Click="CallClick" DockPanel.Dock="Right" Margin="8,0,0,0"
+                        Foreground="{DynamicResource AccentInk}" Background="{DynamicResource Accent}"/>
+                <TextBox Name="Dial" Padding="8" FontSize="18" FontFamily="Consolas" MaxLength="20" KeyDown="DialKey"
+                         VerticalContentAlignment="Center" AutomationProperties.Name="Número de 12 dígitos del otro equipo"/>
+              </DockPanel>
+            </StackPanel>
+          </Grid>
+          <StackPanel Name="Request" Visibility="Collapsed">
+            <TextBlock Name="Caller" AutomationProperties.LiveSetting="Assertive" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,12,0,5"/>
+            <TextBlock Text="Comprueba el número. La otra persona elige su nombre. Tú decides si compartes pantalla, control o archivos después." Foreground="{DynamicResource PanelInk}"/>
+            <WrapPanel Margin="0,6,0,0">
+              <Button Name="Reject" Content="Rechazar" Click="RejectClick" Style="{StaticResource Quiet}"/>
+              <Button Name="Accept" Content="Aceptar llamada" Click="AcceptClick" Foreground="{DynamicResource AccentInk}" Background="{DynamicResource Accent}"/>
             </WrapPanel>
           </StackPanel>
-          <StackPanel Name="Online" Visibility="Collapsed">
-            <TextBlock Name="TrustSummary" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
-            <TextBlock Name="Service" Foreground="{DynamicResource PanelInk}" Margin="0,4,0,0"/>
-            <WrapPanel>
-              <TextBlock Name="Number" FontSize="30" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource Accent}" VerticalAlignment="Center" Margin="0,0,12,0"/>
-              <Button Name="CopyNumber" Click="CopyClick" Content="Copiar mi número"/>
-              <Button Click="StopClick" Content="Desconectar"/>
-            </WrapPanel>
-            <StackPanel Name="Dialer">
-              <TextBlock Foreground="{DynamicResource HeroInk}" Text="Número de la otra persona" Margin="0,8,0,4"/>
-              <WrapPanel>
-                <TextBox Name="Dial" Width="208" Padding="9" FontSize="18" MaxLength="20" KeyDown="DialKey" VerticalAlignment="Center" Margin="0,0,10,0" AutomationProperties.Name="Número de 12 dígitos del otro equipo"/>
-                <Button Name="Call" Content="Llamar" Click="CallClick" Foreground="{DynamicResource AccentInk}" Background="{DynamicResource Accent}"/>
-              </WrapPanel>
-            </StackPanel>
-            <StackPanel Name="Request" Visibility="Collapsed">
-              <TextBlock Name="Caller" AutomationProperties.LiveSetting="Assertive" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,8"/>
-              <TextBlock Text="El nombre lo elige la otra persona. Comprueba el número. Aceptar conecta los equipos. La pantalla, el control y cada archivo requieren otra autorización." Foreground="{DynamicResource PanelInk}"/>
-              <WrapPanel>
-                <Button Name="Reject" Content="Rechazar" Click="RejectClick"/>
-                <Button Name="Accept" Content="Aceptar llamada" Click="AcceptClick" Foreground="{DynamicResource AccentInk}" Background="{DynamicResource Accent}"/>
-              </WrapPanel>
-            </StackPanel>
-          </StackPanel>
-          <TextBlock Name="Feedback" AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,8,0,0"/>
+          <TextBlock Name="TrustSummary" Visibility="Collapsed" Margin="0,8,0,0" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+          <TextBlock Name="Feedback" AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,8,0,0">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
         </StackPanel>
       </Border>
-      <StackPanel Name="Options" Margin="6,10,0,12">
-        <TextBlock Foreground="{DynamicResource Hint}" Text="El servidor coordina la llamada y recibe el nombre y las direcciones de conexión. Cloudflare recibe tu IP por STUN. Solo recibes llamadas con esta pestaña abierta y el número activo."/>
-        <CheckBox Name="IncludeIPv4" Margin="0,8,0,0" Foreground="{DynamicResource Ink}" Content="Incluir mi IPv4 local en esta llamada"/>
-        <TextBlock Text="Úsalo si Android no conecta en la misma Wi-Fi. El servidor y el otro equipo podrán ver tu IPv4 local." Foreground="{DynamicResource Hint}"/>
-      </StackPanel>
+      <WrapPanel Name="Tools" Margin="0,6,0,8">
+        <Button Content="Usar QR" Click="OpenManual" Style="{StaticResource Quiet}"/>
+        <Button Name="ManualServer" Content="Con servidor propio" Click="OpenPairing" Visibility="Collapsed" Style="{StaticResource Quiet}"/>
+        <ToggleButton Name="More" Content="Opciones de conexión" Margin="0,4,8,4" Padding="12,6"
+                      AutomationProperties.HelpText="Cambiar el nombre de esta PC, el servidor y la red"/>
+        <ToggleButton Name="Help" Content="Cómo conectar" Margin="0,4,8,4" Padding="12,6"/>
+      </WrapPanel>
+      <Border Name="Options" Padding="18,14" Margin="0,0,0,12" Background="{DynamicResource Light}" CornerRadius="14">
+        <Border.Style><Style TargetType="Border">
+          <Setter Property="Visibility" Value="Collapsed"/>
+          <Style.Triggers><DataTrigger Binding="{Binding IsChecked,ElementName=More}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+        </Style></Border.Style>
+        <StackPanel>
+          <TextBlock Text="Nombre de esta PC" Style="{StaticResource Heading}"/>
+          <TextBox Name="DeviceName" Text="Equipo Windows" Padding="8" Margin="0,6,0,8" MaxLength="48" AutomationProperties.Name="Nombre que verá la otra persona"/>
+          <TextBlock Text="Servidor de confianza" FontWeight="SemiBold"/>
+          <TextBox Name="Server" Padding="8" Margin="0,4,0,6" MaxLength="300" AutomationProperties.Name="Servidor HTTPS de confianza"/>
+          <TextBlock Text="Ambos equipos deben usar el mismo servidor. Recibe tu identidad, nombre y datos de conexión. Cloudflare recibe tu IP para buscar una ruta directa." Foreground="{DynamicResource Hint}"/>
+          <TextBlock Name="ChangeHint" Text="Desconecta tu número para editar el nombre o el servidor." Foreground="{DynamicResource Hint}" Visibility="Collapsed" Margin="0,6,0,0"/>
+          <CheckBox Name="IncludeIPv4" Margin="0,10,0,0" Foreground="{DynamicResource Ink}" Content="Incluir mi IPv4 local en esta llamada"/>
+          <TextBlock Text="Solo si Android falla en la misma Wi-Fi. El servidor y el otro equipo podrán ver tu IPv4 local." Foreground="{DynamicResource Hint}"/>
+        </StackPanel>
+      </Border>
+      <Border Padding="18,14" Margin="0,0,0,12" Background="{DynamicResource Light}" CornerRadius="14">
+        <Border.Style><Style TargetType="Border">
+          <Setter Property="Visibility" Value="Collapsed"/>
+          <Style.Triggers><DataTrigger Binding="{Binding IsChecked,ElementName=Help}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+        </Style></Border.Style>
+        <StackPanel>
+          <TextBlock Text="Para recibir ayuda" FontWeight="SemiBold"/>
+          <TextBlock Text="Activa tu número y compártelo con la persona de confianza. Deja Inicio o Equipos abierto. Comprueba el número al recibir la solicitud y elige Aceptar o Rechazar." Margin="0,4,0,10"/>
+          <TextBlock Text="Para ayudar a alguien" FontWeight="SemiBold"/>
+          <TextBlock Text="Pide su número, escríbelo en esta pantalla y pulsa Conectar. La otra persona elige si comparte pantalla y permite el control." Margin="0,4,0,0"/>
+        </StackPanel>
+      </Border>
       <Border Padding="19,15" CornerRadius="16" Background="{DynamicResource Light}">
         <StackPanel>
-          <TextBlock Text="Mis equipos y actividad" Style="{StaticResource Heading}"/>
-          <TextBlock Text="El historial es local. Guarda un equipo para volver a llamarlo. Tú decides qué llamadas entrantes aceptar automáticamente." Foreground="{DynamicResource Hint}"/>
-          <CheckBox Name="SavedOnly" Margin="0,10,0,8" Content="Solo guardados" Foreground="{DynamicResource Ink}" Click="FilterClick"/>
-          <TextBlock Name="Empty" Foreground="{DynamicResource Hint}" Text="Aquí aparecerán tus conexiones verificadas."/>
-          <ListBox Name="History" Margin="0,4" MaxHeight="190" BorderThickness="0" Background="{DynamicResource Light}" Foreground="{DynamicResource Ink}"
+          <DockPanel>
+            <Button Name="All" Content="Ver todos" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="AllClick" Margin="6,0,0,0"/>
+            <TextBlock Name="Title" Text="Recientes" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+          </DockPanel>
+          <StackPanel Name="Filters" Visibility="Collapsed">
+            <TextBlock Text="Buscar por nombre, alias o número" Margin="0,10,0,4"/>
+            <TextBox Name="Search" Padding="8" MaxLength="65" TextChanged="SearchChanged" AutomationProperties.Name="Buscar por nombre, alias o número"/>
+            <WrapPanel Margin="0,8,0,4">
+              <CheckBox Name="SavedOnly" Margin="0,0,18,0" Content="Guardados" Foreground="{DynamicResource Ink}" Click="FilterClick"/>
+              <CheckBox Name="TrustedOnly" Content="Aceptación automática" Foreground="{DynamicResource Ink}" Click="FilterClick"/>
+            </WrapPanel>
+          </StackPanel>
+          <TextBlock Name="Empty" Foreground="{DynamicResource Hint}" Margin="0,10,0,4"/>
+          <ListBox Name="History" Margin="0,8,0,0" MaxHeight="245" BorderThickness="0" Background="{DynamicResource Light}" Foreground="{DynamicResource Ink}"
+                   HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                    SelectionChanged="HistoryChanged" AutomationProperties.Name="Equipos guardados e historial de conexiones">
             <ListBox.ItemTemplate>
               <DataTemplate>
-                <StackPanel Margin="4,5"><TextBlock Text="{Binding Display}" FontWeight="SemiBold"/><TextBlock Text="{Binding Detail}" FontSize="13"/></StackPanel>
+                <DockPanel Margin="3,6">
+                  <Button DockPanel.Dock="Right" Content="Conectar" Click="ContactClick" Style="{StaticResource Quiet}" VerticalAlignment="Center"
+                          AutomationProperties.Name="{Binding Label, StringFormat='Conectar a {0}'}"
+                          IsEnabled="{Binding CanConnect,RelativeSource={RelativeSource AncestorType={x:Type UserControl}}}">
+                    <Button.Visibility><Binding Path="Reconnectable" Converter="{StaticResource AsVisibility}"/></Button.Visibility>
+                  </Button>
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Display}" FontWeight="SemiBold"/>
+                    <TextBlock Text="{Binding Detail}" FontSize="13"/>
+                  </StackPanel>
+                </DockPanel>
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
-          <StackPanel Name="Edit" Visibility="Collapsed">
+          <StackPanel Name="Edit" Visibility="Collapsed" Margin="0,12,0,0">
             <Image Name="Picture" Width="192" Height="108" Visibility="Collapsed" HorizontalAlignment="Left" AutomationProperties.Name="Miniatura guardada del equipo seleccionado"/>
-            <TextBlock Name="Identity" Margin="0,4"/>
+            <TextBlock Name="Identity" Margin="0,4" FontWeight="SemiBold"/>
+            <WrapPanel>
+              <Button Name="Redial" Content="Conectar al seleccionado" Style="{StaticResource Action}" Click="RedialClick"/>
+              <Button Name="Pin" Content="Guardar equipo" Style="{StaticResource Quiet}" Click="PinClick"/>
+            </WrapPanel>
             <StackPanel Name="TrustSettings" Visibility="Collapsed" Margin="0,6,0,8">
               <CheckBox Name="Trust" IsChecked="False" Foreground="{DynamicResource Ink}" FontWeight="SemiBold"
                   Content="Aceptar conexiones automáticamente" Click="TrustClick"
-                  AutomationProperties.HelpText="Solo para llamadas entrantes de este equipo con esta pestaña en primer plano. No concede pantalla, control ni archivos."/>
+                  AutomationProperties.HelpText="Solo mientras esta pantalla está en primer plano. No concede control, pantalla ni archivos."/>
               <TextBlock Name="TrustHelp" Foreground="{DynamicResource Hint}" Margin="0,4,0,0"/>
             </StackPanel>
-            <WrapPanel>
-              <Button Name="Redial" Content="Volver a llamar" Style="{StaticResource Action}" Click="RedialClick"/>
-              <Button Name="Pin" Content="Guardar equipo" Click="PinClick"/>
-              <Button Name="DeletePhoto" Content="Borrar miniatura" Click="DeletePhotoClick"/>
-              <Button Content="Olvidar" Click="ForgetClick"/>
-            </WrapPanel>
-            <WrapPanel>
-              <TextBox Name="Alias" Padding="8" Width="220" MaxLength="40" VerticalAlignment="Center" Margin="0,0,10,0" AutomationProperties.Name="Alias local de este equipo"/>
-              <Button Content="Guardar alias" Click="RenameClick"/>
-            </WrapPanel>
+            <Expander Name="EditOptions" Header="Editar equipo" Foreground="{DynamicResource Ink}" Margin="0,8,0,0">
+              <StackPanel Margin="12,8,0,0">
+                <TextBlock Text="Alias en esta PC"/>
+                <WrapPanel>
+                  <TextBox Name="Alias" Padding="8" Width="200" MaxLength="40" VerticalAlignment="Center" Margin="0,0,10,0" AutomationProperties.Name="Alias local de este equipo"/>
+                  <Button Content="Guardar alias" Click="RenameClick"/>
+                </WrapPanel>
+                <TextBlock Name="IdentityDetails" Margin="0,4" Foreground="{DynamicResource Hint}"/>
+                <WrapPanel>
+                  <Button Name="DeletePhoto" Content="Borrar miniatura" Click="DeletePhotoClick"/>
+                  <Button Content="Olvidar" Click="ForgetClick"/>
+                </WrapPanel>
+              </StackPanel>
+            </Expander>
           </StackPanel>
-          <Button Content="Borrar recientes sin guardar" HorizontalAlignment="Left" Click="ClearClick"/>
+          <Button Name="Clear" Content="Borrar recientes sin guardar" HorizontalAlignment="Left" Margin="0,16,0,0" Style="{StaticResource Quiet}" Visibility="Collapsed" Click="ClearClick"/>
         </StackPanel>
       </Border>
     </StackPanel>

@@ -22,15 +22,24 @@ internal static class DeviceStore
             File.Move(temp,path,overwrite);
         }finally{File.Delete(temp);}
     }
+    static string KeyPath(string origin)=>Path.Combine(Profile.Folder,
+        "quick-"+Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(origin)))+".dat");
+    // Showing an inactive number must never register a device or create a new credential.
+    internal static string ExistingNumber(string origin){
+        string path=KeyPath(origin);
+        return File.Exists(path)?QuickProtocol.FromTag(QuickProtocol.Tag(ReadKey(path,origin))):"";
+    }
     internal static string Key(string origin){
-        string file="quick-"+Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(origin)))+".dat";
-        string path=Path.Combine(Profile.Folder,file);
+        string path=KeyPath(origin);
         if(!File.Exists(path)){
             byte[] fresh=RandomNumberGenerator.GetBytes(32);
             try{Write(path,origin,fresh,false);}
             catch(IOException) when(File.Exists(path)){}
             finally{CryptographicOperations.ZeroMemory(fresh);}
         }
+        return ReadKey(path,origin);
+    }
+    static string ReadKey(string path,string origin){
         var key=Read(path,origin,4096);
         try{
             if(key.Length!=32)throw new InvalidDataException();

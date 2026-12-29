@@ -98,7 +98,7 @@ internal partial class DirectWindow : Window
             history=history with{Favorite=true};
             if(screen!=null)screen.HistoryId=history.Id;
             Remember.Visibility=Visibility.Collapsed;
-            Feedback.Text="Equipo guardado. Podrás volver a llamarlo desde Por código.";
+            Feedback.Text="Equipo guardado. Podrás volver a llamarlo desde Equipos.";
         }catch(Exception){Feedback.Text="No se pudo guardar. Revisa el límite de 30 equipos.";}
     }
     void RegisterDevice(){

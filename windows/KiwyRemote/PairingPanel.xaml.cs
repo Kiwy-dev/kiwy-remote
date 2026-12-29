@@ -22,6 +22,7 @@ public partial class PairingPanel : UserControl
     string? comparison;
     readonly System.Windows.Threading.DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(2)};
 
+    internal event Action<bool>? RoomVisibilityChanged;
     internal bool InUse=>client!=null || !closing.IsCompleted;
     public PairingPanel(){
         InitializeComponent();
@@ -48,6 +49,7 @@ public partial class PairingPanel : UserControl
             lifetime=new CancellationTokenSource();
             Entry.Visibility=Visibility.Collapsed;
             InRoom.Visibility=Visibility.Visible;
+            RoomVisibilityChanged?.Invoke(true);
             Cancel.IsEnabled=true;Cancel.Focus();
             Invitation.Clear();Feedback.Text="Contactando al servidor…";
             var invite=await active.Begin(Alias.Text,code,lifetime.Token);
@@ -161,6 +163,7 @@ public partial class PairingPanel : UserControl
             active.Dispose();
             Entry.Visibility=Visibility.Visible;
             InRoom.Visibility=Visibility.Collapsed;
+            RoomVisibilityChanged?.Invoke(false);
         }
     }
 }

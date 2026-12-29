@@ -87,10 +87,10 @@ private struct QuickMessage:Decodable {
             }
         } catch {notice="No se pudo acceder al número en el llavero de esta Mac."}
     }
-    func forgetNumber(){
-        guard stage == .idle,let host=QuickIdentity.origin(origin) else{return}
-        do {try credential.forget(origin:host);history.invalidateLocalIdentity(origin:host);notice="El número se eliminó de esta Mac. La próxima conexión generará otro."}
-        catch {notice="No se pudo eliminar el número del llavero."}
+    @discardableResult func forgetNumber()->Bool{
+        guard stage == .idle,let host=QuickIdentity.origin(origin) else{return false}
+        do {try credential.forget(origin:host);history.invalidateLocalIdentity(origin:host);notice="El número se eliminó de esta Mac. La próxima conexión generará otro.";return true}
+        catch {notice="No se pudo eliminar el número del llavero.";return false}
     }
     private func send(_ fields:[String:String],complete:Bool=false) {
         guard let ws=socket,let data=try? JSONSerialization.data(withJSONObject:fields,options:[.withoutEscapingSlashes]),
@@ -102,6 +102,15 @@ private struct QuickMessage:Decodable {
             catch {if let self,self.socket===ws,!self.open {self.stop("No se pudo contactar al servidor.")}}
             if complete,let self,self.socket===ws {self.retireSocket()}
         }
+    }
+    // A deliberate click can register this Mac and place one call. Never
+    // replay a pending dial after a cancellation or a failed registration.
+    func connect(){
+        if stage == .listening {call();return}
+        guard stage == .idle,let id=DirectContact.number(dial) else{return}
+        requestedID=id
+        enable()
+        if stage == .idle {requestedID=nil}
     }
     func call(){
         guard stage == .listening else{return}
@@ -115,8 +124,7 @@ private struct QuickMessage:Decodable {
         dial=id
         if stage == .listening && host==activeOrigin {call();return}
         guard stage == .idle else{notice="Desconéctate antes de cambiar de servidor.";return}
-        origin=host;requestedID=id;enable()
-        if stage == .idle {requestedID=nil}
+        origin=host;connect()
     }
     func canEnableTrust(_ item:DirectContact)->Bool {
         guard item.canTrust,let binding=item.binding,activeOrigin==binding.origin,
@@ -201,7 +209,7 @@ private struct QuickMessage:Decodable {
                         "timeout":"El otro equipo no respondió a tiempo.","cancelled":"Se canceló la conexión."]
             reset(reason[msg.reason ?? ""] ?? "La solicitud terminó.")
         case "error":
-            let reasons=["offline":"El equipo no está disponible. Pídele que active Por código.",
+            let reasons=["offline":"El equipo no está disponible. Pídele que active su código en Inicio o en Por código.",
                          "busy":"El otro equipo está ocupado.","limit":"Demasiadas solicitudes. Espera un minuto.",
                          "duplicate":"El número ya está conectado en otra sesión.","invalid":"Revisa el número y el nombre.",
                          "expired":"La solicitud venció.","unavailable":"El servicio no está disponible."]

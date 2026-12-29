@@ -3,13 +3,17 @@ import SwiftUI
 
 @MainActor
 private final class Workspace: ObservableObject {
-    enum Section {case home, devices, sharing, permissions}
+    enum Section {case home, contacts, files, devices, sharing, permissions}
     @Published var section:Section = .home
-    @Published var folders=false
     @Published var settings = false
     @Published var assistance = false
     @Published var direct:DirectRole?
-    @Published var quick=false
+    let quick=QuickSession(history:.shared)
+    init() {
+        let defaults=UserDefaults.standard
+        quick.origin=defaults.string(forKey:"KiwyQuickOrigin") ?? QuickIdentity.defaultOrigin
+        quick.name=defaults.string(forKey:"KiwyQuickName") ?? ComputerName.local
+    }
     @Published var manual = false
     @Published var remote: Directory?
     @Published var address = ""
@@ -49,7 +53,7 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         window.title = "Kiwy Remote"
         window.isReleasedWhenClosed = false
         window.delegate = self
-        window.contentViewController = NSHostingController(rootView: Home(model:model, permission:permission, unlock:unlock))
+        window.contentViewController = NSHostingController(rootView: Home(model:model, quick:model.quick, permission:permission, unlock:unlock))
         window.setContentSize(NSSize(width:1000, height:690))
         window.contentMinSize = NSSize(width:825, height:525)
         window.center()
@@ -57,7 +61,7 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
     }
     public func show(sharing: Bool? = nil, destination: URL? = nil, settings: Bool = false, activate: Bool = true) {
         if sharing != nil || settings { model.settings = settings }
-        if let sharing { model.section = sharing ? .sharing : .devices }
+        if let sharing { model.section = sharing ? .sharing : .home }
         if let destination { model.open(destination.absoluteString) }
         if polling == nil {
             polling = Task { [local = model.local] in await local.poll() }
@@ -76,11 +80,11 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         // Exercise the same SwiftUI tree without contacting a remote computer.
         window.makeKeyAndOrderFront(nil)
         defer {window.close()}
-        let sections:[Workspace.Section] = [.home,.sharing,.permissions,.devices,.devices,.home]
+        let sections:[Workspace.Section] = [.home,.sharing,.permissions,.devices,.devices,.home,.contacts,.files,.home]
         for (step,section) in sections.enumerated() {
             model.section = section
             model.manual = step == 4
-            model.settings = step == 5
+            model.settings = step == 5 || step == 8
             window.setContentSize(NSSize(width:step % 2 == 0 ? 825:1000,height:step % 2 == 0 ? 525:690))
             try? await Task.sleep(nanoseconds:80_000_000)
             window.contentView?.layoutSubtreeIfNeeded()
@@ -93,6 +97,12 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
     public func shutdown() {
         polling?.cancel()
         model.remote?.cancel()
+        model.quick.stop()
+    }
+    public func windowDidMiniaturize(_ notification: Notification) {
+        if model.quick.stage != .live && model.quick.stage != .idle {
+            model.quick.stop("Se pausaron las solicitudes al minimizar la ventana.")
+        }
     }
     public func windowWillClose(_ notification: Notification) {
         polling?.cancel()
@@ -101,8 +111,7 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         model.settings = false
         model.assistance = false
         model.direct = nil
-        model.quick = false
-        model.folders = false
+        model.quick.stop()
         Self.hideDockWhenIdle()
     }
     static func hideDockWhenIdle() {
@@ -116,6 +125,7 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
 
 private struct Home:View {
     @ObservedObject var model:Workspace
+    @ObservedObject var quick:QuickSession
     let permission:(String)->Void
     let unlock:(Bool)throws->Void
     @FocusState private var focusLink:Bool
@@ -124,49 +134,108 @@ private struct Home:View {
         if model.section == .sharing && section != .sharing {model.local.pairing=false}
         model.section=section
     }
+    private var session:Bool { quick.stage != .idle && quick.stage != .listening }
+    private var settingsSelected:Bool {
+        model.settings || [.devices,.sharing,.permissions].contains(model.section)
+    }
+    private func settings() {
+        if model.section == .sharing {model.local.pairing=false}
+        model.settings=true
+    }
+    private func pauseForAlternative(){
+        if quick.stage == .listening {quick.stop("Tu código está en pausa. Actívalo para volver a recibir solicitudes.")}
+    }
     var body:some View {
         HStack(spacing:0) {
             sidebar
             ScrollView {
                 VStack(alignment:.leading,spacing:18) {
-                    if model.settings {
-                        Preferences(store:model.local,unlock:unlock)
-                    } else {
-                        switch model.section {
-                        case .home:
-                            Overview(store:model.local,go:go,direct:{model.direct=$0},quick:{model.quick=true})
-                        case .permissions:
-                            AccessGuide(store:model.local,permission:permission,folders:{model.folders=true},
-                                        settings:{model.settings=true})
-                        case .devices,.sharing:
-                            if model.section == .devices && model.remote == nil { connectHeader }
-                            DirectoryView(store:model.directory,sharing:model.section == .sharing,
-                                          open:model.open,back:model.back,
-                                          permissions:{go(.permissions)},folders:{model.folders=true})
-                                .id(model.directory.origin)
-                        }
-                    }
+                    content
                 }
                 .frame(maxWidth:920,alignment:.leading)
-                .padding(.horizontal,28).padding(.vertical,27)
+                .padding(.horizontal,26).padding(.vertical,26)
                 .frame(maxWidth:.infinity,alignment:.center)
             }
-            .id(model.settings ? "settings":String(describing:model.section))
+            .id(session ? "session-"+String(describing:quick.stage) : (model.settings ? "settings":String(describing:model.section)))
             .background(KiwyStyle.surface)
         }
         .frame(minWidth:825,minHeight:525)
         .tint(KiwyStyle.tint)
-        .sheet(isPresented:$model.quick){QuickView(permission:permission)}
         .sheet(item:$model.direct){role in DirectView(role:role,permission:permission)}
         .sheet(isPresented:$model.assistance){KiwyPairingView(permission:permission)}
-        .sheet(isPresented:$model.folders){ReceiveFoldersView()}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
             Task {await model.local.refreshStatus()}
         }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)){_ in
+            if quick.stage != .live && quick.stage != .idle {quick.stop("Se pausaron las solicitudes al ocultar Kiwy.")}
+        }
+        .onChange(of:quick.stage){ stage in
+            if session {
+                go(.home)
+            }
+            if !quick.number.isEmpty && !quick.activeOrigin.isEmpty {
+                let defaults=UserDefaults.standard
+                defaults.set(quick.name,forKey:"KiwyQuickName")
+                defaults.set(quick.activeOrigin,forKey:"KiwyQuickOrigin")
+                defaults.set(quick.number,forKey:"KiwyQuickLastNumber")
+            }
+            if let peer=quick.peer,stage == .ring || (stage == .live && quick.automatic) {
+                let name=quick.history.contact(quick.activeOrigin,peer.id)?.name ?? peer.name
+                let prefix=stage == .ring ? "Solicitud de " : "Conexión automática de "
+                NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,userInfo:[
+                    .announcement:prefix+name+", "+peer.id.map(String.init).joined(separator:" "),
+                    .priority:NSAccessibilityPriorityLevel.high.rawValue])
+            }
+        }
+    }
+    @ViewBuilder private var content:some View {
+        if session || (!model.settings && model.section == .home) {
+            QuickView(model:quick,history:quick.history,permission:permission,
+                      contacts:{go(.contacts)},qr:{pauseForAlternative();model.direct = .create},settings:settings)
+        } else if model.settings {
+            PageHeading("Ajustes","Personaliza esta Mac y elige cómo conectarte.")
+            QuickPreferences(model:quick,permissions:{go(.permissions)})
+            alternatives
+            Preferences(store:model.local,unlock:unlock)
+        } else {
+            switch model.section {
+            case .contacts:
+                QuickContacts(model:quick,history:quick.history,compact:false,showAll:{go(.home)})
+            case .files:
+                PageHeading("Archivos","Dónde se guardan los archivos que recibes en esta Mac.")
+                ReceiveFoldersView(embedded:true)
+            case .permissions:
+                backToSettings
+                AccessGuide(store:model.local,permission:permission,folders:{go(.files)},settings:settings)
+            case .devices,.sharing:
+                backToSettings
+                if model.section == .devices && model.remote == nil {connectHeader}
+                DirectoryView(store:model.directory,sharing:model.section == .sharing,
+                              open:model.open,back:model.back,permissions:{go(.permissions)},folders:{go(.files)})
+                    .id(model.directory.origin)
+            case .home: EmptyView()
+            }
+        }
+    }
+    private var backToSettings:some View {
+        Button(action:settings){Label("Ajustes",systemImage:"chevron.left")}.buttonStyle(.plain).foregroundStyle(KiwyStyle.tint)
+    }
+    private var alternatives:some View {
+        DisclosureGroup("Más formas de conectar") {
+            VStack(alignment:.leading,spacing:12) {
+                Guidance(text:"Para usar un código de Kiwy puedes omitir estas opciones.")
+                HStack {
+                    Button("Equipos de Tailscale"){model.back();go(.devices)}
+                    Button("Compartir por Tailscale"){go(.sharing)}
+                }
+                Button("Asistencia con servidor…"){pauseForAlternative();model.assistance=true}
+                if quick.stage == .listening {Guidance(text:"Al abrir la asistencia se pausarán las solicitudes por código.")}
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(.top,10)
+        }.card()
     }
     private var connectHeader:some View {
         VStack(alignment:.leading,spacing:15) {
-            PageHeading("Mis equipos","Abre una computadora desde esta Mac. Para usar la red privada, inicia Tailscale en ambos equipos.")
+            PageHeading("Equipos de Tailscale","Usa la misma red privada en ambos equipos.")
             HStack(spacing:12) {
                 RoleIcon(symbol:"link")
                 VStack(alignment:.leading,spacing:4) {
@@ -188,7 +257,7 @@ private struct Home:View {
                         .buttonStyle(.borderedProminent)
                         .disabled(model.address.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.controlSize(.large)
-                if model.invalid {Notice(message:"Usa el enlace HTTPS de Tailscale que termina en .ts.net. Si tienes un código de un solo uso, abre Con servidor.")}
+                if model.invalid {Notice(message:"Usa el enlace HTTPS de Tailscale que termina en .ts.net. Para usar una invitación, ve a Ajustes → Más formas de conectar.")}
             }
         }
     }
@@ -198,21 +267,22 @@ private struct Home:View {
                 Image(nsImage:KiwyStyle.mark).renderingMode(.template).resizable().scaledToFit().foregroundStyle(KiwyStyle.tint).frame(width:43,height:43).accessibilityHidden(true)
                 Text("Kiwy Remote").font(.system(size:18,weight:.bold,design:.rounded))
             }.padding(.vertical,13).padding(.horizontal,6)
-            row("Inicio","house",selected:!model.settings && model.section == .home){go(.home)}
-            row("Por código","number"){model.quick=true}
-            row("Directo por QR","qrcode"){model.direct = .create}
-            row("Mis equipos","desktopcomputer",selected:!model.settings && model.section == .devices){go(.devices)}
-            row("Compartir esta Mac","rectangle.on.rectangle",selected:!model.settings && model.section == .sharing){go(.sharing)}
-            row("Con servidor","person.2.wave.2"){model.assistance=true}
-            Divider().padding(.vertical,11)
-            row("Permisos","hand.raised",selected:!model.settings && model.section == .permissions){go(.permissions)}
-            row("Archivos recibidos","folder"){model.folders=true}
+            row(session ? "Conexión":"Inicio",session ? "rectangle.connected.to.line.below":"house",
+                selected:session || (!model.settings && model.section == .home)){go(.home)}
+            Group {
+                row("Equipos","desktopcomputer",selected:!session && !model.settings && model.section == .contacts){go(.contacts)}
+                row("Archivos","folder",selected:!session && !model.settings && model.section == .files){go(.files)}
+            }.disabled(session).opacity(session ? 0.52:1)
             Spacer(minLength:8)
-            row("Ajustes","gearshape",selected:model.settings){model.settings=true}
+            if let count=model.local.status?.connections,count>0 {
+                row("Tailscale (\(count))","dot.radiowaves.left.and.right"){go(.sharing)}.disabled(session)
+            }
+            row("Ajustes","gearshape",selected:!session && settingsSelected,action:settings)
+                .disabled(session).opacity(session ? 0.52:1)
             Divider().padding(.vertical,10)
-            SidebarStatus(store:model.local).padding(.horizontal,9)
+            SidebarStatus(model:quick).padding(.horizontal,9)
         }
-        .frame(width:196,alignment:.leading)
+        .frame(width:184,alignment:.leading)
         .padding(.horizontal,13).padding(.bottom,22)
         .foregroundStyle(.primary)
         .background(KiwyStyle.sidebar)
@@ -237,72 +307,21 @@ private struct Home:View {
 }
 
 private struct SidebarStatus:View {
-    @ObservedObject var store:Directory
+    @ObservedObject var model:QuickSession
+    private var status:String {
+        switch model.stage {
+        case .idle:return "Código inactivo"
+        case .listening:return "Disponible"
+        case .live:return "En sesión"
+        case .ring:return "Solicitud entrante"
+        default:return "Conectando…"
+        }
+    }
     var body:some View {
-        let online = store.status?.url.flatMap(PrivateAddress.parse) != nil
         VStack(alignment:.leading,spacing:5) {
-            Text(ComputerName.local).font(.headline).lineLimit(1).truncationMode(.middle)
-            Label(store.status==nil ? "Comprobando red…" : (online ? "Tailscale conectado":"Sin red de Tailscale"),systemImage:online ? "checkmark.circle.fill":"network.slash")
-                .font(.callout).foregroundStyle(online ? KiwyStyle.tint:Color.secondary)
-        }
-        .accessibilityElement(children:.combine)
-    }
-}
-
-private struct Overview:View {
-    @ObservedObject var store:Directory
-    let go:(Workspace.Section)->Void
-    let direct:(DirectRole)->Void
-    let quick:()->Void
-    var body:some View {
-        PageHeading("Conecta tus equipos","Comparte la pantalla o envía archivos entre dos equipos.")
-        HStack(alignment:.top,spacing:16) {
-            Image(systemName:"number").font(.system(size:32)).foregroundStyle(KiwyStyle.onDark).accessibilityHidden(true)
-            VStack(alignment:.leading,spacing:10) {
-                Text("Conexión por código").font(.system(size:20,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
-                Text("Usa un número de 12 dígitos con tu servidor de Kiwy. Tú decides qué equipos son de confianza. Sin servidor, elige Directo por QR.")
-                    .fixedSize(horizontal:false,vertical:true).lineSpacing(2)
-                HStack(spacing:12) {
-                    Button("Por código y guardados",action:quick).buttonStyle(.plain).font(.headline)
-                        .padding(.horizontal,16).frame(height:36).foregroundStyle(.black)
-                        .background(KiwyStyle.onDark,in:RoundedRectangle(cornerRadius:10))
-                    Button("Directo por QR"){direct(.create)}.buttonStyle(.plain).font(.headline)
-                        .padding(.horizontal,13).frame(height:36)
-                        .overlay(RoundedRectangle(cornerRadius:10).stroke(.white.opacity(0.6)))
-                }.padding(.top,4)
-            }
-        }.padding(20).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white)
-            .background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:16))
-        SectionCaption("Red privada de Tailscale")
-        HStack(alignment:.top,spacing:14) {
-            action("desktopcomputer","Controlar otro equipo","Abre el escritorio de una Mac o PC y usa tu teclado y mouse.","Mis equipos"){go(.devices)}
-            action("rectangle.on.rectangle","Compartir esta Mac","Autoriza a uno de tus equipos para ver y controlar esta Mac.","Preparar acceso"){go(.sharing)}
-        }
-        if let status=store.status {
-            HStack(spacing:12) {
-                RoleIcon(symbol:"hand.raised")
-                VStack(alignment:.leading,spacing:4) {
-                    Text("Permisos de esta Mac").font(.headline)
-                    Text([status.screenRecording ? "Pantalla permitida":"Pantalla pendiente",status.accessibility ? "Control permitido":"Control pendiente"].joined(separator:"  ·  "))
-                        .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                }
-                Spacer()
-                Button("Revisar"){go(.permissions)}.accessibilityLabel("Revisar permisos de esta Mac")
-            }.card()
-            if status.connections>0 {
-                Button("Ver conexiones activas (\(status.connections))"){go(.sharing)}
-            }
-        }
-    }
-    private func action(_ icon:String,_ title:String,_ description:String,_ action:String,_ perform:@escaping()->Void)->some View {
-        VStack(alignment:.leading,spacing:13) {
-            RoleIcon(symbol:icon)
-            SectionCaption(title)
-            Guidance(text:description).frame(minHeight:52,alignment:.topLeading)
-            Button(action:perform) {
-                HStack {Text(action);Spacer();Image(systemName:"arrow.right")}
-                    .padding(.horizontal,5)
-            }.buttonStyle(KiwyAction())
-        }.card()
+            Text(model.name).font(.headline).lineLimit(1).truncationMode(.middle)
+            Label(status,systemImage:model.stage == .idle ? "circle":"circle.fill")
+                .font(.callout).foregroundStyle(model.stage == .idle ? Color.secondary:KiwyStyle.tint)
+        }.accessibilityElement(children:.combine)
     }
 }

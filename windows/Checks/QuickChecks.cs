@@ -45,6 +45,7 @@ internal static class QuickChecks
         Check(Decide()==IncomingDecision.Ask);
         entries[0]=entries[0].Authorize(service,local,localTag);
         Check(Decide()==IncomingDecision.Accept);
+        Check(RecentDevices.List(entries,true,"",true,true).Single()==entries[0]);
         var saved=RecentDevices.Record(entries,false,service,remote with{Name="New name"},12);
         Check(Decide()==IncomingDecision.Accept);
         Check(RecentDevices.Decide(entries,service,remote,local,localTag,false)==IncomingDecision.Ask);
@@ -73,6 +74,16 @@ internal static class QuickChecks
         Check(Match(contacts,"https://two.example",peer with{Tag=Tag(new string('9',64))}));
         for(int i=0;i<70;i++)RecentDevices.Record(contacts,false,"",null,i);
         Check(contacts.Count==RecentDevices.Capacity && contacts.Contains(second) && contacts[0].Number=="");
+        var recent=RecentDevices.List(contacts,false,"not a match",true,true).ToArray();
+        Check(recent.Length==5 && recent[0].LastSeen==69 && recent[4].LastSeen==65 && recent.All(d=>!d.Reconnectable));
+        Check(RecentDevices.List(contacts,true,"",true,false).Single()==second);
+        Check(!RecentDevices.List(contacts,true,"",false,true).Any());
+        Check(RecentDevices.List(contacts,true," samPLE ",false,false).Single()==second);
+        Check(RecentDevices.List(contacts,true,"local",false,false).Single()==second);
+        Check(RecentDevices.List(contacts,true,RecentDevice.Grouped(peer.Number),false,false).Single()==second);
+        Check(RecentDevices.List(contacts,true,"",false,false).First()==second);
+        Check(!RecentDevices.List(contacts,true,"-",false,false).Any());
+        Console.WriteLine("Home recent records, QR redial exclusion, directory search, saved and auto-accept filters passed");
         Console.WriteLine("Quick numbers, origin isolation, tag mismatch, favorites and capped anonymous history passed");
     }
     public static async Task Loopback(int port,string certificate){

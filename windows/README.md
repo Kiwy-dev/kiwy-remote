@@ -61,3 +61,13 @@ Para comprobar la vinculación nativa desde la raíz con .NET 10 y Node.js 22+, 
 En una PC Windows con Narrador y escala de 200 %, recorre las dos pestañas solo con teclado. En **Compartir esta PC**, autoriza un Android de prueba y comprueba que el QR anuncia el control por Tailscale. Verifica la conexión desde ese teléfono y confirma que otro dispositivo sin autorización no entra. En **Sin VPN**, compara el código con el otro equipo, confirma en ambos y comprueba la selección de fuente. Prueba una ventana en solo vista, luego un único monitor con control autorizado, retirada del permiso y salida por teclado. Verifica que la invitación vencida o cerrada no funciona y que un cambio de monitor retira el control.
 
 La prueba opcional `node windows/Checks/assistance.cjs` usa Playwright y Chromium ya instalados. Admite `PLAYWRIGHT_PATH` y `CHROMIUM_PATH` si están fuera de las rutas normales. Con dos páginas locales aisladas y una animación sintética prueba la transmisión WebRTC, clic, teclado, F8 y revocación sin capturar la pantalla física. El selector de Windows y la aplicación de entradas al escritorio requieren una prueba aparte en Windows real.
+
+### Vista previa independiente de asistencia
+
+Desde la raíz puedes compilar únicamente la interfaz de asistencia temporal de WPF.
+
+```sh
+dotnet publish windows/KiwyRemote -c Release -r win-x64 --self-contained true -p:KiwyAssistanceOnly=true -p:RestoreLockedMode=true -o dist/kiwy-assistance
+```
+
+Esta compilación no inicia KiwyHost ni lee los ajustes de Tailscale. Requiere Windows x64 con WebView2 Runtime y un servidor de vinculación HTTPS de confianza. Extrae el paquete completo antes de ejecutar KiwyRemote.exe. No incluye instalador, firma comercial, RDP ni el anfitrión de red privada.

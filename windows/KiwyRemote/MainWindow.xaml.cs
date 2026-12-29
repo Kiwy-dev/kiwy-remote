@@ -25,7 +25,9 @@ public partial class MainWindow : Window
     bool refreshing,closing,ready;
     readonly bool startup=Environment.GetCommandLineArgs().Contains("--startup");
     bool resumePending;
+    #if !KIWY_ASSISTANCE_ONLY
     int attempts;
+    #endif
     Recovery? recovery;
     long nextStartupTick;
     bool Pending => resumePending || recovery != null;
@@ -46,6 +48,13 @@ public partial class MainWindow : Window
         EnableAnnouncements(InboxStatus);
         EnableAnnouncements(Status);
         EnableAnnouncements(Sharing);
+#if KIWY_ASSISTANCE_ONLY
+        // Standalone WPF preview, independent of the Win32 host and tailnet settings.
+        Title="Kiwy Remote · Asistencia temporal";
+        PairTab.IsSelected=true;
+        foreach(TabItem tab in Sections.Items)if(tab!=PairTab)tab.Visibility=Visibility.Collapsed;
+        Sharing.Text="Prueba de asistencia · Requiere un servidor HTTPS de vinculación de confianza.";
+#else
         ReadSettings();
         if(startup && Startup.IsChecked==true){
             WindowState=WindowState.Minimized;
@@ -87,13 +96,16 @@ public partial class MainWindow : Window
             UpdateFavorites();
             Refresh(this,e);
         };
+#endif
         bool cleanupComplete=false;
         Closing+=async (_,e)=>{
             if(cleanupComplete)return;
             e.Cancel=true;
             if(closing)return;
             closing=true;
+#if !KIWY_ASSISTANCE_ONLY
             timer.Stop();CancelRetries();StopSharing();
+#endif
             IsEnabled=false;
             await Pairing.CloseRoomAsync();
             cleanupComplete=true;

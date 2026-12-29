@@ -7,6 +7,15 @@ struct DirectView:View {
     let permission:(String)->Void
     @Environment(\.dismiss) private var dismiss
     private final class Options:ObservableObject {
+        private var cachedCode=""
+        private var cachedImage:NSImage?
+        func qr(_ code:String)->NSImage? {
+            if code != cachedCode {
+                cachedCode=code
+                cachedImage=code.isEmpty ? nil:DirectQR.image(code)
+            }
+            return cachedImage
+        }
         @Published var reading=false
         @Published var showShare=false
     }
@@ -100,8 +109,11 @@ struct DirectView:View {
         }.frame(width:706,height:model.phase == .entry ? 415 : (model.screen == .watching ? 590:505))
         .background(KiwyStyle.surface).tint(KiwyStyle.tint)
         .interactiveDismissDisabled(model.phase != .entry)
-        .onDisappear {model.stop()}
-        .onChange(of:model.phase){step in if step == .entry {options.showShare=false}}
+        .onDisappear {_ = options.qr("");model.stop()}
+        .onChange(of:model.phase){step in
+            if step != .exchange {_ = options.qr("")}
+            if step == .entry {options.showShare=false}
+        }
         .onChange(of:model.notice){message in
             if !message.isEmpty {
                 NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,
@@ -158,7 +170,7 @@ struct DirectView:View {
         }
     }
     private var exchange:some View {
-        let image=DirectQR.image(model.code)
+        let image=options.qr(model.code)
         return HStack(alignment:.top,spacing:20) {
             if let image {
                 VStack(spacing:14) {

@@ -14,15 +14,7 @@ struct QuickView:View {
     let contacts,qr,settings:()->Void
 
     private var displayed:String? {
-        if !model.number.isEmpty {return model.number}
-        let defaults=UserDefaults.standard
-        if defaults.string(forKey:"KiwyQuickOrigin")==model.origin,
-           let value=defaults.string(forKey:"KiwyQuickLastNumber") {return DirectContact.number(value)}
-        // A previous verified session can supply the public number on upgrade.
-        // Reading the list never touches the keychain or registers a listener.
-        return history.entries.compactMap(\.binding).first(where:{
-            $0.origin==model.origin && QuickIdentity.number($0.localTag)==$0.localNumber
-        })?.localNumber
+        model.number.isEmpty ? model.previewNumber:model.number
     }
     private func copyID(){
         guard model.stage == .listening else{return}
@@ -58,7 +50,7 @@ struct QuickView:View {
                     }
                 }
                 Spacer()
-                Button("Desconectar",role:.destructive){model.stop()}.controlSize(.large)
+                Button("Desconectar",role:.destructive){model.endSession()}.controlSize(.large)
             }
             QuickReady(model:model,direct:model.direct,files:model.direct.files,permission:permission,
                        showShare:$options.showShare,history:history,recordID:model.recordID)
@@ -79,17 +71,19 @@ struct QuickView:View {
                         .textSelection(.enabled).lineLimit(1).minimumScaleFactor(0.8)
                         .accessibilityLabel(value.map(String.init).joined(separator:" "))
                 }
-                Text(model.stage == .listening ? "Dáselo a quien quieras invitar. Tu pantalla sigue privada." : "Actívalo para recibir solicitudes.")
+                Text(model.stage == .listening
+                     ? (model.background ? "Disponible también en segundo plano. Tu pantalla sigue privada." : "Dáselo a quien quieras invitar. Tu pantalla sigue privada.")
+                     : (model.background ? "Solicitudes en pausa. Reintenta para volver a recibirlas." : "Actívalo para recibir solicitudes."))
                     .font(.callout).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal:false,vertical:true)
             }
             Spacer(minLength:4)
             if model.stage == .listening {
                 Button(action:copyID){Label(options.copied ? "Copiado":"Copiar",systemImage:options.copied ? "checkmark":"doc.on.doc")}
                     .buttonStyle(CodeButton()).accessibilityLabel("Copiar código de esta Mac")
-                Button {model.stop()} label:{Image(systemName:"pause.circle").font(.title2).frame(width:32,height:36)}
+                Button {model.setBackground(false)} label:{Image(systemName:"pause.circle").font(.title2).frame(width:32,height:36)}
                     .buttonStyle(.plain).help("Dejar de recibir solicitudes").accessibilityLabel("Desactivar código")
             } else {
-                Button("Activar código"){model.enable()}.buttonStyle(CodeButton())
+                Button(model.background ? "Reintentar":"Activar código"){model.enable()}.buttonStyle(CodeButton())
             }
         }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
             .foregroundStyle(.white).background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:15))
@@ -142,8 +136,9 @@ struct QuickView:View {
             }.card()
         }
         if model.stage != .ring {
-            waiting(model.automatic ? "Aceptada automáticamente. Preparando la conexión…":
-                     model.stage == .calling ? "Esperando que acepten…":"Preparando la conexión cifrada…")
+            let step = model.stage == .calling ? "Esperando que acepten…" :
+                (model.stage == .accepting ? "Confirmando la solicitud…" : model.progress)
+            waiting((model.automatic ? "Aceptada automáticamente. " : "") + step)
         }
     }
 }
@@ -348,7 +343,7 @@ struct QuickPreferences:View {
     private func forget(){
         let prompt=NSAlert()
         prompt.messageText="¿Olvidar el código de esta Mac?"
-        prompt.informativeText="Se borrará la identidad de "+model.origin+" del llavero y se revocará la confianza asociada. Tendrás que compartir el nuevo código."
+        prompt.informativeText="Se borrará la identidad local de "+model.origin+" de esta Mac y se revocará la confianza asociada. Tendrás que compartir el nuevo código."
         prompt.addButton(withTitle:"Cancelar");prompt.addButton(withTitle:"Olvidar código")
         if prompt.runModal() == .alertSecondButtonReturn && model.forgetNumber() {
             UserDefaults.standard.removeObject(forKey:"KiwyQuickLastNumber")
@@ -366,12 +361,16 @@ struct QuickPreferences:View {
                 TextField("Mi Mac",text:$options.name).textFieldStyle(.roundedBorder).disabled(model.stage != .idle)
                     .accessibilityLabel("Nombre que ven los otros equipos")
             }
+            Toggle("Recibir solicitudes en segundo plano",isOn:Binding(get:{model.background},set:{model.setBackground($0)}))
+                .disabled(changed || (model.stage != .idle && model.stage != .listening))
+                .toggleStyle(.switch)
+            Guidance(text:"Al abrir Kiwy y al terminar una sesión, se envían tu nombre, código e IP al servidor elegido. Puedes minimizar u ocultar la ventana. Cerrarla pausa las solicitudes. Tu pantalla sigue privada.")
             if model.stage == .listening {
-                Button("Desactivar código para editar"){model.stop()}
+                Button("Desactivar código para editar"){model.setBackground(false)}
             }
             DisclosureGroup("Servidor y privacidad",isExpanded:$options.expanded) {
                 VStack(alignment:.leading,spacing:9){
-                    Guidance(text:"Kiwy guarda la identidad de este servidor en el llavero. El servidor recibe tu nombre, código y datos de conexión. Cloudflare usa tu IP para encontrar una ruta directa.")
+                    Guidance(text:"Kiwy guarda tu identidad cifrada en esta Mac, sin usar el Llavero. El servidor recibe tu nombre, código y datos de conexión. Cloudflare usa tu IP para encontrar una ruta directa.")
                     TextField("Servidor HTTPS de confianza",text:$options.origin).textFieldStyle(.roundedBorder)
                         .accessibilityLabel("Servidor HTTPS de confianza").disabled(model.stage != .idle)
                     HStack {
@@ -389,11 +388,15 @@ struct QuickPreferences:View {
                     guard let url=QuickIdentity.origin(options.origin) else{return}
                     let defaults=UserDefaults.standard
                     if url != model.origin {defaults.removeObject(forKey:"KiwyQuickLastNumber")}
-                    model.name=clean;model.origin=url
+                    if url != model.origin {model.setBackground(false)}
+                    model.notice="";model.name=clean;model.origin=url;model.prepareNumber()
                     defaults.set(url,forKey:"KiwyQuickOrigin");defaults.set(clean,forKey:"KiwyQuickName")
-                    options.name=clean;options.origin=url;model.notice="";options.saved=true
+                    options.name=clean;options.origin=url;options.saved=model.previewNumber != nil
                 }.disabled(!valid || model.stage != .idle)
             } else if options.saved {Text("Cambios guardados").foregroundStyle(KiwyStyle.tint)}
+            if model.background && model.stage == .idle {
+                Button("Reintentar conexión"){model.enable()}
+            }
             if !model.notice.isEmpty {Notice(message:model.notice)}
         }.card().onAppear{
             options.origin=model.origin;options.name=model.name;options.expanded=options.origin != QuickIdentity.defaultOrigin

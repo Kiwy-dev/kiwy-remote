@@ -3,6 +3,18 @@ import WebRTC
 
 @main enum PairMediaChecks {
     @MainActor static func main() async throws {
+        let local="a=candidate:1 1 udp 1 192.0.2.1 61245 typ host\r\n"
+        let mapped="a=candidate:2 1 UDP 1 198.51.100.1 61246 typ srflx raddr 192.0.2.1 rport 61245\r\n"
+        let relay="a=candidate:3 1 udp 1 192.0.2.3 61247 typ relay\r\n"
+        precondition(!KiwyICE.usableSnapshot(mapped,elapsed:.milliseconds(499)))
+        precondition(KiwyICE.usableSnapshot(local+mapped,elapsed:.milliseconds(500)))
+        precondition(!KiwyICE.usableSnapshot(local,elapsed:.seconds(4)))
+        precondition(KiwyICE.usableSnapshot(local,elapsed:.seconds(5)))
+        for invalid in ["",local+relay,mapped+relay,local.replacingOccurrences(of:"udp",with:"tcp"),
+                        local.replacingOccurrences(of:"61245",with:"0"),"a=candidate:1"] {
+            precondition(!KiwyICE.usableSnapshot(invalid,elapsed:.seconds(12)))
+        }
+        print("PASS · ICE con STUN parcial, solo red local y descarte de rutas inválidas")
         let area=CGRect(x:0,y:34,width:640,height:320)
         let phone=PairRemoteSurface.fit(CGSize(width:1080,height:2160),inside:area)
         precondition(phone==CGRect(x:240,y:34,width:160,height:320))

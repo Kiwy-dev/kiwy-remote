@@ -1,5 +1,6 @@
 // Two in-process, no-STUN peers. Synthetic media and local temporary files only.
 import AppKit
+import CryptoKit
 import WebRTC
 
 @main enum DirectChecks {
@@ -9,6 +10,51 @@ import WebRTC
             try await Task.sleep(nanoseconds:50_000_000)
         }
         preconditionFailure("Timeout: "+description)
+    }
+    @MainActor private static func deviceCredentialChecks(_ folder:URL)throws {
+        guard SecureEnclave.isAvailable else {
+            print("SKIP · el equipo de pruebas no tiene Secure Enclave")
+            return
+        }
+        let origin="https://one.example",other="https://two.example"
+        let root=folder.appendingPathComponent("Quick",isDirectory:true)
+        let store=QuickDeviceCredential(folder:root)
+        let secret=try store.loadOrCreate(origin:origin)
+        let reopened=QuickDeviceCredential(folder:root)
+        let same=try reopened.loadOrCreate(origin:origin)
+        let otherSecret=try store.loadOrCreate(origin:other)
+        precondition(DirectFile.validSHA(secret) && same==secret && secret != otherSecret)
+        let file=root.appendingPathComponent(DirectCode.sha(Data(origin.utf8))+".sealed")
+        let second=root.appendingPathComponent(DirectCode.sha(Data(other.utf8))+".sealed")
+        let fm=FileManager.default
+        let mode=try fm.attributesOfItem(atPath:file.path)[.posixPermissions] as? NSNumber
+        let parentMode=try fm.attributesOfItem(atPath:root.path)[.posixPermissions] as? NSNumber
+        precondition(mode?.intValue==0o600 && parentMode?.intValue==0o700)
+        let data=try Data(contentsOf:file)
+        precondition(data.range(of:Data(secret.utf8))==nil)
+        let prefsName="test.kiwy.quick."+UUID().uuidString
+        let defaults=UserDefaults(suiteName:prefsName)!
+        defer{defaults.removePersistentDomain(forName:prefsName)}
+        let view=QuickSession(history:DirectHistory(url:nil),credential:store,preferences:defaults)
+        view.origin=origin;view.prepareNumber()
+        precondition(view.stage == .idle && view.previewNumber==QuickIdentity.number(QuickIdentity.tag(secret)) && !view.background)
+        defaults.set(QuickIdentity.tag(secret),forKey:"KiwyQuickBackgroundIdentity")
+        view.prepareNumber();precondition(view.background)
+        view.origin=other;view.prepareNumber()
+        precondition(view.stage == .idle && !view.background)
+        view.origin=origin;view.prepareNumber()
+        try Data(contentsOf:second).write(to:file)
+        precondition((try? store.loadOrCreate(origin:origin))==nil)
+        try Data([0,1,2]).write(to:file)
+        precondition((try? store.loadOrCreate(origin:origin))==nil)
+        precondition(view.forgetNumber() && view.previewNumber==nil && !view.background)
+        try fm.createSymbolicLink(at:file,withDestinationURL:second)
+        precondition((try? store.loadOrCreate(origin:origin))==nil)
+        try store.forget(origin:origin)
+        let rotated=try store.loadOrCreate(origin:origin)
+        let unchanged=try store.loadOrCreate(origin:other)
+        precondition(rotated != secret && unchanged==otherSecret)
+        print("PASS · identidad local cifrada, reapertura, acceso privado, aislamiento, corrupción y rotación")
     }
     @MainActor private static func trustChecks(_ folder:URL)throws {
         let store=folder.appendingPathComponent("trust.json")
@@ -68,6 +114,7 @@ import WebRTC
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         defer{try? FileManager.default.removeItem(at:folder)}
+        try deviceCredentialChecks(folder)
         try trustChecks(folder)
         let bytes=Data((0..<932119).map{UInt8(truncatingIfNeeded:$0)})
         let source=folder.appendingPathComponent("original.bin")

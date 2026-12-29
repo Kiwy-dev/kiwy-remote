@@ -400,7 +400,7 @@ internal partial class DirectWindow : Window
     }
     void OpenScreen(){
         try{
-            var window=screen=new AssistanceWindow(host,room!,Signal,lifetime.Token,localIPv4){Owner=this,HistoryId=history?.Favorite==true?history.Id:null};
+            var window=screen=new AssistanceWindow(host,room!,Signal,lifetime.Token,localIPv4,direct:true){Owner=this,HistoryId=history?.Favorite==true?history.Id:null};
             window.Closed+=(_,_)=>{if(!ended)Finish(window.Result+" Se cerró el enlace directo.");};
             View.Visibility=Decline.Visibility=Share.Visibility=Visibility.Collapsed;
             ScreenHelp.Text="Al terminar la asistencia se cierra el enlace directo y cualquier transferencia en curso.";

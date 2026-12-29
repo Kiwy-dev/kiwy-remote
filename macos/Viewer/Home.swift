@@ -8,7 +8,7 @@ private final class Workspace: ObservableObject {
     @Published var settings = false
     @Published var assistance = false
     @Published var direct:DirectRole?
-    let quick=QuickSession(history:.shared)
+    let quick=QuickSession(history:.shared,preferences:.standard)
     init() {
         let defaults=UserDefaults.standard
         quick.origin=defaults.string(forKey:"KiwyQuickOrigin") ?? QuickIdentity.defaultOrigin
@@ -51,6 +51,13 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
     public init(permission: @escaping (String) -> Void, unlock: @escaping (Bool) throws -> Void) {
         super.init()
         window.title = "Kiwy Remote"
+        model.quick.event={ [weak self] event in
+            guard let self,event=="ring" || event=="automatic" else{return}
+            if NSApp.isHidden {NSApp.unhideWithoutActivation()}
+            if self.window.isMiniaturized {self.window.deminiaturize(nil)}
+            self.window.orderFront(nil)
+            if !NSApp.isActive {NSApp.requestUserAttention(.informationalRequest)}
+        }
         window.isReleasedWhenClosed = false
         window.delegate = self
         window.contentViewController = NSHostingController(rootView: Home(model:model, quick:model.quick, permission:permission, unlock:unlock))
@@ -64,6 +71,8 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         if let sharing { model.section = sharing ? .sharing : .home }
         if let destination { model.open(destination.absoluteString) }
         if polling == nil {
+            model.quick.prepareNumber()
+            if model.quick.background {model.quick.enable()}
             polling = Task { [local = model.local] in await local.poll() }
         }
         NSApp.setActivationPolicy(.regular)
@@ -100,7 +109,7 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         model.quick.stop()
     }
     public func windowDidMiniaturize(_ notification: Notification) {
-        if model.quick.stage != .live && model.quick.stage != .idle {
+        if !model.quick.background && model.quick.stage != .live && model.quick.stage != .idle {
             model.quick.stop("Se pausaron las solicitudes al minimizar la ventana.")
         }
     }
@@ -167,7 +176,7 @@ private struct Home:View {
             Task {await model.local.refreshStatus()}
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)){_ in
-            if quick.stage != .live && quick.stage != .idle {quick.stop("Se pausaron las solicitudes al ocultar Kiwy.")}
+            if !quick.background && quick.stage != .live && quick.stage != .idle {quick.stop("Se pausaron las solicitudes al ocultar Kiwy.")}
         }
         .onChange(of:quick.stage){ stage in
             if session {
@@ -177,7 +186,7 @@ private struct Home:View {
                 let defaults=UserDefaults.standard
                 defaults.set(quick.name,forKey:"KiwyQuickName")
                 defaults.set(quick.activeOrigin,forKey:"KiwyQuickOrigin")
-                defaults.set(quick.number,forKey:"KiwyQuickLastNumber")
+                defaults.removeObject(forKey:"KiwyQuickLastNumber")
             }
             if let peer=quick.peer,stage == .ring || (stage == .live && quick.automatic) {
                 let name=quick.history.contact(quick.activeOrigin,peer.id)?.name ?? peer.name
@@ -310,7 +319,7 @@ private struct SidebarStatus:View {
     @ObservedObject var model:QuickSession
     private var status:String {
         switch model.stage {
-        case .idle:return "Código inactivo"
+        case .idle:return model.background ? "Solicitudes en pausa":"Código inactivo"
         case .listening:return "Disponible"
         case .live:return "En sesión"
         case .ring:return "Solicitud entrante"

@@ -1,5 +1,7 @@
 import Foundation
 import Security
+import CryptoKit
+import LocalAuthentication
 
 enum QuickIdentity {
     // Suggested URL only. Opening this pane never activates the network.
@@ -37,35 +39,107 @@ struct QuickPeer:Codable,Equatable {
     }
 }
 
-/// Local-only, service-specific Keychain item. Never persisted by test peers.
+/// The coordinator credential is independent of the app's signing identity.
+/// No keychain lookup, migration or password fallback, even for older installs.
 protocol QuickCredential {
     func loadOrCreate(origin:String)throws->String
     func forget(origin:String)throws
 }
-struct QuickKeychain:QuickCredential {
-    private func query(_ origin:String)->[String:Any] {
-        [kSecClass as String:kSecClassGenericPassword,
-         kSecAttrService as String:"dev.kiwy.remote.quick.v2",
-         kSecAttrAccount as String:origin,
-         kSecAttrSynchronizable as String:false]
+
+struct QuickDeviceCredential:QuickCredential {
+    enum Issue:Error {case unavailable,invalid,storage}
+    private struct Envelope:Codable {
+        let version:Int
+        let deviceKey:Data
+        let ephemeralPublicKey:Data
+        let sealed:Data
     }
-    func loadOrCreate(origin:String)throws->String {
-        var request=query(origin)
-        request[kSecReturnData as String]=true
-        request[kSecMatchLimit as String]=kSecMatchLimitOne
-        var result:CFTypeRef?
-        let status=SecItemCopyMatching(request as CFDictionary,&result)
-        if status==errSecSuccess,let bytes=result as? Data,let secret=String(data:bytes,encoding:.utf8),DirectFile.validSHA(secret){return secret}
-        guard status==errSecItemNotFound else{throw CocoaError(.fileReadNoPermission)}
-        var item=query(origin)
-        let secret=try QuickIdentity.generate()
-        item[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-        item[kSecValueData as String]=Data(secret.utf8)
-        guard SecItemAdd(item as CFDictionary,nil)==errSecSuccess else{throw CocoaError(.fileWriteNoPermission)}
+    private let folder:URL?
+    init(folder:URL?=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?
+        .appendingPathComponent("Kiwy Remote/Quick",isDirectory:true)) {self.folder=folder}
+
+    private func context()->LAContext {
+        let context=LAContext()
+        context.interactionNotAllowed=true
+        return context
+    }
+    private func derive(_ shared:SharedSecret,_ origin:String)->SymmetricKey {
+        shared.hkdfDerivedSymmetricKey(using:SHA256.self,salt:Data("dev.kiwy.remote.Quick.v1".utf8),
+                                        sharedInfo:Data(origin.utf8),outputByteCount:32)
+    }
+    private func seal(_ origin:String)throws->Data {
+        guard SecureEnclave.isAvailable,
+              let access=SecAccessControlCreateWithFlags(nil,kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
+                                                       .privateKeyUsage,nil) else {throw Issue.unavailable}
+        let device=try SecureEnclave.P256.KeyAgreement.PrivateKey(accessControl:access,authenticationContext:context())
+        let ephemeral=P256.KeyAgreement.PrivateKey()
+        let shared=try ephemeral.sharedSecretFromKeyAgreement(with:device.publicKey)
+        let plain=Data(try QuickIdentity.generate().utf8)
+        let box=try AES.GCM.seal(plain,using:derive(shared,origin),authenticating:Data(origin.utf8))
+        guard let sealed=box.combined else{throw Issue.invalid}
+        // dataRepresentation is an opaque device-bound key blob, not a raw private key.
+        let envelope=Envelope(version:1,deviceKey:device.dataRepresentation,
+                              ephemeralPublicKey:ephemeral.publicKey.x963Representation,sealed:sealed)
+        return try PropertyListEncoder().encode(envelope)
+    }
+    private func unseal(_ data:Data,origin:String)throws->String {
+        let envelope=try PropertyListDecoder().decode(Envelope.self,from:data)
+        guard envelope.version==1 else{throw Issue.invalid}
+        let key=try SecureEnclave.P256.KeyAgreement.PrivateKey(dataRepresentation:envelope.deviceKey,
+                                                               authenticationContext:context())
+        let peer=try P256.KeyAgreement.PublicKey(x963Representation:envelope.ephemeralPublicKey)
+        let shared=try key.sharedSecretFromKeyAgreement(with:peer)
+        let plain=try AES.GCM.open(AES.GCM.SealedBox(combined:envelope.sealed),using:derive(shared,origin),
+                                   authenticating:Data(origin.utf8))
+        guard let secret=String(data:plain,encoding:.utf8),DirectFile.validSHA(secret) else{throw Issue.invalid}
         return secret
     }
+
+    private func withStorage<T>(_ origin:String,_ action:(Int32,String)throws->T)throws->T {
+        guard let folder,QuickIdentity.origin(origin)==origin else{throw Issue.invalid}
+        let fm=FileManager.default
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        let dir=open(folder.path,O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC)
+        guard dir>=0 else{throw Issue.storage}
+        defer{close(dir)}
+        var info=stat()
+        guard fstat(dir,&info)==0,info.st_uid==geteuid(),info.st_mode & 0o077 == 0 else{throw Issue.storage}
+        return try action(dir,DirectCode.sha(Data(origin.utf8))+".sealed")
+    }
+    private func read(_ dir:Int32,_ name:String)throws->Data? {
+        let fd=openat(dir,name,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
+        if fd<0 && errno==ENOENT {return nil}
+        guard fd>=0 else{throw Issue.storage}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer{try? file.close()}
+        var info=stat()
+        guard fstat(fd,&info)==0,info.st_mode & S_IFMT == S_IFREG,info.st_uid==geteuid(),
+              info.st_nlink==1,info.st_mode & 0o077 == 0,(1...8192).contains(info.st_size),
+              let data=try file.read(upToCount:8193),data.count==info.st_size else{throw Issue.invalid}
+        return data
+    }
+    func loadOrCreate(origin:String)throws->String {
+        try withStorage(origin){ dir,name in
+            if let data=try read(dir,name) {return try unseal(data,origin:origin)}
+            let data=try seal(origin)
+            let secret=try unseal(data,origin:origin)
+            let temp="."+UUID().uuidString
+            let fd=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600)
+            guard fd>=0 else{throw Issue.storage}
+            defer{unlinkat(dir,temp,0)}
+            let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+            try file.write(contentsOf:data)
+            try file.synchronize()
+            try file.close()
+            // A concurrent launch must reuse the winning credential, never replace it.
+            if renameatx_np(dir,temp,dir,name,UInt32(RENAME_EXCL))==0 {return secret}
+            guard errno==EEXIST,let existing=try read(dir,name) else{throw Issue.storage}
+            return try unseal(existing,origin:origin)
+        }
+    }
     func forget(origin:String)throws {
-        let status=SecItemDelete(query(origin) as CFDictionary)
-        guard status==errSecSuccess || status==errSecItemNotFound else{throw CocoaError(.fileWriteNoPermission)}
+        try withStorage(origin){dir,name in
+            guard unlinkat(dir,name,0)==0 || errno==ENOENT else{throw Issue.storage}
+        }
     }
 }

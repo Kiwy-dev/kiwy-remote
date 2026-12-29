@@ -2,12 +2,12 @@
 [Setup]
 AppId=KiwyRemote.Windows
 AppName={#AppName}
-AppVersion=0.8.2
-AppVerName={#AppName} 0.8.2 (preview)
+AppVersion=0.8.3
+AppVerName={#AppName} 0.8.3 (preview)
 AppPublisher=Kiwy-dev
 AppPublisherURL=https://github.com/Kiwy-dev/kiwy-remote
 AppSupportURL=https://github.com/Kiwy-dev/kiwy-remote/issues
-VersionInfoVersion=0.8.2.0
+VersionInfoVersion=0.8.3.0
 DefaultDirName={localappdata}\Programs\Kiwy Remote
 DisableDirPage=yes
 DisableProgramGroupPage=yes

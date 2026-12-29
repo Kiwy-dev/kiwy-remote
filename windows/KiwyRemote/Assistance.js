@@ -5,6 +5,8 @@ const message=document.getElementById('message');
 const bridge=window.chrome.webview;
 const notify=(type,fields={})=>bridge.postMessage({type,...fields});
 let localIPv4;
+const lifetime=new AbortController();
+let direct=false;
 let pc, channel, capture, host, authorized=false, controlCapable=false;
 let remoteSet=false, stopped=false, firstFrame=false, seq=0, initializing=false;
 const label='kiwy-input-v1';
@@ -18,7 +20,7 @@ function revoke(){
 }
 function end(){
   if(stopped)return;
-  stopped=true;
+  stopped=true;lifetime.abort();
   try{revoke();}catch{}
   capture?.getTracks().forEach(t=>t.stop());
   pc?.close();stage.srcObject=null;
@@ -51,15 +53,10 @@ function bind(dc){
   };
 }
 async function local(description){
+  if(stopped)return;
   await pc.setLocalDescription(description);
-  if(pc.iceGatheringState!=='complete')await new Promise(resolve=>{
-    let timer;
-    function finish(){clearTimeout(timer);pc.removeEventListener('icegatheringstatechange',ready);resolve();}
-    function ready(){if(pc.iceGatheringState==='complete')finish();}
-    pc.addEventListener('icegatheringstatechange',ready);
-    timer=setTimeout(finish,9000);ready();
-  });
-  if(!stopped)notify('signal',{sdp:kiwyLocalDescription(pc.localDescription.sdp,localIPv4)});
+  const sdp=await kiwyGatherLocal(pc,lifetime.signal,direct,9000);
+  if(!stopped)notify('signal',{sdp:kiwyLocalDescription(sdp,localIPv4)});
 }
 choose.onclick=async e=>{
   if(!host || !e.isTrusted || initializing || stopped)return;
@@ -93,6 +90,7 @@ bridge.addEventListener('message',async e=>{
     if(data.type==='init' && !pc){
       host=data.host;
       localIPv4=data.localIPv4;
+      direct=data.direct===true && data.ice.every(s=>s.urls==='stun:stun.cloudflare.com:3478');
       controlCapable=data.control;
       pc=new RTCPeerConnection({iceServers:data.ice,bundlePolicy:'max-bundle'});
       pc.onconnectionstatechange=()=>{

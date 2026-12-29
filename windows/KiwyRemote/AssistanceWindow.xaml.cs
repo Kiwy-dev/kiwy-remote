@@ -8,6 +8,7 @@ internal partial class AssistanceWindow : Window
 {
     const string Origin=LocalRtc.Screen;
     readonly bool host;
+    readonly bool direct;
     readonly string? localIPv4;
     readonly PairingClient.Room room;
     readonly Func<bool,string,CancellationToken,Task> signal;
@@ -31,7 +32,8 @@ internal partial class AssistanceWindow : Window
         :this(host,room,client.Signal,cancellation){}
 
     public AssistanceWindow(bool host,PairingClient.Room room,Func<bool,string,CancellationToken,Task> signal,
-        CancellationToken cancellation,string? localIPv4=null){
+        CancellationToken cancellation,string? localIPv4=null,bool direct=false){
+        this.direct=direct;
         this.localIPv4=localIPv4;
         InitializeComponent();
         this.host=host;this.room=room;this.signal=signal;this.cancellation=cancellation;
@@ -114,8 +116,8 @@ internal partial class AssistanceWindow : Window
             switch(msg.GetProperty("type").GetString()){
                 case "loaded" when !initialized:
                     initialized=true;
-                    if(localIPv4==null)Post(new{type="init",host,control=room.Control,ice=room.Servers});
-                    else Post(new{type="init",host,control=room.Control,ice=room.Servers,localIPv4});
+                    if(localIPv4==null)Post(new{type="init",host,control=room.Control,ice=room.Servers,direct});
+                    else Post(new{type="init",host,control=room.Control,ice=room.Servers,direct,localIPv4});
                     Deliver();break;
                 case "selected" when host && initialized && !selected:
                     selected=true;

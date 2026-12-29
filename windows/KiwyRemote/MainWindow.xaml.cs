@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Quick.Attach(this);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Sections.SelectionChanged+=(_,args)=>{
@@ -50,7 +51,8 @@ public partial class MainWindow : Window
         };
         ShowSection();
         Pairing.RoomVisibilityChanged+=open=>PairTab.Tag=open?"InUse":"Advanced";
-        StateChanged+=(_,_)=>{if(WindowState==WindowState.Minimized)Quick.Stop();};
+        StateChanged+=(_,_)=>{if(WindowState==WindowState.Minimized && !Quick.BackgroundActive)Quick.Stop();};
+        if(!startup)Loaded+=(_,_)=>Quick.ResumeBackground();
         EnableAnnouncements(InboxStatus);
         EnableAnnouncements(Status);
         EnableAnnouncements(Sharing);
@@ -142,8 +144,26 @@ public partial class MainWindow : Window
                 target.Content=Quick;
             }
             Quick.ShowDirectory(DevicesTab.IsSelected);
-        }else if(Quick.InUse)Quick.Stop();
+        }else if(Quick.InUse && !(Quick.BackgroundActive && (FilesTab.IsSelected || SettingsTab.IsSelected)))Quick.Stop();
         if(SettingsTab.IsSelected)SettingsScroll.ScrollToTop();
+    }
+    internal void PresentIncoming(string message){
+        if(closing)return;
+        if(!QuickTab.IsSelected && !DevicesTab.IsSelected)QuickTab.IsSelected=true;
+        if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+        if(Activate())return;
+        // Windows may decline to focus an app in the background. Keep a visible
+        // notice with no actions; approval remains in the normal Kiwy window.
+        var area=SystemParameters.WorkArea;
+        var notice=new Window{
+            Owner=this,ShowActivated=false,ShowInTaskbar=false,Topmost=true,WindowStyle=WindowStyle.None,
+            ResizeMode=ResizeMode.NoResize,Width=320,Height=112,Left=area.Right-340,Top=area.Bottom-132,
+            Background=Background,Foreground=Foreground,
+            Content=new TextBlock{Text="Kiwy Remote\n"+message,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(12)}};
+        var hide=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(6)};
+        hide.Tick+=(_,_)=>notice.Close();
+        notice.Closed+=(_,_)=>hide.Stop();
+        notice.Show();hide.Start();
     }
     internal void ShowDevices(){DevicesTab.IsSelected=true;DevicesTab.Focus();}
     internal void ShowDirect(object sender,RoutedEventArgs e){DirectTab.IsSelected=true;DirectTab.Focus();}

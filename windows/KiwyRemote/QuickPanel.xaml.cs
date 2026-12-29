@@ -24,7 +24,13 @@ public partial class QuickPanel:UserControl
     string rid="",requested="";
     bool host;
     string? automatic;
-    bool ListeningInForeground=>Usable && Window.GetWindow(this)?.IsActive==true;
+    MainWindow? owner;
+    QuickBackground? preference;
+    bool ListeningInForeground=>IsVisible && owner is {IsActive:true,CanQuick:true} &&
+        owner.WindowState!=WindowState.Minimized;
+    internal bool BackgroundActive=>preference!=null && client is {} active && active.Origin==preference.Origin &&
+        (phase==Phase.Connecting || active.LocalTag==preference.LocalTag);
+    bool AutoAllowed=>Usable && QuickBackground.CanAccept(ListeningInForeground,BackgroundActive,QuickDesktop.Interactive());
     readonly DispatcherTimer limit=new(){Interval=TimeSpan.FromSeconds(1)};
     long timeout;
     public QuickPanel(){
@@ -38,6 +44,43 @@ public partial class QuickPanel:UserControl
         limit.Tick+=(_,_)=>{if(session?.Opened==true)limit.Stop();else if(Environment.TickCount64>=timeout)Stop("La llamada venció. Vuelve a intentarlo.");};
     }
     internal void AssistanceOnly()=>ManualServer.Visibility=Visibility.Visible;
+    internal void Attach(MainWindow window)=>owner=window;
+    internal void ResumeBackground(){
+        if(InUse || owner is not {CanQuick:true,IsLoaded:true})return;
+        try{
+            if(DeviceStore.Background() is {} restore)_=StartAsync(null,resume:restore);
+        }catch(Exception){Feedback.Text="No se pudo recuperar la opción de segundo plano. Activa tu número manualmente.";}
+    }
+    void ReadPreference(string origin){
+        preference=DeviceStore.Background(origin);
+        ReceiveInBackground.IsChecked=preference!=null;
+        ReceiveInBackground.IsEnabled=preference!=null || phase==Phase.Available;
+    }
+    void ActiveStatus(){
+        if(client==null)return;
+        Service.Text=(BackgroundActive?"Activo · También en segundo plano.":"Activo · Mantén Inicio o Equipos abierto.")+
+            (client.Origin==DefaultServer?"":" "+client.Origin);
+    }
+    void BackgroundClick(object sender,RoutedEventArgs e){
+        bool allow=ReceiveInBackground.IsChecked==true;
+        ReceiveInBackground.IsChecked=preference!=null;
+        try{
+            string origin=PairingClient.ParseOrigin(Server.Text).GetLeftPart(UriPartial.Authority);
+            QuickBackground? updated=null;
+            if(allow){
+                if(phase!=Phase.Available || !ListeningInForeground || client is not {} active || active.Origin!=origin)return;
+                string prompt=$"¿Recibir llamadas en segundo plano desde {origin}?\n\nAl abrir Kiwy manualmente y al terminar cada llamada, esta PC volverá a registrar su número y nombre en este servidor. Podrás minimizar Kiwy. Solo los equipos con aceptación automática podrán conectarse sin preguntar y verás un aviso. Pantalla, control y archivos requieren permisos separados.\n\nDesconectar desactiva esta opción. Cerrar Kiwy deja de recibir hasta que vuelvas a abrirlo.";
+                if(!Confirm(prompt) || phase!=Phase.Available || client!=active || !ListeningInForeground)return;
+                updated=new(origin,active.LocalTag,RecentDevice.Clean(DeviceName.Text,48));
+            }
+            DeviceStore.SetBackground(origin,updated);
+            ReadPreference(origin);
+            ActiveStatus();UpdateTrust();
+            Feedback.Text=allow?"Kiwy recibirá llamadas mientras esté abierto.":"Recepción en segundo plano desactivada.";
+        }catch(Exception){
+            Stop("No se pudo guardar el cambio. Comprueba la opción antes de volver a abrir Kiwy.");
+        }
+    }
     internal void ShowDirectory(bool enabled){
         directory=enabled;
         Filters.Visibility=Clear.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
@@ -61,12 +104,16 @@ public partial class QuickPanel:UserControl
         if(Window.GetWindow(this) is MainWindow owner)owner.ShowPairing(sender,e);
     }
     void InactiveNumber(){
+        preference=null;
+        ReceiveInBackground.IsEnabled=false;
+        ReceiveInBackground.IsChecked=false;
         Number.Text="Sin activar";
         Service.Text="Actívalo para recibir solicitudes.";
         try{
             var origin=PairingClient.ParseOrigin(Server.Text).GetLeftPart(UriPartial.Authority);
             string existing=DeviceStore.ExistingNumber(origin);
             if(existing.Length==12){
+                ReadPreference(origin);
                 Number.Text=RecentDevice.Grouped(existing);
                 Service.Text="Inactivo · Actívalo para recibir solicitudes.";
             }
@@ -74,13 +121,14 @@ public partial class QuickPanel:UserControl
         }catch(FormatException){Service.Text="Revisa el servidor en Opciones de conexión.";}
         catch(Exception){Service.Text="No se pudo leer el número de esta PC.";}
     }
-    bool Usable=>IsVisible && Window.GetWindow(this) is MainWindow owner && owner.CanQuick &&
-        owner.WindowState!=WindowState.Minimized;
+    bool Usable=>owner is {CanQuick:true,IsLoaded:true} &&
+        (BackgroundActive || IsVisible && owner.WindowState!=WindowState.Minimized);
     void Set(Phase state,string text){
         phase=state;Feedback.Text=text;
         UpdateTrust();
         bool offline=state==Phase.Off;
         CanConnect=state is Phase.Off or Phase.Available;
+        ReceiveInBackground.IsEnabled=state==Phase.Available;
         Start.Visibility=offline?Visibility.Visible:Visibility.Collapsed;
         Server.IsEnabled=DeviceName.IsEnabled=offline;
         ChangeHint.Visibility=Disconnect.Visibility=offline?Visibility.Collapsed:Visibility.Visible;
@@ -92,6 +140,7 @@ public partial class QuickPanel:UserControl
         Redial.IsEnabled=CanConnect;
         if(offline)InactiveNumber();
         else if(state==Phase.Connecting){Number.Text="Activando…";Service.Text="";}
+        else if(state==Phase.Available)ActiveStatus();
         if(!CanConnect)Page.ScrollToTop();
         if(state is Phase.Negotiating or Phase.Calling or Phase.Ringing or Phase.Accepting){
             timeout=Environment.TickCount64+(state==Phase.Negotiating?120000:60000);limit.Start();
@@ -104,7 +153,12 @@ public partial class QuickPanel:UserControl
         IncludeIPv4.IsChecked=false;
         Set(Phase.Off,message);
     }
-    void StopClick(object sender,RoutedEventArgs e)=>Stop();
+    void StopClick(object sender,RoutedEventArgs e){
+        try{
+            if(BackgroundActive)DeviceStore.SetBackground(client!.Origin,null);
+            Stop(BackgroundActive?"Número y recepción en segundo plano desactivados.":"Número desconectado.");
+        }catch(Exception){Stop("Se desconectó el número, pero no se pudo borrar la preferencia de segundo plano.");}
+    }
     void CopyClick(object sender,RoutedEventArgs e){
         try{if(client!=null)Clipboard.SetText(client.Number);}
         catch(Exception){Feedback.Text="No se pudo copiar el número.";}
@@ -113,30 +167,33 @@ public partial class QuickPanel:UserControl
         if(Window.GetWindow(this) is MainWindow owner)owner.ShowDirect(sender,e);
     }
     async void StartClick(object sender,RoutedEventArgs e)=>await StartAsync(null);
-    async Task StartAsync(RecentDevice? saved,string? dial=null){
+    async Task StartAsync(RecentDevice? saved,string? dial=null,QuickBackground? resume=null){
         if(phase!=Phase.Off)return;
-        if(!Usable){Feedback.Text="Termina la otra sesión antes de activar tu número.";return;}
+        if(resume==null && !Usable){Feedback.Text="Termina la otra sesión antes de activar tu número.";return;}
+        if(resume!=null && (saved!=null || dial!=null || owner is not {CanQuick:true,IsLoaded:true}))return;
         QuickClient? active=null;
         try{
-            var origin=PairingClient.ParseOrigin(saved?.Origin??Server.Text);
-            string name=RecentDevice.Clean(DeviceName.Text,48);
-            if(saved?.Favorite!=true && MessageBox.Show(Window.GetWindow(this),
+            var origin=PairingClient.ParseOrigin(resume?.Origin??saved?.Origin??Server.Text);
+            string name=RecentDevice.Clean(resume?.Name??DeviceName.Text,48);
+            if(resume==null && saved?.Favorite!=true && MessageBox.Show(Window.GetWindow(this),
                 $"¿Activar tu número con {origin.Authority}?\n\nEl servidor recibe tu identificador, tu nombre ({name}) y datos de conexión. Cloudflare recibe tu IP para buscar una ruta directa. Tú decides si compartes pantalla, control o archivos.",
                 "Activar número de Kiwy",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
-            if(!Usable)return;
+            if(resume==null && (!Usable || phase!=Phase.Off))return;
             Server.Text=origin.GetLeftPart(UriPartial.Authority);
+            DeviceName.Text=name;
+            var key=resume!=null?DeviceStore.ResumeKey(resume):DeviceStore.Key(Server.Text);
+            ReadPreference(Server.Text);
             client=active=new QuickClient(origin);
             Set(Phase.Connecting,"Activando tu número…");
-            await active.Connect(DeviceStore.Key(active.Origin),name);
+            await active.Connect(key,name);
             if(client!=active)return;
-            if(!Usable){Stop();return;}
-            Service.Text="Activo · Mantén Inicio o Equipos abierto."+(active.Origin==DefaultServer?"":" "+active.Origin);
+            if(!Usable || resume!=null && !resume.Matches(active.Origin,active.LocalTag)){Stop();return;}
             Number.Text=RecentDevice.Grouped(active.Number);
             Set(Phase.Available,"");
             _=Listen(active);
             if(saved!=null)await DialAsync(saved.Number);
             else if(dial!=null)await DialAsync(dial);
-            else Dial.Focus();
+            else if(resume==null)Dial.Focus();
         }catch(Exception e){
             if(client==active)Stop(e is FormatException?e.Message:"No se pudo activar tu número. Revisa el servidor HTTPS y la conexión.");
         }
@@ -167,7 +224,7 @@ public partial class QuickPanel:UserControl
     async Task Decide(bool accept){
         if(phase!=Phase.Ringing || !host || client is not {} active || !Usable)return;
         try{
-            if(automatic!=null && (!ListeningInForeground || peer==null ||
+            if(automatic!=null && (!AutoAllowed || peer==null ||
                RecentDevices.Decide(DeviceStore.Load(),active.Origin,peer,active.Number,active.LocalTag,true)!=IncomingDecision.Accept)){
                 Stop("La autorización cambió. Vuelve a activar tu número.");return;
             }
@@ -202,19 +259,32 @@ public partial class QuickPanel:UserControl
                     rid=id;peer=target;host=type=="ring";
                     automatic=null;
                     if(host){
-                        var decision=RecentDevices.Decide(entries,active.Origin,target,active.Number,active.LocalTag,ListeningInForeground);
+                        if(BackgroundActive && !QuickDesktop.Interactive()){
+                            rid="";peer=null;IncludeIPv4.IsChecked=false;
+                            await active.Send(new{t="reject",rid=id});
+                            continue;
+                        }
+                        var decision=RecentDevices.Decide(entries,active.Origin,target,active.Number,active.LocalTag,AutoAllowed);
                         if(decision==IncomingDecision.Reject){
                             await active.Send(new{t="reject",rid});
+                            if(active!=client)return;
                             rid="";peer=null;IncludeIPv4.IsChecked=false;
                             Set(Phase.Available,"Cambió la identidad de uno de los equipos. Revisa y retira la autorización anterior.");
                             continue;
                         }
-                        if(decision==IncomingDecision.Accept){
-                            automatic=entries.Single(d=>d.Origin==active.Origin && d.Number==target.Number).Id;
-                            Set(Phase.Ringing,"Equipo de confianza · "+target.Description);
+                        var saved=entries.SingleOrDefault(d=>d.Origin==active.Origin && d.Number==target.Number);
+                        string label=saved is {Alias.Length:>0}?saved.Alias+" · "+target.Description:target.Description;
+                        bool trusted=decision==IncomingDecision.Accept;
+                        if(BackgroundActive && !ListeningInForeground){
+                            IncludeIPv4.IsChecked=false;
+                            owner!.PresentIncoming((trusted?"Equipo de confianza · ":"Solicitud de ")+label);
+                        }
+                        if(trusted){
+                            automatic=saved!.Id;
+                            Set(Phase.Ringing,"Equipo de confianza · "+label);
                             await Decide(true);continue;
                         }
-                        Caller.Text="Llamada de "+target.Description;
+                        Caller.Text="Llamada de "+label;
                         Set(Phase.Ringing,"Verifica el número antes de aceptar.");Reject.Focus();Reject.BringIntoView();
                     }else Feedback.Text="Esperando a "+target.Description+".";
                     continue;
@@ -228,7 +298,7 @@ public partial class QuickPanel:UserControl
                     Set(Phase.Available,reason);continue;
                 }
                 if(type=="accepted" && phase==(host?Phase.Accepting:Phase.Calling) && peer!=null){
-                    if(automatic!=null && (!host || !ListeningInForeground ||
+                    if(automatic!=null && (!host || !AutoAllowed ||
                        RecentDevices.Decide(DeviceStore.Load(),active.Origin,peer,active.Number,active.LocalTag,true)!=IncomingDecision.Accept)){
                         Stop("Ya no hay permiso para aceptar esta llamada.");return;
                     }
@@ -255,9 +325,19 @@ public partial class QuickPanel:UserControl
     }
     void Open(QuickCall call,string? address){
         if(session!=call || call.Closed)return;
-        try{new DirectWindow(call.Host,true,address,call){Owner=Window.GetWindow(this)}.ShowDialog();}
+        try{
+            if(!Usable || call.PermissionId!=null && !AutoAllowed){call.Cancel();return;}
+            new DirectWindow(call.Host,true,address,call){Owner=owner}.ShowDialog();
+        }
         catch(Exception){call.Cancel();}
-        finally{if(session==call)Stop("Llamada finalizada. Activa tu número para volver a recibir llamadas.");Refresh();}
+        finally{
+            if(session==call){
+                var resume=call.Opened && BackgroundActive && owner is {CanQuick:true}?preference:null;
+                Stop("Llamada finalizada. Activa tu número para volver a recibir llamadas.");
+                if(resume!=null)_=StartAsync(null,resume:resume);
+            }
+            Refresh();
+        }
     }
     void Refresh(string? selected=null){
         try{devices=DeviceStore.Load();}
@@ -284,11 +364,11 @@ public partial class QuickPanel:UserControl
         Trust.IsEnabled=enabled || available && selected!=null && selected.Origin==client!.Origin;
         TrustHelp.Text=enabled
             ?"Activado para esta PC y el servidor original. Desmarca para volver a pedir confirmación."
-            :Trust.IsEnabled?"Solo si Inicio o Equipos está en primer plano. La pantalla, el control y los archivos siempre piden permiso."
+            :Trust.IsEnabled?"Pantalla, control y archivos requieren permiso incluso si recibes en segundo plano."
             :"Para activarlo, conecta tu número en el servidor original del equipo.";
         int count=available?devices.Count(d=>d.Favorite && d.Origin==client!.Origin &&
             d.Permission is {} grant && grant.LocalTag==client.LocalTag && grant.LocalNumber==client.Number):0;
-        TrustSummary.Text=count==0?"":$"Aceptación automática activa para {count} equipo(s) con esta pestaña en primer plano.";
+        TrustSummary.Text=count==0?"":$"Aceptación automática para {count} equipo(s) "+(BackgroundActive?"también en segundo plano.":"con esta pestaña en primer plano.");
         TrustSummary.Visibility=count>0?Visibility.Visible:Visibility.Collapsed;
     }
     void TrustClick(object sender,RoutedEventArgs e){
@@ -298,7 +378,7 @@ public partial class QuickPanel:UserControl
         try{
             if(allow){
                 if(phase!=Phase.Available || !ListeningInForeground || client is not {} active || active.Origin!=d.Origin)return;
-                string prompt=$"¿Aceptar sin preguntar las llamadas de {d.Label} ({RecentDevice.Grouped(d.Number)}) en esta PC ({RecentDevice.Grouped(active.Number)})?\n\nServidor de confianza · {d.Origin}\n\nSolo con tu número activo y la ventana de Inicio o Equipos en primer plano. Se intercambiarán datos de conexión de red. La pantalla, el control y cada archivo requieren tu permiso. Puedes desmarcar esta opción cuando quieras.";
+                string prompt=$"¿Aceptar sin preguntar las llamadas de {d.Label} ({RecentDevice.Grouped(d.Number)}) en esta PC ({RecentDevice.Grouped(active.Number)})?\n\nServidor de confianza · {d.Origin}\n\nSolo con tu número activo en primer plano o si habilitas Recibir en segundo plano. Se intercambiarán datos de conexión de red. La pantalla, el control y cada archivo requieren tu permiso. Puedes desmarcar esta opción cuando quieras.";
                 if(!Confirm(prompt) || phase!=Phase.Available || active!=client || !Usable)return;
                 DeviceStore.Change(d.Id,item=>{
                     if(item.Origin!=d.Origin || item.Number!=d.Number || item.Tag!=d.Tag)throw new InvalidOperationException();

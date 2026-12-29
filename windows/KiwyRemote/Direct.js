@@ -15,6 +15,7 @@
   let pc,channel,invite,reply,expires=0,check,started=false,host=false,answering=false;
   let ended=false,opened=false,mine=false,theirs=false,ready=false,deadline=0;
   let v2=false;
+  const lifetime=new AbortController();
   const timer=setInterval(()=>{if(expires && expired())end('expired');},500);
   // Only invitations expire. Consent remains revocable and disconnect ends the session.
   const expired=()=>!ready && (now()>=expires || performance.now()>=deadline);
@@ -26,7 +27,7 @@
   }
   function end(reason='network') {
     if(ended)return;
-    ended=true;ready=false;clearInterval(timer);
+    ended=true;ready=false;clearInterval(timer);lifetime.abort();
     channel?.close();pc?.close();
     invite=reply=check=undefined;
     state('Conexión cerrada');notify('end',{reason});
@@ -73,15 +74,11 @@
     return validate(new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes));
   }
   async function exportLocal(description) {
-    await pc.setLocalDescription(description);
-    if(pc.iceGatheringState!=='complete')await new Promise((resolve,reject)=>{
-      const timeout=setTimeout(()=>finish(false),18000);
-      const changed=()=>{if(pc.iceGatheringState==='complete')finish(true);};
-      function finish(ok){clearTimeout(timeout);pc.removeEventListener('icegatheringstatechange',changed);ok?resolve():reject(Error());}
-      pc.addEventListener('icegatheringstatechange',changed);changed();
-    });
     ensure(!ended && !expired());
-    const payload=encode(await transform(utf8.encode(validate(kiwyLocalDescription(pc.localDescription.sdp,localIPv4))),true));
+    await pc.setLocalDescription(description);
+    const sdp=await kiwyGatherLocal(pc,lifetime.signal,true,18000);
+    ensure(!ended && !expired());
+    const payload=encode(await transform(utf8.encode(validate(kiwyLocalDescription(sdp,localIPv4))),true));
     const code=host?'K1O.'+expires+'.'+payload:'K1A.'+expires+'.'+await hash(invite)+'.'+payload;
     ensure(!ended && !expired() && code.length<=24576);
     if(host)invite=code;else reply=code;

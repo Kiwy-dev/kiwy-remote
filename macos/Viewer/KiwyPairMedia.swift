@@ -36,6 +36,40 @@ struct KiwyICE: Codable {
         else{throw error}
         return RTCIceServer(urlStrings:[url],username:username,credential:credential)
     }
+    // One-shot (non-trickle) SDP. A stale interface can keep gathering alive
+    // long after another interface has found a working STUN candidate.
+    static func usableSnapshot(_ sdp:String,elapsed:Duration)->Bool {
+        guard elapsed >= .milliseconds(500) else{return false}
+        var host=false, mapped=false
+        for line in sdp.split(whereSeparator:\.isNewline) where line.hasPrefix("a=candidate:") {
+            let fields=line.lowercased().split(whereSeparator:\.isWhitespace)
+            guard fields.count>=8,fields[6]=="typ",fields[7] != "relay" else{return false}
+            guard fields[1]=="1",fields[2]=="udp",let port=UInt16(fields[5]),port>0,
+                  fields[4] != "0.0.0.0",fields[4] != "::" else{continue}
+            if fields[7]=="srflx" {mapped=true}
+            if fields[7]=="host" {host=true}
+        }
+        return mapped || (host && elapsed >= .seconds(5))
+    }
+
+    @MainActor static func gather(_ peer:RTCPeerConnection,allowSnapshot:Bool,
+                                  check:()throws->Void) async throws -> String? {
+        let clock=ContinuousClock()
+        let start=clock.now
+        while true {
+            try Task.checkCancellation()
+            try check()
+            let elapsed=start.duration(to:clock.now)
+            let complete=peer.iceGatheringState == .complete
+            if complete || (allowSnapshot && elapsed >= .milliseconds(500)) {
+                if let sdp=peer.localDescription?.sdp,sdp.contains("a=candidate:"),
+                   complete || usableSnapshot(sdp,elapsed:elapsed) {return sdp}
+            }
+            if elapsed >= .seconds(20) {return nil}
+            try await Task.sleep(nanoseconds:100_000_000)
+        }
+    }
+
 }
 
 private final class PairObserver:NSObject,RTCPeerConnectionDelegate {
@@ -260,14 +294,11 @@ final class KiwyPairMedia {
     private func localDescription(_ peer:RTCPeerConnection,_ description:RTCSessionDescription,_ stamp:Int) async throws -> String {
         try check(stamp)
         try await peer.setLocalDescription(description)
-        for _ in 0..<200 {
-            try check(stamp)
-            if peer.iceGatheringState == .complete {break}
-            try await Task.sleep(nanoseconds:100_000_000)
+        // Keep the full ICE budget for assisted calls that may need TURN.
+        let direct=peer.configuration.iceServers.allSatisfy { server in
+            server.urlStrings.allSatisfy { $0.hasPrefix("stun:") }
         }
-        try check(stamp)
-        guard peer.iceGatheringState == .complete,
-              let sdp=peer.localDescription?.sdp,sdp.contains("a=candidate:") else {
+        guard let sdp=try await KiwyICE.gather(peer,allowSnapshot:direct,check:{try self.check(stamp)}) else {
             throw AlertMessage("No se encontró una ruta para el video. Verifica la red y reintenta.")
         }
         return sdp

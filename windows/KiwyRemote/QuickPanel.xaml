@@ -64,7 +64,7 @@
                 <Button Name="CopyNumber" Click="CopyClick" Content="Copiar" Style="{StaticResource Quiet}" AutomationProperties.Name="Copiar mi número" Visibility="Collapsed"/>
                 <Button Name="Disconnect" Click="StopClick" Content="Desconectar" Style="{StaticResource Quiet}" Visibility="Collapsed"/>
               </WrapPanel>
-              <TextBlock Name="Service" Foreground="{DynamicResource PanelInk}" Margin="0,4,0,0"/>
+              <TextBlock Name="Service" Foreground="{DynamicResource PanelInk}" Margin="0,4,0,0" TextWrapping="Wrap"/>
             </StackPanel>
             <StackPanel Name="Dialer" Grid.Row="1" Margin="0,15,0,0">
               <TextBlock Text="Conectar a otro equipo" Style="{StaticResource Intro}"/>
@@ -114,6 +114,9 @@
           <TextBox Name="Server" Padding="8" Margin="0,4,0,6" MaxLength="300" AutomationProperties.Name="Servidor HTTPS de confianza"/>
           <TextBlock Text="Ambos equipos deben usar el mismo servidor. Recibe tu identidad, nombre y datos de conexión. Cloudflare recibe tu IP para buscar una ruta directa." Foreground="{DynamicResource Hint}"/>
           <TextBlock Name="ChangeHint" Text="Desconecta tu número para editar el nombre o el servidor." Foreground="{DynamicResource Hint}" Visibility="Collapsed" Margin="0,6,0,0"/>
+          <CheckBox Name="ReceiveInBackground" Margin="0,10,0,0" Foreground="{DynamicResource Ink}"
+                    Content="Recibir en segundo plano" Click="BackgroundClick"/>
+          <TextBlock Text="Activa tu número para habilitar esta opción. Kiwy recibirá solicitudes al abrir la app, al minimizarla y después de cada llamada. Pantalla, control y archivos siempre requieren permiso." TextWrapping="Wrap" Foreground="{DynamicResource Hint}"/>
           <CheckBox Name="IncludeIPv4" Margin="0,10,0,0" Foreground="{DynamicResource Ink}" Content="Incluir mi IPv4 local en esta llamada"/>
           <TextBlock Text="Solo si Android falla en la misma Wi-Fi. El servidor y el otro equipo podrán ver tu IPv4 local." Foreground="{DynamicResource Hint}"/>
         </StackPanel>
@@ -125,7 +128,7 @@
         </Style></Border.Style>
         <StackPanel>
           <TextBlock Text="Para recibir ayuda" FontWeight="SemiBold"/>
-          <TextBlock Text="Activa tu número y compártelo con la persona de confianza. Deja Inicio o Equipos abierto. Comprueba el número al recibir la solicitud y elige Aceptar o Rechazar." Margin="0,4,0,10"/>
+          <TextBlock Text="Activa tu número y compártelo con la persona de confianza. Para minimizar Kiwy, marca Recibir en segundo plano en Opciones de conexión. Comprueba el número al recibir la solicitud y elige Aceptar o Rechazar." Margin="0,4,0,10"/>
           <TextBlock Text="Para ayudar a alguien" FontWeight="SemiBold"/>
           <TextBlock Text="Pide su número, escríbelo en esta pantalla y pulsa Conectar. La otra persona elige si comparte pantalla y permite el control." Margin="0,4,0,0"/>
         </StackPanel>

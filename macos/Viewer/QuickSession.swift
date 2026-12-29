@@ -18,11 +18,19 @@ private struct QuickMessage:Decodable {
     enum Stage {case idle,connecting,listening,calling,ring,accepting,negotiating,live}
     @Published private(set) var stage=Stage.idle
     @Published private(set) var number=""
+    @Published private(set) var previewNumber:String?
+    @Published private(set) var progress=""
+    @Published private(set) var background=false
+    private var previewTag:String?
+    private let preferences:UserDefaults?
+    private static let backgroundKey="KiwyQuickBackgroundIdentity"
     @Published private(set) var automatic=false
     private(set) var localTag:String?
     @Published private(set) var peer:QuickPeer?
     @Published private(set) var activeOrigin=""
-    @Published var origin=""
+    @Published var origin="" {
+        didSet { if origin != oldValue {previewNumber=nil;previewTag=nil;background=false} }
+    }
     @Published var name="Mi Mac"
     @Published var dial=""
     @Published var notice=""
@@ -40,9 +48,35 @@ private struct QuickMessage:Decodable {
     private var exchanged=false
     var event:((String)->Void)?
 
-    init(history:DirectHistory,credential:QuickCredential=QuickKeychain(),policy:@escaping()->QuickPolicy={QuickPolicy()}) {
-        self.history=history;self.credential=credential;makePolicy=policy
+    init(history:DirectHistory,credential:QuickCredential=QuickDeviceCredential(),preferences:UserDefaults?=nil,policy:@escaping()->QuickPolicy={QuickPolicy()}) {
+        self.history=history;self.credential=credential;self.preferences=preferences;makePolicy=policy
         direct.event={ [weak self] event in self?.handleDirect(event) }
+    }
+    private let storageError="No se pudo abrir la identidad cifrada. Desbloquea esta Mac y vuelve a intentarlo. Si restauraste el archivo en otra Mac, olvida el código en Ajustes para generar otro."
+    func setBackground(_ value:Bool){
+        guard stage == .idle || stage == .listening else{return}
+        if value {
+            if previewTag==nil {prepareNumber()}
+            guard let previewTag else{return}
+            preferences?.set(previewTag,forKey:Self.backgroundKey)
+            background=true
+            if stage == .idle {enable()}
+        } else {
+            preferences?.removeObject(forKey:Self.backgroundKey)
+            background=false
+            if stage == .listening {stop()}
+        }
+    }
+    // Derive the public number without starting a network connection. Trust is
+    // scoped to the current identity, even before its first successful hello.
+    func prepareNumber(){
+        guard stage == .idle,let host=QuickIdentity.origin(origin) else{return}
+        do {
+            let tag=QuickIdentity.tag(try credential.loadOrCreate(origin:host))
+            previewTag=tag;previewNumber=QuickIdentity.number(tag)
+            background=preferences?.string(forKey:Self.backgroundKey)==tag
+            history.invalidateLocalIdentity(origin:host,keeping:tag)
+        } catch {previewTag=nil;previewNumber=nil;background=false;notice=storageError}
     }
     func enable(){
         guard stage == .idle else{return}
@@ -56,7 +90,13 @@ private struct QuickMessage:Decodable {
         do {
             let secret=try credential.loadOrCreate(origin:normalized)
             guard DirectFile.validSHA(secret) else{throw CocoaError(.fileReadCorruptFile)}
-            expectedTag=QuickIdentity.tag(secret)
+            let tag=QuickIdentity.tag(secret)
+            if background && tag != previewTag {
+                setBackground(false);prepareNumber()
+                notice="Cambió el código de esta Mac. Vuelve a activar las solicitudes en segundo plano."
+                return
+            }
+            expectedTag=tag
             stage = .connecting;notice="";activeOrigin=normalized;origin=normalized;name=alias
             let config=URLSessionConfiguration.ephemeral
             config.httpShouldSetCookies=false;config.httpCookieStorage=nil;config.urlCredentialStorage=nil
@@ -85,12 +125,18 @@ private struct QuickMessage:Decodable {
                     }
                 }
             }
-        } catch {notice="No se pudo acceder al número en el llavero de esta Mac."}
+        } catch {notice=storageError}
     }
     @discardableResult func forgetNumber()->Bool{
         guard stage == .idle,let host=QuickIdentity.origin(origin) else{return false}
-        do {try credential.forget(origin:host);history.invalidateLocalIdentity(origin:host);notice="El número se eliminó de esta Mac. La próxima conexión generará otro.";return true}
-        catch {notice="No se pudo eliminar el número del llavero.";return false}
+        do {
+            try credential.forget(origin:host)
+            setBackground(false)
+            previewNumber=nil;previewTag=nil
+            history.invalidateLocalIdentity(origin:host)
+            notice="Se eliminó el código de esta Mac. Al activarlo se generará otro."
+            return true
+        } catch {notice="No se pudo borrar la identidad local de esta Mac.";return false}
     }
     private func send(_ fields:[String:String],complete:Bool=false) {
         guard let ws=socket,let data=try? JSONSerialization.data(withJSONObject:fields,options:[.withoutEscapingSlashes]),
@@ -145,7 +191,7 @@ private struct QuickMessage:Decodable {
     }
     func accept(){
         guard stage == .ring,let rid else{return}
-        stage = .accepting
+        stage = .accepting;limit(15)
         send(["t":"accept","rid":rid])
     }
     func reject(){
@@ -163,7 +209,7 @@ private struct QuickMessage:Decodable {
             guard stage == .connecting,let id=msg.id,let tag=msg.tag,tag==expectedTag,QuickIdentity.number(tag)==id else{
                 stop("El servidor no confirmó la identidad de esta Mac.");return
             }
-            timeout?.cancel();number=id;expectedTag=nil;localTag=tag
+            timeout?.cancel();number=id;previewNumber=id;previewTag=tag;expectedTag=nil;localTag=tag
             history.invalidateLocalIdentity(origin:activeOrigin,keeping:tag)
             stage = .listening;event?("number")
             if let requestedID {dial=requestedID;self.requestedID=nil;call()}
@@ -191,20 +237,28 @@ private struct QuickMessage:Decodable {
             guard let rid,msg.rid==rid,let peer,
                   (callee ? stage == .accepting : stage == .calling) else{return}
             if automatic && !permitsAutomatic(peer) {cancel();return}
-            stage = .negotiating;limit(120)
+            stage = .negotiating
+            progress=callee ? "Buscando una ruta directa…":"Esperando la invitación del otro equipo…"
+            limit(35)
             direct.role=callee ? .create:.join
             if callee {direct.begin()}
         case "offer":
             guard stage == .negotiating,!callee,let rid,msg.rid==rid,!sent,direct.phase == .entry,
-                  let code=msg.code,(try? DirectCode.parse(code)) != nil else{return}
+                  let code=msg.code else{return}
+            do {_=try DirectCode.parse(code)}
+            catch {stop(error.localizedDescription);return}
+            progress="Buscando una ruta directa…";limit(30)
             direct.input=code;direct.begin()
         case "answer":
             guard stage == .negotiating,callee,let rid,msg.rid==rid,sent,direct.phase == .exchange,
                   let code=msg.code else{return}
+            progress="Abriendo el canal cifrado…";limit(50)
             exchanged=true;direct.input=code;direct.apply()
             if direct.phase == .exchange {stop("La respuesta no pertenece a esta invitación.")}
         case "end":
             guard !open,let rid,msg.rid==rid else{return}
+            // The other peer can finish signaling before DTLS opens locally.
+            if exchanged && (msg.reason=="complete" || msg.reason=="offline") {return}
             let reason=["rejected":"El otro equipo rechazó la solicitud.","offline":"El otro equipo se desconectó.",
                         "timeout":"El otro equipo no respondió a tiempo.","cancelled":"Se canceló la conexión."]
             reset(reason[msg.reason ?? ""] ?? "La solicitud terminó.")
@@ -225,11 +279,12 @@ private struct QuickMessage:Decodable {
         case "invite","reply":
             guard stage == .negotiating,!sent,callee==(eventName=="invite") else{return}
             sent=true
-            if !callee {exchanged=true}
+            if callee {progress="Esperando la respuesta del otro equipo…";limit(35)}
+            else {exchanged=true;progress="Abriendo el canal cifrado…";limit(50)}
             send(["t":callee ? "offer":"answer","rid":rid,"code":direct.code])
         case "open":
             guard stage == .negotiating,sent,!open else{return}
-            open=true
+            open=true;progress="Verificando la conexión…";limit(15)
             send(["t":"done","rid":rid],complete:true)
             direct.confirm()
         case "verified":
@@ -238,7 +293,7 @@ private struct QuickMessage:Decodable {
             if automatic && !permitsAutomatic(peer) {stop("Se retiró la confianza. Conexión finalizada.");return}
             recordID=history.record(origin:activeOrigin,peer:peer,localTag:localTag)
             event?("verified")
-        case "error","closed":stop(direct.notice)
+        case "error","closed":endSession(direct.notice)
         default:event?(eventName)
         }
     }
@@ -247,7 +302,11 @@ private struct QuickMessage:Decodable {
         timeout=Task { [weak self] in
             try? await Task.sleep(nanoseconds:seconds*1_000_000_000)
             guard !Task.isCancelled,let self,self.stage != .live else{return}
-            self.stop("No se completó la solicitud a tiempo. Inténtalo de nuevo.")
+            if self.stage == .negotiating && self.exchanged {
+                self.stop(DirectCode.Issue.noRoute.localizedDescription)
+            } else {
+                self.stop("No se recibió respuesta a tiempo. Comprueba que Kiwy esté abierto en ambos equipos y vuelve a intentarlo.")
+            }
         }
     }
     private func retireSocket(){
@@ -257,10 +316,16 @@ private struct QuickMessage:Decodable {
     }
     private func reset(_ message:String) {
         timeout?.cancel();timeout=nil;expectedTag=nil
-        automatic=false;rid=nil;requestedID=nil;peer=nil;sent=false;exchanged=false;callee=false;open=false
+        automatic=false;progress="";rid=nil;requestedID=nil;peer=nil;sent=false;exchanged=false;callee=false;open=false
         direct.stop();recordID=nil
         stage=socket==nil ? .idle:.listening;notice=message
         if !message.isEmpty {event?("error")}
+    }
+    // Restore the listener only. Never redial a peer or resume a screen share.
+    func endSession(_ message:String=""){
+        let resume=stage == .live && background
+        stop(message)
+        if resume {enable()}
     }
     func stop(_ message:String=""){
         retireSocket();number="";activeOrigin="";localTag=nil

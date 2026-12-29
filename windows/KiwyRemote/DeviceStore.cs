@@ -9,6 +9,7 @@ namespace KiwyRemote;
 internal static class DeviceStore
 {
     static string HistoryPath=>Path.Combine(Profile.Folder,"recent-v2.dat");
+    static string BackgroundPath=>Path.Combine(Profile.Folder,"quick-background-v1.dat");
     static byte[] Purpose(string purpose)=>System.Text.Encoding.UTF8.GetBytes("Kiwy Remote v2 "+purpose);
     static byte[] Read(string path,string purpose,int max){
         if(new FileInfo(path).Length>max)throw new InvalidDataException();
@@ -45,6 +46,27 @@ internal static class DeviceStore
             if(key.Length!=32)throw new InvalidDataException();
             return Convert.ToHexStringLower(key);
         }finally{CryptographicOperations.ZeroMemory(key);}
+    }
+    static List<QuickBackground> BackgroundProfiles()=>File.Exists(BackgroundPath)
+        ? JsonSerializer.Deserialize<List<QuickBackground>>(Read(BackgroundPath,"background",65536))??[]
+        : [];
+    internal static QuickBackground? Background(string? origin=null){
+        var profile=BackgroundProfiles().SingleOrDefault(p=>origin==null?p.Resume:p.Origin==origin);
+        if(profile==null)return null;
+        var path=KeyPath(profile.Origin);
+        return File.Exists(path) && profile.Matches(profile.Origin,QuickProtocol.Tag(ReadKey(path,profile.Origin)))
+            ? profile:null;
+    }
+    internal static void SetBackground(string origin,QuickBackground? enable){
+        var profiles=QuickBackground.Update(BackgroundProfiles(),origin,enable);
+        Write(BackgroundPath,"background",JsonSerializer.SerializeToUtf8Bytes(profiles));
+    }
+    internal static string ResumeKey(QuickBackground profile){
+        // Automatic registration never creates a replacement key.
+        var key=ReadKey(KeyPath(profile.Origin),profile.Origin);
+        if(!profile.Matches(profile.Origin,QuickProtocol.Tag(key)) || Background(profile.Origin)!=profile)
+            throw new InvalidOperationException();
+        return key;
     }
     public static List<RecentDevice> Load(){
         if(!File.Exists(HistoryPath))return [];

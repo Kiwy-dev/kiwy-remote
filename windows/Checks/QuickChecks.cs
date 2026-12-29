@@ -33,18 +33,36 @@ internal static class QuickChecks
         string local=FromTag(localTag);
         var remote=new QuickPeer(FromTag(peerTag),"Sample","windows",peerTag);
         var entries=new List<RecentDevice>();
+        var background=new QuickBackground(service,localTag,"Equipo local");
+        Check(background.Matches(service,localTag));
+        Check(!background.Matches("https://two.example",localTag) && !background.Matches(service,changedLocal));
+        var profiles=QuickBackground.Update([],service,background);
+        var other=new QuickBackground("https://two.example",changedLocal,"Otra PC");
+        profiles=QuickBackground.Update(profiles,other.Origin,other);
+        Check(profiles.Single(p=>p.Resume)==other && profiles.Single(p=>p.Origin==service).Resume==false);
+        profiles=QuickBackground.Update(profiles,other.Origin,null);
+        Check(profiles.Count==1 && !profiles.Any(p=>p.Resume));
+        Check(!QuickBackground.CanAccept(false,false,true) && QuickBackground.CanAccept(true,false,true));
+        Check(!QuickBackground.CanAccept(false,true,false) && !QuickBackground.CanAccept(true,true,false));
+        IncomingDecision Background(bool optedIn,bool interactive)=>RecentDevices.Decide(entries,service,remote,local,localTag,
+            QuickBackground.CanAccept(false,optedIn,interactive));
+        Check(Background(true,true)==IncomingDecision.Ask);
         IncomingDecision Decide()=>RecentDevices.Decide(entries,service,remote,local,localTag,true);
         Check(Decide()==IncomingDecision.Ask);
         var first=RecentDevices.Record(entries,true,service,remote,10);
         try{first.Authorize(service,local,localTag);throw new Exception("Unsaved device trusted");}catch(InvalidOperationException){}
         entries[0]=first.SetFavorite(true);
         Check(Decide()==IncomingDecision.Ask);
+        Check(Background(true,true)==IncomingDecision.Ask);
         var old=JsonSerializer.SerializeToElement(entries[0]);
         var fields=old.EnumerateObject().Where(p=>p.Name!="Permission").ToDictionary(p=>p.Name,p=>p.Value);
         entries[0]=JsonSerializer.Deserialize<RecentDevice>(JsonSerializer.Serialize(fields))!;
         Check(Decide()==IncomingDecision.Ask);
         entries[0]=entries[0].Authorize(service,local,localTag);
         Check(Decide()==IncomingDecision.Accept);
+        Check(Background(true,true)==IncomingDecision.Accept);
+        Check(Background(true,false)==IncomingDecision.Ask && Background(false,true)==IncomingDecision.Ask);
+        Console.WriteLine("Background listener opt-in, per-server identity, lock, no silent fallback and consent checks passed");
         Check(RecentDevices.List(entries,true,"",true,true).Single()==entries[0]);
         var saved=RecentDevices.Record(entries,false,service,remote with{Name="New name"},12);
         Check(Decide()==IncomingDecision.Accept);

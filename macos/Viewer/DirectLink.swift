@@ -97,14 +97,8 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     private func gather(_ peer:RTCPeerConnection,_ description:RTCSessionDescription) async throws ->String {
         try live()
         try await peer.setLocalDescription(description)
-        for _ in 0..<200 {
-            try live()
-            if peer.iceGatheringState == .complete {break}
-            try await Task.sleep(nanoseconds:100_000_000)
-        }
-        try live()
-        guard peer.iceGatheringState == .complete,let sdp=peer.localDescription?.sdp,
-              sdp.contains("a=candidate:") else{throw Issue.noRoute}
+        guard let sdp=try await KiwyICE.gather(peer,allowSnapshot:true,check:{try self.live()})
+        else{throw Issue.noRoute}
         return sdp
     }
     func invite()async throws ->DirectCode {

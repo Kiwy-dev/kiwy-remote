@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../KiwyRemote/WindowsUpdate.cs" Link="WindowsUpdate.cs"/>
     <Compile Include="../KiwyRemote/QuickClient.cs" Link="QuickClient.cs"/>
+    <Compile Include="../KiwyRemote/QuickBackground.cs" Link="QuickBackground.cs"/>
     <Compile Include="../KiwyRemote/RecentDevices.cs" Link="RecentDevices.cs"/>
     <Compile Include="../KiwyRemote/AddressPolicy.cs" Link="AddressPolicy.cs"/>
     <Compile Include="../KiwyRemote/Grant.cs" Link="Grant.cs"/>

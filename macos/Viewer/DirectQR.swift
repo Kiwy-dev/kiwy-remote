@@ -6,6 +6,7 @@ import Vision
 
 /// Manual, one-shot exchange. Reading an image never follows a URL or contacts a server.
 enum DirectQR {
+    private static let context=CIContext()
     static func image(_ code:String) -> NSImage? {
         guard !code.isEmpty,code.utf8.count<=2940 else{return nil}
         let qr=CIFilter.qrCodeGenerator()
@@ -15,7 +16,7 @@ enum DirectQR {
         let region=matrix.extent.insetBy(dx:-4,dy:-4)
         let quiet=CIImage(color:.white).cropped(to:region)
         let output=matrix.composited(over:quiet).transformed(by:CGAffineTransform(scaleX:7,y:7))
-        guard let cg=CIContext().createCGImage(output,from:output.extent) else{return nil}
+        guard let cg=context.createCGImage(output,from:output.extent) else{return nil}
         return NSImage(cgImage:cg,size:NSSize(width:output.extent.width,height:output.extent.height))
     }
 

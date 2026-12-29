@@ -21,8 +21,8 @@ public final class PairingActivity extends Activity {
     private ScrollView scroll;
     private TextView notice,comparison;
     private EditText server,pin,alias;
-    private Button approve,leave,actions;
-    private boolean mac;
+    private Button approve,leave;
+    private ViewerPanel panel;
     private String origin,token,check,peer,platform;
     private boolean active,confirming,confirmed;
     private int generation;
@@ -54,17 +54,7 @@ public final class PairingActivity extends Activity {
         super.onCreate(b);theme=new KiwyTheme(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         root=new LinearLayout(this);root.setBackgroundColor(theme.page);root.setOrientation(LinearLayout.VERTICAL);
-        root.setOnApplyWindowInsetsListener((v,in)->{
-            if(Build.VERSION.SDK_INT>=30){
-                android.graphics.Insets edge=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-                if(viewer!=null)viewer.stage.ime(in.isVisible(WindowInsets.Type.ime()));
-                v.setPadding(dp(18)+edge.left,dp(8)+edge.top,dp(18)+edge.right,dp(8)+edge.bottom);
-                return in;
-            }
-            if(viewer!=null)viewer.stage.ime(in.getSystemWindowInsetBottom()>dp(100));
-            v.setPadding(dp(18)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),
-                dp(18)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());return in;
-        });
+        root.setOnApplyWindowInsetsListener((v,in)->ViewerPanel.insets(v,in,panel));
         setContentView(root);
         scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
@@ -82,10 +72,8 @@ public final class PairingActivity extends Activity {
         add(content,approve,10);approve.setVisibility(View.GONE);
         notice=label("",16,false);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(root,notice,4);
-        LinearLayout toolbar=new LinearLayout(this);toolbar.setOrientation(LinearLayout.HORIZONTAL);add(root,toolbar,4);
-        actions=button("Controles",true,this::remoteActions);actions.setVisibility(View.GONE);
-        toolbar.addView(actions,new LinearLayout.LayoutParams(0,-2,1));
-        leave=button("Volver",false,()->{if(active)stop("Asistencia finalizada.");else finish();});toolbar.addView(leave,new LinearLayout.LayoutParams(0,-2,1));
+        leave=button("Volver",false,()->{if(active)stop("Asistencia finalizada.");else finish();});
+        add(root,leave,4);
     }
     @Override protected void onActivityResult(int req,int result,android.content.Intent data){
         super.onActivityResult(req,result,data);
@@ -94,32 +82,16 @@ public final class PairingActivity extends Activity {
             catch(RuntimeException e){status("QR no válido. Usa una invitación de Asistencia sin VPN.");}
         }
     }
-    private void status(String text){if(!text.contentEquals(notice.getText()))notice.setText(text);}
-    private void remoteActions(){
-        PairingViewer current=viewer;
-        if(current==null || actions.getVisibility()!=View.VISIBLE)return;
-        if("android".equals(platform)){
-            new AlertDialog.Builder(this).setTitle("Gestos de Android")
-                .setMessage("Desliza un dedo para mover el puntero. Toca para pulsar o mantén y arrastra para deslizar. Usa dos dedos para desplazar. No se envía texto a Android.")
-                .setPositiveButton("Puntero y zoom",(d,i)->{if(viewer==current)current.stage.showControls();})
-                .setNeutralButton("Solo video",(d,i)->{if(viewer==current)current.disableControl();})
-                .setNegativeButton("Cerrar",null).show();
-            return;
+    private void status(String text){
+        if(!text.contentEquals(notice.getText())){
+            notice.setText(text);
+            if(panel!=null)panel.status(text);
         }
-        String[] labels={current.stage.keyboard?"Ocultar teclado":"Teclado","Puntero y zoom","Intro","Tab","Esc","Copiar","Pegar","Volver a solo video"};
-        new AlertDialog.Builder(this).setTitle("Control de "+peer).setItems(labels,(d,i)->{
-            if(viewer!=current || actions.getVisibility()!=View.VISIBLE)return;
-            switch(i){
-                case 0:current.stage.post(()->{if(viewer==current && actions.getVisibility()==View.VISIBLE)current.stage.toggleKeyboard();});break;
-                case 1:current.stage.showControls();break;
-                case 2:current.key("Enter",0);break;
-                case 3:current.key("Tab",0);break;
-                case 4:current.key("Escape",0);break;
-                case 5:current.key("KeyC",mac?Shortcut.META:Shortcut.CTRL);break;
-                case 6:current.key("KeyV",mac?Shortcut.META:Shortcut.CTRL);break;
-                case 7:current.disableControl();break;
-            }
-        }).setNegativeButton("Cerrar",null).show();
+    }
+    @Override public void onBackPressed(){
+        if(panel!=null && panel.expanded())panel.collapse();
+        else if(viewer!=null)stop("Asistencia finalizada.");
+        else super.onBackPressed();
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
@@ -173,13 +145,12 @@ public final class PairingActivity extends Activity {
                 else if(s.optString("sdp").isEmpty())status("Vinculación lista. Espera a que el otro equipo comparta su pantalla.");
                 else{
                     scroll.setVisibility(View.GONE);
-                    mac="macos".equals(platform);
-                    viewer=new PairingViewer(this,this::status,()->stop(notice.getText().toString()),enabled->{
-                        actions.setVisibility(enabled?View.VISIBLE:View.GONE);
-                        leave.setText(enabled?"Salir":"Salir de la asistencia");
-                        leave.setContentDescription("Salir de la asistencia");
-                    },s.optBoolean("peerControl",false),"android".equals(platform));
-                    root.addView(viewer.view(),0,new LinearLayout.LayoutParams(-1,0,1));
+                    notice.setVisibility(View.GONE);leave.setVisibility(View.GONE);
+                    viewer=new PairingViewer(this,this::status,()->stop(notice.getText().toString()),
+                        enabled->{if(panel!=null)panel.controls(enabled);},s.optBoolean("peerControl",false),"android".equals(platform));
+                    panel=new ViewerPanel(this,viewer,platform,()->stop("Asistencia finalizada."),null,false,null);
+                    root.addView(panel,new LinearLayout.LayoutParams(-1,0,1));
+                    ViewerPanel.immersive(root,true);
                     viewer.receive(s.optString("sdp"),s.optJSONArray("ice"),answer->
                         post("signal",json("type","answer","sdp",answer),ok->{if(!ok.optBoolean("ok"))stop("No se pudo enviar la respuesta.");}));
                 }
@@ -206,9 +177,12 @@ public final class PairingActivity extends Activity {
     }
     private void stop(String reason){
         active=false;generation++;main.removeCallbacksAndMessages(null);
-        if(viewer!=null){viewer.close();root.removeView(viewer.view());viewer=null;}
+        if(viewer!=null){
+            viewer.close();root.removeView(panel);viewer=null;panel=null;
+            ViewerPanel.immersive(root,false);
+        }
         revoke(origin,token);origin=token=check=peer=platform=null;confirming=confirmed=false;
-        actions.setVisibility(View.GONE);leave.setContentDescription(null);
+        notice.setVisibility(View.VISIBLE);leave.setVisibility(View.VISIBLE);
         comparison.setText("");approve.setVisibility(View.GONE);leave.setText("Volver");
         scroll.setVisibility(View.VISIBLE);form.setVisibility(View.VISIBLE);status(reason);
     }

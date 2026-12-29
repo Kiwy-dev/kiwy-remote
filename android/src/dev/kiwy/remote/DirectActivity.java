@@ -25,7 +25,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     private LinearLayout root,content;
     private ScrollView scroll;
     private TextView notice,automatic;
-    private Button exit,controls;
+    private Button exit;
     private CheckBox stun;
     private EditText field;
     DirectLink link;
@@ -36,7 +36,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     boolean active;
     private boolean answerMode,selecting,finishing,mediaRequested;
     private QuickLobby quick;
-    private Button thumbnail;
+    private ViewerPanel panel;
     private DirectTransfer selected;
     private Intent pendingPicker;
     private int pickerRequest;
@@ -72,31 +72,15 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         super.onCreate(saved);DirectFile.coldStart(getCacheDir());StreamDestination.coldStart(this);theme=new KiwyTheme(this);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(theme.page);
-        root.setOnApplyWindowInsetsListener((v,in)->{
-            if(Build.VERSION.SDK_INT>=30){
-                Insets edge=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
-                v.setPadding(dp(18)+edge.left,dp(8)+edge.top,dp(18)+edge.right,dp(8)+edge.bottom);
-                if(viewer!=null)viewer.stage.ime(in.isVisible(WindowInsets.Type.ime()));
-            }else{
-                v.setPadding(dp(18)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),
-                    dp(18)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());
-                if(viewer!=null)viewer.stage.ime(in.getSystemWindowInsetBottom()>dp(100));
-            }
-            return in;
-        });
+        root.setOnApplyWindowInsetsListener((v,in)->ViewerPanel.insets(v,in,panel));
         setContentView(root);
         scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
         automatic=label("",16,true);automatic.setVisibility(View.GONE);
         automatic.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(automatic);
         notice=label("",15,false);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(notice);
-        thumbnail=button("Guardar miniatura",false,this::saveThumbnail);
-        thumbnail.setVisibility(View.GONE);root.addView(thumbnail);
-        LinearLayout tools=new LinearLayout(this);root.addView(tools);
-        controls=button("Controles",true,this::remoteActions);controls.setVisibility(View.GONE);
         exit=button("Volver",false,()->{if(link!=null || quick!=null && quick.listening())end("Conexión cerrada.");else finish();});
-        tools.addView(controls,new LinearLayout.LayoutParams(0,-2,1));
-        tools.addView(exit,new LinearLayout.LayoutParams(0,-2,1));
+        root.addView(exit,new LinearLayout.LayoutParams(-1,-2));
         if(getIntent().getBooleanExtra("quick",false))quick=new QuickLobby(this);
         home();
     }
@@ -203,7 +187,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     void profileUpdated(){
         if(viewer==null){ready("Equipo guardado.");return;}
-        thumbnail.setText("Guardar miniatura");progress("Equipo guardado.");
+        panel.saved();progress("Equipo guardado.");
     }
     private void saveThumbnail(){
         PairingViewer source=viewer;
@@ -219,6 +203,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     void ready(String message){
         if(!available())return;
+        if(panel!=null){showVideo(true);progress(message);return;}
         page("Conexión verificada");
         paragraph("Cada persona elige qué acepta y dónde lo guarda. "+(link.streaming()?"Hasta 300 GB por archivo.":"Este equipo admite hasta 25 MiB por archivo."));
         if(quick!=null)action(quick.saved()?"Editar alias":"Guardar equipo",false,quick::save);
@@ -300,7 +285,10 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
                 .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,item.name),SAVE);
         });
     }
-    @Override public void progress(String message){notice.setText(message);}
+    @Override public void progress(String message){
+        notice.setText(message);
+        if(panel!=null && panel.getVisibility()==View.VISIBLE)panel.status(message);
+    }
     @Override public void fileProgress(boolean sending,int percent){
         FileTransferService.update(this,sending,percent);
     }
@@ -317,7 +305,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if((request!=OPEN && request!=SAVE) || !selecting || !pickerOpen || pickerRequest!=request)return;
         pickerOpen=selecting=false;pickerRequest=0;
         DirectTransfer target=selected;selected=null;
-        if(!available() || viewer!=null || sharing!=null || ShareSession.current!=null){
+        if(!available() || (viewer!=null && (request!=OPEN || !fileMode())) || sharing!=null || ShareSession.current!=null){
             stopFile("La selección se canceló.");return;
         }
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
@@ -377,34 +365,52 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     private void view(String sdp,boolean control){
         if(!available() || viewer!=null || ShareSession.current!=null)return;
-        scroll.setVisibility(View.GONE);
-        thumbnail.setVisibility(quick!=null?View.VISIBLE:View.GONE);
-        if(quick!=null)thumbnail.setText(quick.saved()?"Guardar miniatura":"Guardar equipo");
         viewer=new PairingViewer(this,this::progress,()->end(notice.getText().toString()),
-            enabled->controls.setVisibility(enabled?View.VISIBLE:View.GONE),control,"android".equals(peerPlatform));
-        root.addView(viewer.view(),0,new LinearLayout.LayoutParams(-1,0,1));
+            enabled->{if(panel!=null)panel.controls(enabled);},control,"android".equals(peerPlatform));
+        panel=new ViewerPanel(this,viewer,peerPlatform,()->end("Conexión cerrada."),
+            quick!=null?this::saveThumbnail:null,quick!=null && quick.saved(),this::sendFromViewer);
+        root.addView(panel,new LinearLayout.LayoutParams(-1,0,1));showVideo(true);
         viewer.receiveDirect(sdp,link.ice(),answer->{
             if(!available() || !link.send(json("t","answer","sdp",answer)))end("No se pudo responder a la invitación.");
         });
     }
-    private void remoteActions(){
-        PairingViewer v=viewer;
-        if(v==null || controls.getVisibility()!=View.VISIBLE)return;
-        boolean touch="android".equals(peerPlatform);
-        String[] names=touch?new String[]{"Puntero y zoom","Volver a solo video"}:
-            new String[]{"Puntero y zoom","Volver a solo video",v.stage.keyboard?"Ocultar teclado":"Teclado","Intro","Tab","Esc","Copiar","Pegar"};
-        new AlertDialog.Builder(this).setTitle("Controles de asistencia").setItems(names,(d,i)->{
-            if(viewer!=v || controls.getVisibility()!=View.VISIBLE)return;
-            switch(i){
-                case 0:v.stage.showControls();break;
-                case 1:v.disableControl();break;
-                case 2:v.stage.post(()->{if(viewer==v && controls.getVisibility()==View.VISIBLE)v.stage.toggleKeyboard();});break;
-                case 3:v.key("Enter",0);break;
-                case 4:v.key("Tab",0);break;
-                case 5:v.key("Escape",0);break;
-                case 6:case 7:v.key(i==6?"KeyC":"KeyV","macos".equals(peerPlatform)?Shortcut.META:Shortcut.CTRL);break;
-            }
-        }).setNegativeButton("Cerrar",null).show();
+    private void showVideo(boolean show){
+        panel.setVisibility(show?View.VISIBLE:View.GONE);
+        int other=show?View.GONE:View.VISIBLE;
+        scroll.setVisibility(other);notice.setVisibility(other);exit.setVisibility(other);
+        ViewerPanel.immersive(root,show);
+    }
+    // Only the Mac currently accepts transfers during video, after ending input.
+    private boolean fileMode(){
+        return panel!=null && panel.getVisibility()==View.GONE && "macos".equals(peerPlatform)
+            && !viewer.authorized();
+    }
+    private void sendFromViewer(){
+        if(viewer==null || !available() || transfer!=null || selecting)return;
+        if(!"macos".equals(peerPlatform)){
+            new AlertDialog.Builder(this).setTitle("Enviar archivo")
+                .setMessage("Este equipo pausa los archivos al compartir pantalla. Para enviar uno, cierra la conexión, vuelve a conectar y elige Enviar archivo antes de compartir pantalla.")
+                .setPositiveButton("Entendido",null).show();
+            return;
+        }
+        PairingViewer current=viewer;
+        if(current.authorized()){
+            new AlertDialog.Builder(this).setTitle("¿Pasar a solo video?")
+                .setMessage("Para enviar un archivo a la Mac se retira el control. La Mac debe aceptar el archivo. Para volver a controlar tendrás que reconectar.")
+                .setNegativeButton("Cancelar",null)
+                .setPositiveButton("Solo video y enviar",(d,i)->openFromViewer(current)).show();
+        }else openFromViewer(current);
+    }
+    private void openFromViewer(PairingViewer current){
+        if(viewer!=current || !available() || !active || transfer!=null || selecting || ShareSession.current!=null)return;
+        current.disableControl();
+        showVideo(false);page("Enviar archivo");
+        preparePicker(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),OPEN);
+    }
+    @Override public void onBackPressed(){
+        if(panel!=null && panel.expanded())panel.collapse();
+        else if(viewer!=null)end("Conexión cerrada.");
+        else super.onBackPressed();
     }
     @Override public void failure(String reason){end(reason);}
     void end(String reason){
@@ -412,11 +418,13 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(transfer!=null)transfer.cancel("Conexión cerrada.");
         releaseFile();
         if(sharing!=null)sharing.stop(reason);
-        if(viewer!=null){viewer.close();root.removeView(viewer.view());viewer=null;}
+        if(viewer!=null){
+            viewer.close();root.removeView(panel);viewer=null;panel=null;
+            ViewerPanel.immersive(root,false);
+        }
         if(quick!=null)quick.close();
         if(link!=null)link.close();link=null;
-        thumbnail.setVisibility(View.GONE);
-        controls.setVisibility(View.GONE);scroll.setVisibility(View.VISIBLE);
+        scroll.setVisibility(View.VISIBLE);exit.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
         mediaRequested=selecting=false;selected=null;peerPlatform=null;
         if(!isFinishing() && !isDestroyed()){home();notice.setText(reason);}
         finishing=false;
@@ -432,7 +440,8 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override protected void onStop(){
         if(quick!=null && quick.listening())end("Se detuvo la recepción de llamadas al salir de esta pantalla.");
-        if(viewer!=null)end("Se cerró la asistencia al salir del visor.");
+        if(viewer!=null && !(pickerOpen && pickerRequest==OPEN && fileMode()))
+            end("Se cerró la asistencia al salir del visor.");
         super.onStop();
     }
     @Override protected void onDestroy(){end("Sesión finalizada.");super.onDestroy();}

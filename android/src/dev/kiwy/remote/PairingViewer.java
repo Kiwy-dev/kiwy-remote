@@ -46,7 +46,8 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
         screen=new SurfaceViewRenderer(app);
         screen.setKeepScreenOn(true);
         screen.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        stage=new Stage(app,this,screen,0);stage.touchOnly=touchOnly;stage.control(false);
+        int cursor=app.getSharedPreferences("kiwy",Activity.MODE_PRIVATE).getInt("pointer.style",0);
+        stage=new Stage(app,this,screen,cursor>=0 && cursor<PointerDesign.LABELS.length?cursor:0);stage.touchOnly=touchOnly;stage.control(false);
         try{
             PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(app.getApplicationContext())
                 .setEnableInternalTracer(false).createInitializationOptions());
@@ -183,7 +184,7 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
     private boolean channelOpen(){
         return !closed && input!=null && input.state()==DataChannel.State.OPEN;
     }
-    private boolean authorized(){return gate.allowed(rendered,channelOpen());}
+    boolean authorized(){return gate.allowed(rendered,channelOpen());}
     private void updateAccess(){
         if(closed)return;
         boolean enabled=authorized();

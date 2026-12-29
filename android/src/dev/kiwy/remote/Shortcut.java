@@ -77,6 +77,38 @@ final class Shortcut {
         return result.isEmpty()?all.subList(0,4):result;
     }
 
+    /** Direct, Quick and temporary assistance share an input channel without SAS. */
+    static List<Shortcut> compatible(String platform){
+        if("android".equalsIgnoreCase(platform))return java.util.Collections.emptyList();
+        boolean mac="macos".equalsIgnoreCase(platform);
+        if(!mac && !"windows".equalsIgnoreCase(platform)){
+            List<Shortcut> navigation=new ArrayList<>();
+            for(Shortcut item:keys())if(!"Delete".equals(item.code))navigation.add(item);
+            return navigation;
+        }
+        List<Shortcut> items=choices(mac);
+        // SessionInput.VirtualKey ignores MetaLeft. Sending Win+D would just type D.
+        items.removeIf(item->item.secure || (!mac && (item.mods&META)!=0));
+        return items;
+    }
+
+    static List<Shortcut> remote(String platform,java.util.Set<String> saved){
+        List<Shortcut> all=compatible(platform);
+        if(all.isEmpty())return all;
+        List<Shortcut> result=new ArrayList<>();
+        if(saved!=null)for(Shortcut item:all){
+            if(saved.contains(item.id()))result.add(item);
+            if(result.size()==LIMIT)break;
+        }
+        if(!result.isEmpty())return result;
+
+        boolean mac="macos".equalsIgnoreCase(platform);
+        if(!mac && !"windows".equalsIgnoreCase(platform))return all.subList(0,3);
+        // Copy, paste, switch apps, Spotlight or Task Manager, Escape and Enter.
+        Shortcut[] edit=editing(mac),special=system(mac),nav=keys();
+        return java.util.Arrays.asList(edit[0],edit[1],special[1],special[2],nav[0],nav[2]);
+    }
+
     private static ByteBuffer event(boolean down,int flags,String code){
         byte[] bytes=code.getBytes(StandardCharsets.US_ASCII);
         return ByteBuffer.allocate(4+bytes.length).put((byte)(down?5:6)).put((byte)flags)

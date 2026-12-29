@@ -31,6 +31,15 @@ La autorización afecta solo a las llamadas que recibes de ese equipo mientras t
 
 Mientras ves video de un equipo guardado puedes tocar **Guardar miniatura**. Se guarda un solo cuadro remoto en los archivos privados de este Android. No se captura la pantalla local. Usa **Editar u olvidar → Olvidar** para retirar la miniatura y el registro o **Borrar historial y guardados** para vaciar la lista de ese servidor.
 
+## Panel lateral del visor desde 0.20.1
+
+En **Por código**, **Directo** y **Asistencia temporal**, toca la pestaña izquierda o deslízala hacia el centro. La imagen ocupa el área disponible tanto en horizontal como en vertical. Toca fuera o pulsa Atrás para cerrar el panel. **Cerrar conexión** termina la sesión. La opción **Mantener abiertos los atajos** también se aplica a este visor.
+
+- Cuando te autoricen y veas la imagen, usa **Puntero y zoom**. Con un dedo mueves el cursor y con un toque haces clic. En un escritorio, toca con dos dedos para el clic derecho y deslízalos juntos para desplazar. Separa los dedos para ampliar.
+- Para macOS y Windows, **Teclado** permite escribir. En el panel se muestran hasta seis atajos compatibles según tus preferencias. **Todos los atajos** abre la lista completa. Mac incluye Spotlight y Cambiar app. Windows incluye el Administrador de tareas y Alt + Tab. En estos modos no se envían Ctrl + Alt + Supr ni atajos de la tecla Windows. Copiar y pegar actúan en el equipo remoto.
+- Al ver otro Android, el panel ofrece gestos y ajustes de zoom. Para recibir una conexión desde una Mac o PC, abre **Por código → Conectarme**, deja visible **Tu número** y marca ese número desde la computadora. En el celular elige **Aceptar → Compartir este Android** dentro de la sesión y autoriza la pantalla y, si lo deseas, los gestos.
+- En **Por código**, usa **Guardar equipo** y después **Guardar miniatura** para recordar el escritorio. En **Por código** y **Directo**, al ver una Mac compatible, **Enviar archivo** abre el selector después de retirar el control. La Mac deberá aceptar el archivo. Para recuperar el control, inicia una nueva conexión. En Windows y Android envía el archivo antes de compartir la pantalla.
+
 ## Archivos en Por código y Directo
 
 Con dos equipos compatibles con v2 puedes enviar un archivo por vez de hasta **300 GB decimales**. Elige un archivo de tamaño conocido y mantén la conexión hasta que el receptor confirme el guardado. Kiwy lee bloques de 36 KiB y comprueba el tamaño y SHA-256 al final. La transferencia usa WebRTC cifrado. No genera una segunda copia completa en la caché.
@@ -64,7 +73,7 @@ Usa un servidor HTTPS de vinculación que reconozcas y comprueba su dominio ante
 
 Elige **Vincular sin VPN → Escanear invitación** para el QR temporal. También puedes pegar la invitación completa o escribir la dirección del servidor y los 12 dígitos. El QR de **Controlar con Tailscale** es distinto y sirve para las conexiones privadas de la siguiente sección.
 
-La asistencia muestra una sola pantalla sin audio ni transferencia de archivos. **Controles** aparece al recibir la imagen y el permiso explícito del anfitrión. Mueve un dedo para desplazar el puntero, toca para pulsar y mantén pulsado para arrastrar. Usa dos dedos para desplazar el contenido o sepáralos para ampliar. También hay botones en **Controles → Puntero y zoom**. El teclado remoto solo está disponible para computadoras compatibles. Puedes volver a **Solo video** o salir en cualquier momento. Al dejar la app, la asistencia como visor se cierra.
+La asistencia muestra una sola pantalla sin audio ni transferencia de archivos. Los controles de la pestaña izquierda se habilitan al recibir la imagen y el permiso explícito del anfitrión. Mueve un dedo para desplazar el puntero, toca para pulsar y mantén pulsado para arrastrar. Usa dos dedos para desplazar el contenido o sepáralos para ampliar. También hay botones en **Pestaña izquierda → Puntero y zoom**. El teclado remoto solo está disponible para computadoras compatibles. Puedes volver a **Solo video** o salir en cualquier momento. Al dejar la app, la asistencia como visor se cierra.
 
 ### Compartir este Android
 
@@ -136,7 +145,7 @@ En **Configuración → Cursor** toca Menta, Clásico u Órbita para previsualiz
 
 Los trazos y tiempos se generaron con Gemini y se adaptaron a Canvas en `PointerDesign.java` y `PointerMotion.java`. El teléfono dibuja el cursor localmente sin conectarse a Gemini ni necesitar credenciales.
 
-## Controles
+## Controles en el modo Tailscale
 
 Toca la pestaña izquierda para abrir **Atajos**. Se oculta tras cuatro segundos de inactividad, al tocar fuera del panel o al usar una tarjeta. Cuando usas el teclado, un servicio de accesibilidad o la opción **Mantener abiertos los atajos**, el panel espera a que lo cierres. **Silenciar** y **Oír audio** controlan el sonido en el teléfono. **Salir** vuelve a Mis equipos sin cerrar tu sesión.
 

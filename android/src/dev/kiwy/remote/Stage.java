@@ -164,6 +164,8 @@ final class Stage extends FrameLayout {
         labels[1]=labels[0];
         return java.util.Arrays.copyOfRange(labels,1,labels.length);
     }
+    void tapHere(){if(touchOnly)command(0);}
+    void resetZoom(){command(touchOnly?12:13);}
     void showControls(){
         if(!enabled)return;
         String[] labels=controls();

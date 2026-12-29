@@ -14,7 +14,7 @@ final class ShareSession {
     private final Handler main=new Handler(Looper.getMainLooper());
     private final ExecutorService io=Executors.newSingleThreadExecutor();
     private final Runnable expiry=()->stop("La sesión venció.");
-    private final Runnable timeout=()->stop("No llegó imagen. Prueba otra red o revisa TURN.");
+    private final Runnable timeout=()->stop(isDirect()?"No llegó imagen. Prueba otra red.":"No llegó imagen. Prueba otra red o revisa TURN.");
     String peer,check,pin,invite,token,message;
     boolean approved,ready,canControl,control,sharing,connected,starting;
     private boolean confirming,received;
@@ -23,7 +23,21 @@ final class ShareSession {
     ShareProjection service;
     Consumer<String> ui;
     private ShareMedia media;
+    private Consumer<String> directOffer,directEnd;
+
+    /** Only a mutually verified direct link may supply the media signaling path. */
+    void startDirect(String name,JSONArray ice,boolean allowInput,Consumer<String> offer,Consumer<String> end){
+        if(current!=null || origin!=null)throw new IllegalStateException();
+        current=this;peer=name;servers=ice;canControl=allowInput;ready=true;
+        directOffer=offer;directEnd=end;
+        change("Conexión directa verificada. Elige qué quieres compartir.");
+    }
+    void directAnswer(String sdp){
+        if(this!=current || directOffer==null || received || media==null)return;
+        received=true;media.answer(sdp);
+    }
     ShareSession(String host){origin=host;}
+    boolean isDirect(){return origin==null;}
     void start(String name){
         if(current!=null)return;
         current=this;
@@ -102,6 +116,8 @@ final class ShareSession {
         catch(RuntimeException|LinkageError e){stop("Android no pudo compartir la pantalla. Vuelve a autorizar la captura.");}
     }
     void offer(String sdp){
+        if(current!=this)return;
+        if(directOffer!=null){directOffer.accept(sdp);return;}
         post("signal",json("type","offer","sdp",sdp),r->{
             if(!r.optBoolean("ok"))stop("El servidor no aceptó la sesión.");
         });
@@ -130,5 +146,8 @@ final class ShareSession {
         revoke(origin,token);token=invite=pin=check=null;
         if(ui!=null)ui.accept(reason);
         ui=null;
+        if(directEnd!=null){
+            Consumer<String> end=directEnd;directEnd=directOffer=null;end.accept(reason);
+        }
     }
 }

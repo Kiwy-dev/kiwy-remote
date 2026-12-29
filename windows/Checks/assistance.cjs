@@ -82,7 +82,8 @@ async function run(browser,grant){
     console.log('Synthetic WebRTC screen passed: '+(grant?'input, F8 release, revoke':'view only'));
   }finally{await Promise.all([a.close(),b.close()]);}
 }
-(async()=>{
+module.exports={open,post,event};
+if(require.main===module)(async()=>{
   const browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH});
   try{await run(browser,false);await run(browser,true);}finally{await browser.close();}
 })().catch(e=>{console.error(e.name, e.stack?.split('\n').filter(l=>l.includes('assistance.cjs')).join('\n'));process.exitCode=1;});

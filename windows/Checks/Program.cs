@@ -47,6 +47,7 @@ foreach(int delay in new[]{2,4,8,16,30,60,0})
 Console.WriteLine("Bounded recovery and grant revalidation passed");
 
 await PairingChecks.Run();
+await DirectChecks.Run();
 if(args.Contains("--local-pairing"))await PairingIntegration.Run();
 
 if(DeviceInbox.FolderName("Mac_a1-Z")!="Equipo-~Mac_a1-~Z" ||

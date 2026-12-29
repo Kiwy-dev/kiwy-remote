@@ -1,0 +1,394 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct DirectView:View {
+    @StateObject private var model:DirectSession
+    let permission:(String)->Void
+    @Environment(\.dismiss) private var dismiss
+    private final class Options:ObservableObject {
+        @Published var reading=false
+        @Published var showShare=false
+    }
+    @StateObject private var options=Options()
+
+    @MainActor init(role:DirectRole,permission:@escaping(String)->Void) {
+        _model=StateObject(wrappedValue:DirectSession(role))
+        self.permission=permission
+    }
+    private func end(){model.stop();dismiss()}
+    private func loadQR(_ data:Data){
+        guard !options.reading else{return}
+        options.reading=true
+        let step=model.phase,role=model.role
+        Task {
+            let result=await Task.detached(priority:.userInitiated){try DirectQR.read(data)}.result
+            options.reading=false
+            guard step==model.phase,role==model.role else{return}
+            switch result {
+            case .success(let text):insert(text)
+            case .failure:model.notice="No pude leer el QR. Selecciona la imagen completa o pega el código."
+            }
+        }
+    }
+    private func insert(_ value:String){
+        let text=value.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard text.utf8.count<=24576,text.hasPrefix(model.creating ? "K1A.":"K1O.") else{
+            model.notice=model.creating ? "Pega la respuesta K1A del otro equipo.":"Pega una invitación K1O de Directo."
+            return
+        }
+        model.input=text;model.notice="Código cargado. Comprueba su procedencia antes de continuar."
+    }
+    private func paste(){
+        let board=NSPasteboard.general
+        if let text=board.string(forType:.string),!text.isEmpty {insert(text)}
+        else if let data=board.data(forType:.png) ?? board.data(forType:.tiff) {loadQR(data)}
+        else {model.notice="Copia primero el código o la imagen del QR."}
+    }
+    private func openQR(){
+        let panel=NSOpenPanel()
+        panel.title="Leer QR de una imagen"
+        panel.prompt="Leer QR";panel.allowedContentTypes=[.png,.jpeg,.heic,.tiff]
+        panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        guard panel.runModal() == .OK,let url=panel.url else{return}
+        guard let props=try? url.resourceValues(forKeys:[.isRegularFileKey,.fileSizeKey]),
+              props.isRegularFile==true,let size=props.fileSize,size<=16*1024*1024,
+              let data=try? Data(contentsOf:url,options:.mappedIfSafe) else{
+            model.notice="Elige una imagen de hasta 16 MB.";return
+        }
+        loadQR(data)
+    }
+    private func copy(_ image:NSImage?=nil) {
+        let board=NSPasteboard.general
+        board.clearContents()
+        let ok:Bool
+        if let image {ok=board.writeObjects([image])}
+        else {ok=board.setString(model.code,forType:.string)}
+        if ok {board.setData(Data(),forType:NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))}
+        model.notice=ok ? (image==nil ? "Código copiado.": "QR copiado."):"No pude copiar al portapapeles."
+    }
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:0) {
+            HStack(spacing:12) {
+                RoleIcon(symbol:"qrcode")
+                VStack(alignment:.leading,spacing:3) {
+                    Text("Directo").font(.system(size:23,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
+                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let end=model.expiry {
+                    Text("Vence a las "+end.formatted(date:.omitted,time:.standard)).font(.callout.monospacedDigit())
+                }
+                Button(model.phase == .entry ? "Cerrar":"Terminar",action:end).controlSize(.large)
+            }.padding(.horizontal,22).padding(.vertical,15)
+            Divider()
+            ScrollView {
+                VStack(alignment:.leading,spacing:15) {
+                    if !model.notice.isEmpty {Notice(message:model.notice)}
+                    switch model.phase {
+                    case .entry:entry
+                    case .working:
+                        HStack(spacing:12){ProgressView().controlSize(.small);Text("Espera un momento.")}
+                    case .exchange:exchange
+                    case .compare:comparison
+                    case .ready:
+                        DirectReady(model:model,files:model.files,permission:permission,showShare:$options.showShare)
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(22)
+            }.id(model.phase)
+        }.frame(width:706,height:model.screen == .watching ? 590:505)
+        .background(KiwyStyle.surface).tint(KiwyStyle.tint)
+        .interactiveDismissDisabled(model.phase != .entry)
+        .onDisappear {model.stop()}
+        .onChange(of:model.phase){step in if step == .entry {options.showShare=false}}
+        .onChange(of:model.notice){message in
+            if !message.isEmpty {
+                NSAccessibility.post(element:NSApp as Any,notification:.announcementRequested,
+                    userInfo:[.announcement:message,.priority:NSAccessibilityPriorityLevel.medium.rawValue])
+            }
+        }
+    }
+    private var subtitle:String {
+        switch model.phase {
+        case .entry:return "1 de 3  ·  Elige cómo conectar"
+        case .exchange,.working:return "2 de 3  ·  Intercambia los códigos"
+        case .compare:return "3 de 3  ·  Verifica ambos equipos"
+        case .ready:return "Conexión cifrada  ·  Solo esta sesión"
+        }
+    }
+    private var entry:some View {
+        VStack(alignment:.leading,spacing:14) {
+            Picker("Cómo conectar",selection:$model.role) {
+                Text("Crear invitación").tag(DirectRole.create)
+                Text("Tengo una invitación").tag(DirectRole.join)
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.large)
+                .onChange(of:model.role){_ in model.input="";model.notice=""}
+            VStack(alignment:.leading,spacing:11) {
+                SectionCaption(model.creating ? "Esta Mac inicia la conexión":"Conéctate desde esta Mac")
+                if model.creating {
+                    StepLine(1,"Envía el QR o código al otro equipo. Tu pantalla sigue privada.")
+                    StepLine(2,"Pega aquí la respuesta que genere ese equipo.")
+                    StepLine(3,"Compara la huella. Después podrán enviarse archivos y tú podrás compartir esta pantalla.")
+                } else {
+                    Guidance(text:"Pega el código K1O o abre su QR. Envía tu respuesta a quien te invitó y comparen la huella.")
+                    importCode
+                }
+            }.card()
+            VStack(alignment:.leading,spacing:6) {
+                Picker("Red",selection:$model.internet) {
+                    Text("Internet · STUN").tag(true)
+                    Text("Sin STUN").tag(false)
+                }.pickerStyle(.segmented).controlSize(.regular).fixedSize()
+                Guidance(text:model.internet ?
+                    "Cloudflare recibe tu IP para buscar una ruta directa mediante STUN. Los códigos incluyen direcciones de red. Envíalos solo a quien conoces." :
+                    "Sin consulta de IP a Cloudflare. Recomendado para una misma red. Esto no limita la dirección del otro equipo a la red local.")
+            }
+            HStack {
+                Button(model.creating ? "Generar invitación":"Generar respuesta"){model.begin()}
+                    .buttonStyle(KiwyAction()).disabled(options.reading || (!model.creating && model.input.isEmpty))
+                Spacer()
+                Text("Código de 5 min  ·  Sesión de 30 min").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private var importCode:some View {
+        VStack(alignment:.leading,spacing:9) {
+            TextField(model.creating ? "Respuesta K1A…":"Invitación K1O…",text:$model.input)
+                .textFieldStyle(.roundedBorder).controlSize(.large)
+                .accessibilityLabel(model.creating ? "Código de respuesta":"Código de invitación")
+            HStack(spacing:10) {
+                Button(action:paste){Label("Pegar código o QR",systemImage:"doc.on.clipboard")}
+                Button(action:openQR){Label("Abrir imagen…",systemImage:"photo")}
+                if options.reading {ProgressView().controlSize(.small)}
+            }.disabled(options.reading)
+        }
+    }
+    private var exchange:some View {
+        let image=DirectQR.image(model.code)
+        return HStack(alignment:.top,spacing:20) {
+            if let image {
+                VStack(spacing:14) {
+                    Image(nsImage:image).resizable().interpolation(.none).scaledToFit().frame(width:268,height:268)
+                        .accessibilityLabel(model.creating ? "QR de invitación":"QR de respuesta")
+                    Button("Copiar imagen del QR"){copy(image)}
+                }
+            }
+            VStack(alignment:.leading,spacing:13) {
+                SectionCaption(model.creating ? "Envía la invitación":"Devuelve tu respuesta")
+                Guidance(text:model.creating ?
+                    "En el otro equipo abre Directo → Tengo una invitación. Pega el código o lee este QR y genera la respuesta." :
+                    "Envíala al equipo que te invitó. Ahí deben pegarla o abrir tu QR y pulsar Conectar.")
+                Button(action:{copy()}){Label(model.creating ? "Copiar invitación":"Copiar respuesta",systemImage:"doc.on.doc")}.buttonStyle(KiwyAction())
+                if image==nil {Guidance(text:"El código es demasiado largo para un QR. Cópialo completo.")}
+                Divider()
+                if model.creating {
+                    SectionCaption("Recibe la respuesta")
+                    importCode
+                    Button("Conectar"){model.apply()}.buttonStyle(KiwyAction()).disabled(options.reading || model.input.isEmpty)
+                } else {
+                    HStack{ProgressView().controlSize(.small);Text("Esperando conexión…")}
+                    Guidance(text:"Deja esta ventana abierta. Si la red bloquea la conexión directa, prueba otra red.")
+                }
+            }
+        }
+    }
+    private var comparison:some View {
+        let groups=stride(from:0,to:model.check.count,by:4).map{String(model.check.dropFirst($0).prefix(4))}.joined(separator:"  ")
+        return VStack(alignment:.leading,spacing:18) {
+            SectionCaption("Compara los 20 caracteres")
+            Guidance(text:"Lee los cinco grupos en voz alta por teléfono o en persona. Si uno cambia, termina la sesión. No uses el mismo chat por el que enviaste la invitación.")
+            Text(groups).font(.system(size:28,weight:.semibold,design:.monospaced))
+                .minimumScaleFactor(0.7).lineLimit(1).frame(maxWidth:.infinity).padding(.vertical,28)
+                .foregroundStyle(KiwyStyle.onDark).background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:14))
+                .accessibilityLabel(model.check.map(String.init).joined(separator:" "))
+            HStack(spacing:14) {
+                if model.confirmed {ProgressView().controlSize(.small);Text("Esperando que confirme el otro equipo…")}
+                else {Button("Los cinco grupos coinciden"){model.confirm()}.buttonStyle(KiwyAction())}
+                Button("No coinciden · Salir",role:.destructive,action:end)
+            }
+            Guidance(text:"Ningún equipo puede enviar archivos ni compartir su pantalla hasta que ambos confirmen.")
+        }.card()
+    }
+}
+
+private struct DirectCanvas:NSViewRepresentable {
+    let view:NSView
+    func makeNSView(context:Context)->NSView {view}
+    func updateNSView(_ view:NSView,context:Context){}
+}
+
+private struct DirectReady:View {
+    @ObservedObject var model:DirectSession
+    @ObservedObject var files:DirectFiles
+    let permission:(String)->Void
+    @Binding var showShare:Bool
+    private final class Permissions:ObservableObject {
+        @Published var screenOK=false
+        @Published var accessOK=false
+    }
+    @StateObject private var permissions=Permissions()
+    private func refresh(){
+        permissions.screenOK=CGPreflightScreenCaptureAccess();permissions.accessOK=AXIsProcessTrusted()
+    }
+    private func send(){
+        let panel=NSOpenPanel()
+        panel.canChooseDirectories=false;panel.allowsMultipleSelection=false
+        panel.title="Enviar un archivo al equipo verificado"
+        panel.message="Se enviarán el nombre, tamaño y huella del archivo. El contenido se envía después de que la otra persona lo acepte."
+        panel.prompt="Proponer envío"
+        guard panel.runModal() == .OK,let url=panel.url,model.allowFiles else{return}
+        files.choose(url)
+    }
+    private func accept(_ file:DirectFile){
+        let panel=NSSavePanel()
+        panel.nameFieldStringValue=file.name
+        panel.directoryURL=try? ReceiveFolders.standard.resolve(nil)
+        panel.canCreateDirectories=true
+        panel.message="Elige un nombre nuevo. Kiwy verificará el contenido antes de guardarlo y no lo abrirá."
+        panel.prompt="Aceptar y guardar"
+        let choice=panel.runModal()
+        guard let current=files.incoming,current.id==file.id,model.allowFiles else{return}
+        if choice == .OK,let url=panel.url {files.accept(url)}
+        else{files.cancel(file.id)}
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:15) {
+            screen
+            if model.allowFiles || files.busy || files.lastSaved != nil {transfers}
+            else if model.control || model.requested {
+                Guidance(text:"Para enviar o aceptar archivos, retira primero el control remoto.")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in
+            if showShare {refresh()}
+        }
+    }
+    @ViewBuilder private var screen:some View {
+        switch model.screen {
+        case .idle:
+            if model.creating {
+                VStack(alignment:.leading,spacing:13) {
+                    HStack {
+                        RoleIcon(symbol:"rectangle.on.rectangle")
+                        VStack(alignment:.leading,spacing:5){
+                            SectionCaption("Tu pantalla sigue privada")
+                            Guidance(text:"Elige un monitor y decide si das control.")
+                        }
+                        Spacer()
+                        Button(showShare ? "Ocultar opciones":"Compartir pantalla…"){
+                            showShare.toggle();if showShare {refresh()}
+                        }.disabled(files.busy).controlSize(.large)
+                    }
+                    if showShare {
+                        Divider()
+                        if !permissions.screenOK {guide(true)}
+                        else {
+                            Button("Solo imagen · Elegir pantalla…"){model.share(control:false)}
+                                .buttonStyle(KiwyAction()).disabled(files.busy)
+                            if !permissions.accessOK {guide(false)}
+                            else {
+                                Button("Imagen y control · Elegir pantalla…"){model.share(control:true)}
+                                    .controlSize(.large).disabled(files.busy)
+                                Guidance(text:"El otro equipo podrá usar tu mouse y teclado y modificar archivos. Cierra datos privados. Retira el control con Control + Mayús + F8 o desde la barra de menús.")
+                            }
+                        }
+                    }
+                    if files.busy {Guidance(text:"Termina la transferencia antes de compartir pantalla.")}
+                }.card()
+            } else {
+                HStack {
+                    RoleIcon(symbol:"display")
+                    Guidance(text:"Para ver la pantalla del otro equipo, pídele que elija Compartir pantalla. También puedes enviar archivos.")
+                }.card()
+            }
+        case .creating,.joining:
+            HStack {ProgressView().controlSize(.small);Text("Conectando la pantalla…");Spacer();revoke}.card()
+        case .sharing:
+            HStack {
+                RoleIcon(symbol:"rectangle.on.rectangle")
+                VStack(alignment:.leading,spacing:5) {
+                    SectionCaption(model.control ? "El otro equipo controla esta Mac":"Compartiendo la pantalla")
+                    Guidance(text:model.requested || model.control ? "Retira el control desde la barra de menús o con Control + Mayús + F8.":"Solo imagen. Para dejar de compartir, termina la sesión.")
+                }
+                Spacer();revoke
+            }.card()
+        case .offered:
+            VStack(alignment:.leading,spacing:12) {
+                SectionCaption("El otro equipo ofrece su pantalla")
+                Guidance(text:model.requested ? "Permitirá usar el teclado y mouse en esta sesión. Para salir del control, pulsa "+releaseKey+".":"La sesión es de solo imagen.")
+                if files.busy {Guidance(text:"Finaliza o cancela la transferencia para continuar.")}
+                Button(model.requested ? "Aceptar pantalla y control":"Ver pantalla"){model.viewScreen()}
+                    .buttonStyle(KiwyAction()).disabled(files.busy)
+            }.card()
+        case .watching:
+            VStack(alignment:.leading,spacing:9) {
+                DirectCanvas(view:model.media.view).frame(width:660,height:380)
+                    .accessibilityLabel("Pantalla del equipo verificado")
+                HStack {
+                    Guidance(text:model.control ? "Haz clic en la imagen para controlar. Pulsa "+releaseKey+" para volver.":"Solo imagen.")
+                    Spacer();revoke
+                }
+            }
+        }
+    }
+    private var releaseKey:String {UserDefaults.standard.bool(forKey:"KiwyReleaseF9") ? "F9":"F8"}
+    @ViewBuilder private var revoke:some View {
+        if model.control || model.requested {
+            Button(model.creating ? "Retirar control":"Dejar de controlar",role:.destructive){model.revoke()}.controlSize(.large)
+        }
+    }
+    @ViewBuilder private func guide(_ screen:Bool)->some View {
+        let setting=screen ? "Grabación de pantalla y del audio del sistema":"Accesibilidad"
+        Guidance(text:(screen ? "Para mostrar tu monitor":"Solo para dar control")+", ve a Configuración del Sistema → Privacidad y seguridad → "+setting+". Activa Kiwy Remote y vuelve a comprobar. Si macOS pide reabrir Kiwy, necesitarás una nueva invitación.")
+        HStack {
+            Button("Solicitar permiso"){permission(screen ? "screen":"control");refresh()}
+            Button("Comprobar"){refresh()}
+        }
+    }
+    private var transfers:some View {
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                RoleIcon(symbol:"doc.on.doc")
+                VStack(alignment:.leading,spacing:4) {
+                    SectionCaption("Archivos cifrados")
+                    Guidance(text:"Hasta 25 MB por archivo. Quien recibe elige dónde guardarlo.")
+                }
+                Spacer()
+                Button(files.preparing ? "Preparando…":"Enviar archivo…",action:send)
+                    .buttonStyle(KiwyAction()).disabled(!model.allowFiles || files.preparing || files.outgoing != nil)
+            }
+            if let file=files.incoming {
+                Divider()
+                Text("Te envían "+file.label).font(.headline).textSelection(.enabled)
+                if let url=files.destination {
+                    Text(url.path).font(.callout).textSelection(.enabled)
+                    progress(file,completed:files.received)
+                } else {
+                    HStack {
+                        Button("Aceptar y guardar…"){accept(file)}.buttonStyle(KiwyAction()).disabled(!model.allowFiles)
+                        Button("Rechazar",role:.destructive){files.cancel(file.id)}
+                    }
+                }
+            }
+            if let file=files.outgoing {
+                Divider()
+                Text("Enviando "+file.label).font(.headline)
+                if !files.accepted {Guidance(text:"Esperando que lo acepten…")}
+                progress(file,completed:files.sent)
+            }
+            if !files.notice.isEmpty {Guidance(text:files.notice)}
+            if let url=files.lastSaved {
+                Text(url.path).textSelection(.enabled).font(.callout)
+                Button("Mostrar en Finder"){NSWorkspace.shared.activateFileViewerSelecting([url])}.disabled(!model.allowFiles)
+            }
+        }.card()
+    }
+    private func progress(_ file:DirectFile,completed:Int)->some View {
+        HStack {
+            ProgressView(value:Double(completed),total:Double(file.size)).accessibilityLabel("Transferencia de "+file.name)
+            Text(String(completed*100/file.size)+" %").monospacedDigit()
+            Button("Cancelar"){files.cancel(file.id)}
+        }
+    }
+}

@@ -22,6 +22,7 @@ public partial class PairingPanel : UserControl
     string? comparison;
     readonly System.Windows.Threading.DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(2)};
 
+    internal bool InUse=>client!=null || !closing.IsCompleted;
     public PairingPanel(){
         InitializeComponent();
         timer.Tick+=async (_,_)=>await RefreshRoom();

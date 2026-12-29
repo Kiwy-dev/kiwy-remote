@@ -43,6 +43,7 @@ public final class AttendedGestures extends AccessibilityService {
         if(app.isEmpty() || app.equals(s.getPackageName()) || app.equals("android") ||
             app.startsWith("com.android.systemui") || app.contains("permissioncontroller") ||
             app.contains("packageinstaller") || app.contains(".settings") ||
+            app.contains(".documentsui") || app.contains(".intentresolver") ||
             s.getSystemService(KeyguardManager.class).isDeviceLocked() ||
             !s.getSystemService(PowerManager.class).isInteractive()){s.decoder.reset();return;}
         long now=SystemClock.elapsedRealtime();

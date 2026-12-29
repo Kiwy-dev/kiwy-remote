@@ -8,6 +8,7 @@ private final class Workspace: ObservableObject {
     @Published var folders=false
     @Published var settings = false
     @Published var assistance = false
+    @Published var direct:DirectRole?
     @Published var manual = false
     @Published var remote: Directory?
     @Published var address = ""
@@ -98,6 +99,7 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         model.local.pairing = false
         model.settings = false
         model.assistance = false
+        model.direct = nil
         model.folders = false
         Self.hideDockWhenIdle()
     }
@@ -130,7 +132,7 @@ private struct Home:View {
                     } else {
                         switch model.section {
                         case .home:
-                            Overview(store:model.local,go:go,assist:{model.assistance=true})
+                            Overview(store:model.local,go:go,direct:{model.direct=$0})
                         case .permissions:
                             AccessGuide(store:model.local,permission:permission,folders:{model.folders=true},
                                         settings:{model.settings=true})
@@ -152,6 +154,7 @@ private struct Home:View {
         }
         .frame(minWidth:825,minHeight:525)
         .tint(KiwyStyle.tint)
+        .sheet(item:$model.direct){role in DirectView(role:role,permission:permission)}
         .sheet(isPresented:$model.assistance){KiwyPairingView(permission:permission)}
         .sheet(isPresented:$model.folders){ReceiveFoldersView()}
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)) { _ in
@@ -182,7 +185,7 @@ private struct Home:View {
                         .buttonStyle(.borderedProminent)
                         .disabled(model.address.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.controlSize(.large)
-                if model.invalid {Notice(message:"Usa el enlace HTTPS de Tailscale que termina en .ts.net. Si tienes un código de un solo uso, abre Asistencia sin VPN.")}
+                if model.invalid {Notice(message:"Usa el enlace HTTPS de Tailscale que termina en .ts.net. Si tienes un código de un solo uso, abre Con servidor.")}
             }
         }
     }
@@ -193,9 +196,10 @@ private struct Home:View {
                 Text("Kiwy Remote").font(.system(size:18,weight:.bold,design:.rounded))
             }.padding(.vertical,18).padding(.horizontal,6)
             row("Inicio","house",selected:!model.settings && model.section == .home){go(.home)}
+            row("Directo","qrcode"){model.direct = .create}
             row("Mis equipos","desktopcomputer",selected:!model.settings && model.section == .devices){go(.devices)}
             row("Compartir esta Mac","rectangle.on.rectangle",selected:!model.settings && model.section == .sharing){go(.sharing)}
-            row("Asistencia sin VPN","person.2.wave.2"){model.assistance=true}
+            row("Con servidor","person.2.wave.2"){model.assistance=true}
             Divider().padding(.vertical,11)
             row("Permisos","hand.raised",selected:!model.settings && model.section == .permissions){go(.permissions)}
             row("Archivos recibidos","folder"){model.folders=true}
@@ -217,7 +221,7 @@ private struct Home:View {
                 Text(title).font(.system(size:13,weight:selected ? .semibold:.regular))
                 Spacer(minLength:0)
             }
-            .padding(.horizontal,11).frame(height:41)
+            .padding(.horizontal,11).frame(height:37)
             .foregroundStyle(selected ? KiwyStyle.tint:Color.primary)
             .background(selected ? KiwyStyle.tint.opacity(0.10):.clear,in:RoundedRectangle(cornerRadius:11))
             .contentShape(Rectangle())
@@ -244,23 +248,31 @@ private struct SidebarStatus:View {
 private struct Overview:View {
     @ObservedObject var store:Directory
     let go:(Workspace.Section)->Void
-    let assist:()->Void
+    let direct:(DirectRole)->Void
     var body:some View {
-        PageHeading("¿Qué quieres hacer?","Elige si vas a controlar otro equipo o mostrar la pantalla de esta Mac.")
+        PageHeading("Conecta tus equipos","Comparte la pantalla o envía archivos entre dos equipos.")
+        HStack(alignment:.top,spacing:16) {
+            Image(systemName:"qrcode").font(.system(size:32)).foregroundStyle(KiwyStyle.onDark).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:10) {
+                Text("Directo").font(.system(size:20,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
+                Text("Intercambia dos códigos o QR y compara la huella. Sin cuenta, servidor de vinculación ni Tailscale.")
+                    .fixedSize(horizontal:false,vertical:true).lineSpacing(2)
+                HStack(spacing:12) {
+                    Button("Crear invitación"){direct(.create)}.buttonStyle(.plain).font(.headline)
+                        .padding(.horizontal,16).frame(height:36).foregroundStyle(.black)
+                        .background(KiwyStyle.onDark,in:RoundedRectangle(cornerRadius:10))
+                    Button("Tengo una invitación"){direct(.join)}.buttonStyle(.plain).font(.headline)
+                        .padding(.horizontal,13).frame(height:36)
+                        .overlay(RoundedRectangle(cornerRadius:10).stroke(.white.opacity(0.6)))
+                }.padding(.top,4)
+            }
+        }.padding(20).frame(maxWidth:.infinity,alignment:.leading).foregroundStyle(.white)
+            .background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:16))
+        SectionCaption("Red privada de Tailscale")
         HStack(alignment:.top,spacing:14) {
             action("desktopcomputer","Controlar otro equipo","Abre el escritorio de una Mac o PC y usa tu teclado y mouse.","Mis equipos"){go(.devices)}
             action("rectangle.on.rectangle","Compartir esta Mac","Autoriza a uno de tus equipos para ver y controlar esta Mac.","Preparar acceso"){go(.sharing)}
         }
-        HStack(spacing:14) {
-            Image(systemName:"person.2.wave.2").font(.title).foregroundStyle(KiwyStyle.onDark).accessibilityHidden(true)
-            VStack(alignment:.leading,spacing:5) {
-                Text("Asistencia sin VPN").font(.headline)
-                Text("Vincula por QR o código temporal. Elige si permites ver o también controlar.").font(.callout).fixedSize(horizontal:false,vertical:true)
-            }
-            Spacer(minLength:8)
-            Button("Crear o unirme",action:assist).buttonStyle(.plain).font(.headline).padding(.horizontal,14).padding(.vertical,10).foregroundStyle(.black).background(KiwyStyle.onDark,in:RoundedRectangle(cornerRadius:9))
-        }.padding(18).foregroundStyle(.white)
-            .background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:16))
         if let status=store.status {
             HStack(spacing:12) {
                 RoleIcon(symbol:"hand.raised")

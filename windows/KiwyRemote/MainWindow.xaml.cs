@@ -42,18 +42,19 @@ public partial class MainWindow : Window
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Sections.SelectionChanged+=(_,args)=>{
             if(args.OriginalSource!=Sections)return;
-            Status.Visibility=RefreshButton.Visibility=PairTab.IsSelected || FilesTab.IsSelected ? Visibility.Collapsed:Visibility.Visible;
+            Status.Visibility=RefreshButton.Visibility=DirectTab.IsSelected || PairTab.IsSelected || FilesTab.IsSelected ? Visibility.Collapsed:Visibility.Visible;
             if(FilesTab.IsSelected)RefreshInbox(this,args);
         };
+        Status.Visibility=RefreshButton.Visibility=Visibility.Collapsed;
         EnableAnnouncements(InboxStatus);
         EnableAnnouncements(Status);
         EnableAnnouncements(Sharing);
 #if KIWY_ASSISTANCE_ONLY
         // Standalone WPF preview, independent of the Win32 host and tailnet settings.
         Title="Kiwy Remote · Asistencia temporal";
-        PairTab.IsSelected=true;
-        foreach(TabItem tab in Sections.Items)if(tab!=PairTab)tab.Visibility=Visibility.Collapsed;
-        Sharing.Text="Prueba de asistencia · Requiere un servidor HTTPS de vinculación de confianza.";
+        DirectTab.IsSelected=true;
+        foreach(TabItem tab in Sections.Items)if(tab!=PairTab && tab!=DirectTab)tab.Visibility=Visibility.Collapsed;
+        Sharing.Text="Asistencia temporal · Tú eliges qué compartir en cada sesión.";
 #else
         ReadSettings();
         if(startup && Startup.IsChecked==true){
@@ -112,7 +113,16 @@ public partial class MainWindow : Window
             _=Dispatcher.InvokeAsync(Close);
         };
     }
-    static void EnableAnnouncements(TextBlock label){
+    void OpenDirect(object sender,RoutedEventArgs e){
+        if(closing)return;
+        if(Pairing.InUse || engine!=null || Pending){
+            MessageBox.Show(this,"Termina la sesión con servidor o deja de compartir por Tailscale antes de iniciar Directo.",
+                "Otra sesión en curso",MessageBoxButton.OK,MessageBoxImage.Information);
+            return;
+        }
+        new DirectWindow(sender==Invite,Internet.IsChecked==true){Owner=this}.ShowDialog();
+    }
+    internal static void EnableAnnouncements(TextBlock label){
         DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty,typeof(TextBlock))
             .AddValueChanged(label,(_,_)=>{
                 if(!label.IsLoaded || !AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))return;

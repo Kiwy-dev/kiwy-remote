@@ -4,12 +4,24 @@ En [Releases](https://github.com/Kiwy-dev/kiwy-remote/releases) descarga **KiwyR
 
 ## Qué permite cada QR
 
+- **Directo** intercambia una invitación y una respuesta sin servidor de vinculación. Ambos comparan una huella de 20 caracteres antes de transferir archivos o mostrar la pantalla.
 - **Ver y controlar · Tailscale** se encuentra en **Compartir esta PC**. El QR contiene la dirección privada de esta PC. Requiere pertenecer a la red de Tailscale, autorización previa para ese dispositivo e inicio de sesión. En Android escanea el QR y pulsa **Conectar**. En Mac o Windows pega el enlace.
-- **Asistencia sin VPN** usa un código temporal para solicitar asistencia. Ambos dispositivos comparan seis dígitos. Compartir pantalla y permitir control son decisiones separadas del anfitrión.
+- **Con servidor** usa un código temporal para solicitar asistencia. Ambos dispositivos comparan seis dígitos. Compartir pantalla y permitir control son decisiones separadas del anfitrión.
 
-## Asistencia sin VPN · En desarrollo
+## Directo sin VPN ni servidor de vinculación · Vista previa 0.7
 
-1. En **Sin VPN**, escribe el origen HTTPS del servidor de vinculación de confianza y un alias. El servidor debe estar configurado y ser accesible desde ambos dispositivos. Si las redes no permiten una conexión directa, se requiere TURN configurado en el servidor.
+1. Abre **Directo** en ambos equipos con una versión compatible. La opción entre redes consulta a Cloudflare por STUN y expone tu IP al hacerlo. Puedes desmarcarla para omitir STUN. Sin ruta directa entre los equipos la conexión falla. No hay retransmisión TURN ni cambio automático a otro modo.
+2. Quien quiera mostrar su pantalla elige **Crear invitación**. La otra persona pulsa **Tengo una invitación** e introduce el código completo que empieza por `K1O.`. Devuelve la respuesta `K1A.` al primer equipo. Ambos códigos contienen datos de red sin cifrar. Usa un canal privado o muestra el QR en persona. Windows admite pegar texto, copiar el QR y leerlo localmente en **Leer QR de imagen** mediante ZXing.Net. Usa un PNG o JPEG de hasta 4 MiB, 4096 píxeles por lado y 8 megapíxeles con un solo QR. La imagen no sale de la PC. Cuando el código no cabe en el QR usa **Copiar código**.
+3. Antes de cinco minutos, comparen los cinco grupos de cuatro caracteres en persona o por llamada de confianza. Si hay alguna diferencia, cierren el enlace. Solo cuando ambos hayan confirmado se habilitan las acciones, hasta por 30 minutos.
+4. Cualquiera puede elegir y enviar un archivo de 1 byte a 25 MiB. El destinatario debe pulsar **Aceptar y guardar como…** y elegir una ruta local nueva. La recepción muestra la ruta final. El transporte se cifra con DTLS. Se comprueban tamaño, orden y SHA-256 antes de guardar, sin abrir ni sobrescribir el archivo. La verificación no acredita que el contenido sea seguro. Windows permite una transferencia a la vez.
+5. Quien inició la invitación pulsa **Elegir pantalla** y el otro equipo acepta el visor. En Windows selecciona una ventana para solo vista. Para permitir control, comparte la pantalla completa en una PC con un solo monitor y acepta la confirmación adicional. Con control activo puedes elegir **Retirar control** o salir con **Ctrl + Alt + F8**. Windows bloquea archivos mientras comparte la pantalla y requiere terminar cualquier transferencia antes de compartir.
+6. Al terminar la asistencia también se cierra el enlace directo. Si se pierde la conexión, vuelve a intercambiar los códigos. No hay reconexión automática, audio ni acceso a la pantalla de inicio de sesión en este modo.
+
+Consulta la [especificación y las pruebas entre plataformas](../pairing/DIRECT.md).
+
+## Asistencia con servidor HTTPS · En desarrollo
+
+1. En **Con servidor**, escribe el origen HTTPS del servidor de vinculación de confianza y un alias. El servidor debe estar configurado y ser accesible desde ambos dispositivos. Si las redes no permiten una conexión directa, se requiere TURN configurado en el servidor.
 2. La persona que muestra su escritorio elige **Crear QR para compartir esta PC**. La otra persona usa el mismo servidor y escanea el QR en un dispositivo compatible o pega el enlace o los 12 dígitos en **Abrir el visor con código**.
 3. Comprueba el alias y compara los seis dígitos por otro medio. Si difieren, termina la asistencia. Ambos deben confirmar antes de abrir el visor.
 4. En Windows el anfitrión elige la fuente en el selector del sistema. Compartir una ventana o usar varios monitores permite solo ver. Con un único monitor compartido completo, el anfitrión puede autorizar teclado y ratón durante la sesión. El control permanece desactivado si no se puede registrar la salida de emergencia o si el otro dispositivo no admite control.
@@ -58,9 +70,13 @@ Desde la raíz, ejecuta `dotnet run --project windows/Checks -c Release` para va
 Para comprobar la vinculación nativa desde la raíz con .NET 10 y Node.js 22+, ejecuta `dotnet run --project windows/Checks -- --local-pairing`. Arranca el servicio real en un puerto efímero de 127.0.0.1 y prueba dos clientes de Windows, tanto con el contenido del QR como con los dígitos. La adaptación a HTTP existe únicamente dentro de la prueba. El panel de Windows exige HTTPS.
 
 
-En una PC Windows con Narrador y escala de 200 %, recorre las dos pestañas solo con teclado. En **Compartir esta PC**, autoriza un Android de prueba y comprueba que el QR anuncia el control por Tailscale. Verifica la conexión desde ese teléfono y confirma que otro dispositivo sin autorización no entra. En **Sin VPN**, compara el código con el otro equipo, confirma en ambos y comprueba la selección de fuente. Prueba una ventana en solo vista, luego un único monitor con control autorizado, retirada del permiso y salida por teclado. Verifica que la invitación vencida o cerrada no funciona y que un cambio de monitor retira el control.
+En una PC Windows con Narrador y escala de 200 %, recorre las pestañas solo con teclado. En **Compartir esta PC**, autoriza un Android de prueba y comprueba que el QR anuncia el control por Tailscale. Verifica la conexión desde ese teléfono y confirma que otro dispositivo sin autorización no entra. En **Con servidor**, compara el código con el otro equipo, confirma en ambos y comprueba la selección de fuente. Prueba una ventana en solo vista, luego un único monitor con control autorizado, retirada del permiso y salida por teclado. Verifica que la invitación vencida o cerrada no funciona y que un cambio de monitor retira el control.
 
 La prueba opcional `node windows/Checks/assistance.cjs` usa Playwright y Chromium ya instalados. Admite `PLAYWRIGHT_PATH` y `CHROMIUM_PATH` si están fuera de las rutas normales. Con dos páginas locales aisladas y una animación sintética prueba la transmisión WebRTC, clic, teclado, F8 y revocación sin capturar la pantalla física. El selector de Windows y la aplicación de entradas al escritorio requieren una prueba aparte en Windows real.
+
+La prueba `node windows/Checks/direct.cjs` usa las mismas dependencias con STUN desactivado. Verifica dos extremos Chromium, comparación independiente de SHA, confirmación mutua, paquetes de archivo en ambos sentidos y la negociación de una pantalla sintética por un segundo enlace WebRTC. `dotnet run --project windows/Checks -c Release` comprueba la transferencia real con archivos temporales, límites, mensajes desordenados, cancelación y protección ante sobrescritura.
+
+En Windows prueba además **Directo** con Narrador y teclado. Verifica que al rechazar un archivo o cancelar el destino no se guarde nada, que el archivo aceptado aparezca solo en la ruta elegida y que no sea posible aceptar archivos al compartir esta PC. Comprueba la lectura del QR en otro dispositivo y repite con el código pegado, elige una ventana en solo vista y prueba el control y la salida de emergencia con una pantalla completa.
 
 ### Vista previa independiente de asistencia
 
@@ -70,4 +86,4 @@ Desde la raíz puedes compilar únicamente la interfaz de asistencia temporal de
 dotnet publish windows/KiwyRemote -c Release -r win-x64 --self-contained true -p:KiwyAssistanceOnly=true -p:RestoreLockedMode=true -o dist/kiwy-assistance
 ```
 
-Esta compilación no inicia KiwyHost ni lee los ajustes de Tailscale. Requiere Windows x64 con WebView2 Runtime y un servidor de vinculación HTTPS de confianza. Extrae el paquete completo antes de ejecutar KiwyRemote.exe. No incluye instalador, firma comercial, RDP ni el anfitrión de red privada.
+Esta compilación no inicia KiwyHost ni lee los ajustes de Tailscale. Requiere Windows x64 con WebView2 Runtime actualizado. **Directo** funciona sin servidor de vinculación. Para usar **Con servidor** necesitas un origen HTTPS de confianza. Extrae el paquete completo antes de ejecutar KiwyRemote.exe. No incluye instalador, firma comercial, RDP ni el anfitrión de red privada.

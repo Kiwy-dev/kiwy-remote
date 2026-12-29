@@ -1,4 +1,6 @@
-# Asistencia sin VPN · Vista previa
+# Asistencia sin VPN con servidor · Vista previa
+
+Para intercambiar una invitación y una respuesta directamente, consulta [Directo](DIRECT.md). Esta página describe únicamente el modo opcional con servidor.
 
 La app necesita un servidor HTTPS de confianza que ambos equipos puedan alcanzar. El código de 12 dígitos y el QR son alternativas para la misma invitación. Ambos se invalidan en el primer uso y vencen a los tres minutos. No hay claves TOTP compartidas. En las dos pantallas se comparan seis dígitos por un canal distinto y se aprueba la sesión. El equipo que comparte elige después el monitor y si permite controlar. Cerrar o salir invalida los permisos del servidor para ambos participantes. La sesión aprobada vence a los 30 minutos.
 

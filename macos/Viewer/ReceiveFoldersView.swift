@@ -73,7 +73,7 @@ struct ReceiveFoldersView:View {
             Text("Cómo traer un archivo del otro equipo").font(.headline)
             Text("1. En el otro equipo, selecciona el archivo en Finder o el Explorador y cópialo.\n2. En tu sesión en la Mac, elige Archivos → Recibir archivo copiado.\n3. Revisa la ubicación, pulsa Guardar y usa Mostrar en Finder para encontrarlo.")
                 .fixedSize(horizontal:false,vertical:true).lineSpacing(3)
-            Text("Los envíos directos llegan a la carpeta elegida. Las ubicaciones explícitas al arrastrar archivos se respetan. La asistencia sin VPN no incluye transferencias.")
+            Text("La carpeta por equipo se aplica a tu red privada. En Directo eliges dónde guardar cada archivo. La asistencia con servidor solo admite pantalla y control.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }.padding(24).frame(width:570,alignment:.leading)
         .task {

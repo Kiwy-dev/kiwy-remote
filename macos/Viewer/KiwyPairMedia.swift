@@ -69,7 +69,7 @@ private final class PairObserver:NSObject,RTCPeerConnectionDelegate {
 
 @MainActor
 final class KiwyPairMedia {
-    private static let factory:RTCPeerConnectionFactory = {
+    static let factory:RTCPeerConnectionFactory = {
         RTCInitializeSSL()
         return RTCPeerConnectionFactory(encoderFactory:RTCDefaultVideoEncoderFactory(),decoderFactory:RTCDefaultVideoDecoderFactory())
     }()

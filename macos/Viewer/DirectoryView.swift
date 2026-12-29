@@ -128,7 +128,7 @@ struct ShareGuide: View {
                       button:connected ? nil:"Abrir Tailscale",action:{
                           if let app=NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macos") ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier:"io.tailscale.ipn.macsys") {
                               NSWorkspace.shared.open(app)
-                          } else {store.message="Instala Tailscale o ábrelo desde Aplicaciones. Para compartir imagen con un código, elige Asistencia sin VPN."}
+                          } else {store.message="Instala Tailscale o ábrelo desde Aplicaciones. Para compartir sin Tailscale, abre Directo."}
                       })
                 Divider()
                 check("Archivos entrantes",icon:"folder",ready:nil,

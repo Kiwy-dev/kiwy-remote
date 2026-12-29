@@ -1,17 +1,15 @@
-using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
-using Microsoft.Web.WebView2.Core;
 
 namespace KiwyRemote;
 
 internal partial class AssistanceWindow : Window
 {
-    const string Origin="https://kiwy-assistance.invalid/";
+    const string Origin=LocalRtc.Screen;
     readonly bool host;
     readonly PairingClient.Room room;
-    readonly PairingClient client;
+    readonly Func<bool,string,CancellationToken,Task> signal;
     readonly CancellationToken cancellation;
     readonly SessionInput input=new();
     readonly System.Windows.Threading.DispatcherTimer clock=new(){Interval=TimeSpan.FromMilliseconds(500)};
@@ -21,9 +19,13 @@ internal partial class AssistanceWindow : Window
     public bool Received {get;private set;}
     public string Result {get;private set;}="Asistencia terminada.";
 
-    public AssistanceWindow(bool host,PairingClient.Room room,PairingClient client,CancellationToken cancellation){
+    public AssistanceWindow(bool host,PairingClient.Room room,PairingClient client,CancellationToken cancellation)
+        :this(host,room,client.Signal,cancellation){}
+
+    public AssistanceWindow(bool host,PairingClient.Room room,Func<bool,string,CancellationToken,Task> signal,
+        CancellationToken cancellation){
         InitializeComponent();
-        this.host=host;this.room=room;this.client=client;this.cancellation=cancellation;
+        this.host=host;this.room=room;this.signal=signal;this.cancellation=cancellation;
         Peer.Text=(host?"Compartir con ":"Conectado con ")+room.Peer;
         State.Text=host?"Elige una fuente cuando estés listo.":"Esperando la pantalla del otro equipo.";
         if(host){Width=530;Height=355;Topmost=true;}
@@ -82,51 +84,8 @@ internal partial class AssistanceWindow : Window
     async Task Start(){
         if(loaded)return;loaded=true;
         try{
-            var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Profile.Folder,"Assistance"));
-            if(closed)return;
-            var options=env.CreateCoreWebView2ControllerOptions();options.IsInPrivateModeEnabled=true;
-            await Surface.EnsureCoreWebView2Async(env,options);
-            if(closed)return;
-            var core=Surface.CoreWebView2;
-            core.Settings.AreHostObjectsAllowed=false;
-            core.Settings.IsWebMessageEnabled=true;
-            core.Settings.IsPasswordAutosaveEnabled=false;
-            core.Settings.IsGeneralAutofillEnabled=false;
-            core.Settings.AreDevToolsEnabled=false;
-            core.Settings.AreDefaultContextMenusEnabled=false;
-            core.Settings.AreBrowserAcceleratorKeysEnabled=false;
-            core.Settings.IsStatusBarEnabled=false;
-            core.Settings.IsZoomControlEnabled=false;
-            bool navigated=false;
-            core.NavigationStarting+=(_,e)=>{
-                e.Cancel=navigated || e.Uri!=Origin;
-                if(!e.Cancel)navigated=true;
-            };
-            core.NewWindowRequested+=(_,e)=>e.Handled=true;
-            core.PermissionRequested+=(_,e)=>e.State=CoreWebView2PermissionState.Deny;
-            core.DownloadStarting+=(_,e)=>e.Cancel=true;
-            core.ScreenCaptureStarting+=(_,e)=>{
-                // Leave the system picker in charge. Never auto-select or auto-grant.
-                if(!host || closed || selected || core.Source!=Origin || !IsActive)e.Cancel=true;
-            };
-            core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
-            core.WebResourceRequested+=(_,e)=>{
-                string? asset=e.Request.Uri switch{Origin=>"Kiwy.Assistance.html",Origin+"session.js"=>"Kiwy.Assistance.js",_=>null};
-                var bytes=asset==null?null:typeof(AssistanceWindow).Assembly.GetManifestResourceStream(asset);
-                var mime=asset=="Kiwy.Assistance.js"?"text/javascript":"text/html";
-                e.Response=env.CreateWebResourceResponse(bytes,bytes==null?403:200,bytes==null?"Denied":"OK",
-                    "Content-Type: "+mime+"; charset=utf-8\r\nCache-Control: no-store\r\n"+
-                    "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src blob:; base-uri 'none'; frame-ancestors 'none'");
-            };
-            core.WebMessageReceived+=(_,e)=>{
-                if(closed || core.Source!=Origin || e.Source!=Origin)return;
-                var raw=e.WebMessageAsJson;
-                if(raw.Length>135000)return;
-                // Never show a native modal prompt on WebView's event stack.
-                _=Dispatcher.InvokeAsync(()=>Receive(raw));
-            };
-            core.ProcessFailed+=(_,_)=>Dispatcher.InvokeAsync(()=>Finish("Se interrumpió el motor de video."));
-            core.Navigate(Origin);
+            await LocalRtc.Open(Surface,Origin,()=>closed,Receive,
+                ()=>Finish("Se interrumpió el motor de video."),()=>host && !selected && IsActive);
         }catch(Exception){Finish("No se pudo abrir el motor local. Actualiza WebView2 Runtime.");}
     }
     async void Receive(string raw){
@@ -158,7 +117,7 @@ internal partial class AssistanceWindow : Window
                     break;
                 case "signal" when initialized && !signalled && (host?selected:Received):
                     signalled=true;
-                    await client.Signal(host,msg.GetProperty("sdp").GetString()!,cancellation);
+                    await signal(host,msg.GetProperty("sdp").GetString()!,cancellation);
                     if(!closed)Deliver();
                     break;
                 case "connected": connected=true;break;

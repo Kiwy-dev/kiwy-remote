@@ -70,6 +70,11 @@ final class ShareMedia implements PeerConnection.Observer,DataChannel.Observer {
             if(channel==null){fail();return;}
             channel.registerObserver(this);
         }
+        if(owner.isDirect())main.postDelayed(()->{
+            if(closing || offered || !local || ShareSession.current!=owner)return;
+            SessionDescription current=pc.getLocalDescription();
+            if(current!=null && DirectCode.usableSnapshot(current.description))sendOffer(true);
+        },DirectCode.GATHER_BUDGET_MS);
         pc.createOffer(new SDP(){
             public void onCreateSuccess(SessionDescription desc){
                 ui(()->pc.setLocalDescription(new SDP(){
@@ -94,8 +99,9 @@ final class ShareMedia implements PeerConnection.Observer,DataChannel.Observer {
         public void onCreateFailure(String error){fail();}
         public void onSetFailure(String error){fail();}
     }
-    private void sendOffer(){
-        if(!local || offered || pc.iceGatheringState()!=PeerConnection.IceGatheringState.COMPLETE)return;
+    private void sendOffer(){sendOffer(false);}
+    private void sendOffer(boolean snapshot){
+        if(closing || !local || offered || (!snapshot && pc.iceGatheringState()!=PeerConnection.IceGatheringState.COMPLETE))return;
         String sdp=pc.getLocalDescription().description;
         if(!sdp.contains("a=candidate:") && retries++<6){
             main.postDelayed(this::sendOffer,250);return;

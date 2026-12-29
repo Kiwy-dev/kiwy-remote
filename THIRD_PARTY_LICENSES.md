@@ -2,11 +2,14 @@
 
 TailRemote is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** (see [LICENSE](LICENSE)).
 
-TailRemote links against the following third-party open-source library:
+Components used by Kiwy Remote and its upstream project include the following libraries.
 
 | Component | Platform | License | Source |
 |---|---|---|---|
 | **Mbed TLS** | macOS, Windows | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls |
+| **ZXing.Net** · Michael Jahn | Windows, local QR decoding | Apache-2.0 | https://github.com/micjahn/ZXing.Net |
+| **ZXing Core** | Android, QR scanning and display | Apache-2.0 | https://github.com/zxing/zxing |
+| **QRCoder** | Windows, QR display | MIT | https://github.com/codebude/QRCoder |
 
 ### Optional Runtime Downloads (Not Bundled)
 

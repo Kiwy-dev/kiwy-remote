@@ -4,6 +4,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../KiwyRemote/AddressPolicy.cs" Link="AddressPolicy.cs"/>
@@ -12,5 +13,8 @@
     <Compile Include="../KiwyRemote/PairingClient.cs" Link="PairingClient.cs"/>
     <Compile Include="../KiwyRemote/DeviceInbox.cs" Link="DeviceInbox.cs"/>
     <Compile Include="../KiwyRemote/InputPacket.cs" Link="InputPacket.cs"/>
+    <Compile Include="../KiwyRemote/DirectFiles.cs" Link="DirectFiles.cs"/>
+    <Compile Include="../KiwyRemote/DirectQr.cs" Link="DirectQr.cs"/>
+    <PackageReference Include="ZXing.Net" Version="[0.16.11]"/>
   </ItemGroup>
 </Project>

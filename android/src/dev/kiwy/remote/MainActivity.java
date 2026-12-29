@@ -130,6 +130,7 @@ public final class MainActivity extends Activity {
     }
     public void onCreate(Bundle saved){
         super.onCreate(saved);
+        DirectFile.coldStart(getCacheDir());
         theme=new KiwyTheme(this);
         ink=theme.ink;accent=theme.accent;muted=theme.muted;secondary=theme.secondary;
         fontScale=getResources().getConfiguration().fontScale;
@@ -302,6 +303,11 @@ public final class MainActivity extends Activity {
         configuring=false;
         if(account!=null)previous=host;
         account=null;stars=false;layout(previous!=null?"Agregar equipo":"¿Cómo quieres conectarte?");
+        LinearLayout direct=card();
+        TextView quick=section("Conexión directa",ink);mark(quick,"qr",accent);add(direct,quick,0);
+        add(direct,text("Intercambia dos códigos para enviar archivos o compartir pantalla sin VPN ni servidor de vinculación.",15,muted,false),6);
+        Button manualPair=button("Directo · QR o código",true,()->startActivity(new Intent(this,DirectActivity.class)));
+        mark(manualPair,"connect",theme.onAccent);add(direct,manualPair,10);
         LinearLayout intro=card();gradient(intro);
         TextView share=section("Asistencia temporal",Color.WHITE);mark(share,"screen",theme.highlight);add(intro,share,0);
         add(intro,text("Escanea un QR o comparte tu pantalla. El control requiere permiso del otro equipo.",15,0xffe2e3e6,false),6);
@@ -465,6 +471,8 @@ public final class MainActivity extends Activity {
         }
         body.removeView(heading);
         add(body,adaptive(heading,filters,10),0);
+        Button direct=button("Directo · QR o código",true,()->startActivity(new Intent(this,DirectActivity.class)));
+        mark(direct,"qr",theme.onAccent);add(body,direct,12);
         JSONArray devices=result.optJSONArray("devices");int count=0;
         Set<String> added=saved(result);
         if(devices!=null)for(int i=0;i<devices.length();i++){

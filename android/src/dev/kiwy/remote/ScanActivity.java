@@ -17,7 +17,7 @@ import com.google.zxing.qrcode.QRCodeReader;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** On-demand, offline QR reader. Only a normalized Kiwy URL leaves the scanner. */
+/** On-demand, offline QR reader. Routes codes exclusively to the matching Kiwy workflow. */
 @SuppressWarnings("deprecation")
 public final class ScanActivity extends Activity implements TextureView.SurfaceTextureListener {
     private final ExecutorService decoder=Executors.newSingleThreadExecutor();
@@ -25,18 +25,20 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
     private TextureView preview;
     private TextView hint;
     private Camera camera;
-    private boolean resumed,pairing;
+    private boolean resumed,pairing,direct;
+    static void requestDirect(Activity app){requestScan(app,false,true);}
     static void requestPairing(Activity app){requestScan(app,true);}
-    static void requestScan(Activity app,boolean pairing){
-        Runnable open=()->app.startActivityForResult(new Intent(app,ScanActivity.class).putExtra("pairing",pairing),8);
+    static void requestScan(Activity app,boolean pairing){requestScan(app,pairing,false);}
+    private static void requestScan(Activity app,boolean pairing,boolean direct){
+        Runnable open=()->app.startActivityForResult(new Intent(app,ScanActivity.class).putExtra("pairing",pairing).putExtra("direct",direct),8);
         if(app.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED){
             open.run();return;
         }
-        String fallback=pairing?"También puedes introducir la invitación manualmente.":"También puedes usar el enlace privado sin cámara.";
+        String fallback=direct?"También puedes pegar el código largo en Directo.":pairing?"También puedes introducir la invitación manualmente.":"También puedes usar el enlace privado sin cámara.";
         new android.app.AlertDialog.Builder(app).setTitle("Usar la cámara para leer el QR")
             .setMessage("Kiwy procesa el QR en este teléfono. No guarda fotos ni envía imágenes de la cámara.\n\n"+
                 "1. Toca Continuar y selecciona Solo esta vez o Mientras se usa la app, según tu Android.\n\n"+
-                "2. Centra el QR de "+(pairing?"Vincular sin VPN":"Tailscale")+" en la pantalla. La cámara se cerrará al leerlo.\n\n"+fallback)
+                "2. Centra el QR de "+(direct?"Directo":pairing?"Vincular sin VPN":"Tailscale")+" en la pantalla. La cámara se cerrará al leerlo.\n\n"+fallback)
             .setNegativeButton("Cancelar",null).setPositiveButton("Continuar",(d,i)->open.run()).show();
     }
     private void cameraHelp(){
@@ -56,7 +58,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
     private int width,height;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);pairing=getIntent().getBooleanExtra("pairing",false);
+        super.onCreate(state);direct=getIntent().getBooleanExtra("direct",false);pairing=getIntent().getBooleanExtra("pairing",false);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout root=new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(0xff101114);
@@ -65,7 +67,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
             v.setPadding(i.getSystemWindowInsetLeft(),i.getSystemWindowInsetTop(),i.getSystemWindowInsetRight(),i.getSystemWindowInsetBottom());
             return i;
         });
-        hint=new TextView(this);hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);hint.setText("Apunta al QR de Kiwy Remote en tu computadora");
+        hint=new TextView(this);hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);hint.setText(direct?"Centra el QR de Directo del otro equipo":"Apunta al QR de Kiwy Remote en tu computadora");
         hint.setTextSize(18);hint.setTextColor(0xffffffff);hint.setGravity(Gravity.CENTER);
         hint.setPadding(dp(22),dp(18),dp(22),dp(18));root.addView(hint,-1,-2);
         FrameLayout holder=new FrameLayout(this);root.addView(holder,new LinearLayout.LayoutParams(-1,0,1));
@@ -137,7 +139,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
                 try{
                     PlanarYUVLuminanceSource y=new PlanarYUVLuminanceSource(bytes,w,h,0,0,w,h,false);
                     String raw=new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(y))).getText();
-                    candidate=pairing?Address.pairingQR(raw):Address.fromQR(raw);
+                    candidate=direct?(DirectCode.matches(raw)?raw:""):pairing?Address.pairingQR(raw):Address.fromQR(raw);
                 }catch(ReaderException ignored){}catch(IllegalArgumentException invalid){candidate="";}
                 final String link=candidate;
                 handler.post(()->{
@@ -145,7 +147,7 @@ public final class ScanActivity extends Activity implements TextureView.SurfaceT
                     if(link!=null && !link.isEmpty()){
                         stop();setResult(RESULT_OK,new Intent().putExtra("host",link));finish();return;
                     }
-                    if(link!=null)hint.setText(pairing?"Usa el QR de Vincular sin VPN.":"Usa el QR privado de Tailscale que muestra Kiwy Remote.");
+                    if(link!=null)hint.setText(direct?"Usa la invitación o respuesta QR de Directo.":pairing?"Usa el QR de Vincular sin VPN.":"Usa el QR privado de Tailscale que muestra Kiwy Remote.");
                     handler.postDelayed(this::next,130);
                 });
             });

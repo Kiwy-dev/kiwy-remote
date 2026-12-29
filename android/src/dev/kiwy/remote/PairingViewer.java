@@ -82,6 +82,14 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
         }
         return result;
     }
+    void receiveDirect(String sdp,JSONArray ice,Consumer<String> sendAnswer){
+        receive(sdp,ice,sendAnswer);
+        if(!closed)main.postDelayed(()->{
+            if(closed || answer==null || !localSet)return;
+            SessionDescription current=pc.getLocalDescription();
+            if(current!=null && DirectCode.usableSnapshot(current.description))sendWhenComplete(true);
+        },DirectCode.GATHER_BUDGET_MS);
+    }
     void receive(String sdp,JSONArray ice,Consumer<String> sendAnswer){
         if(closed || pc!=null)return;
         if(factory==null || !PairingPolicy.videoOffer(sdp)){fail("Se requiere una oferta de solo video.");return;}
@@ -113,8 +121,9 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
             }
         },new MediaConstraints());
     }
-    private void sendWhenComplete(){
-        if(answer==null || !localSet || pc.iceGatheringState()!=PeerConnection.IceGatheringState.COMPLETE)return;
+    private void sendWhenComplete(){sendWhenComplete(false);}
+    private void sendWhenComplete(boolean snapshot){
+        if(closed || answer==null || !localSet || (!snapshot && pc.iceGatheringState()!=PeerConnection.IceGatheringState.COMPLETE))return;
         SessionDescription local=pc.getLocalDescription();
         if(local==null || !PairingPolicy.videoOffer(local.description)){fail("No se pudo responder a la invitación.");return;}
         main.removeCallbacks(gatherTimeout);

@@ -1,0 +1,336 @@
+package dev.kiwy.remote;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.net.Uri;
+import android.os.*;
+import android.text.InputFilter;
+import android.text.InputType;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import com.google.zxing.BarcodeFormat;
+import com.google.zxing.qrcode.QRCodeWriter;
+import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel;
+import com.google.zxing.EncodeHintType;
+import java.util.Collections;
+import org.json.JSONObject;
+import static dev.kiwy.remote.PairAPI.json;
+
+/** One ephemeral, mutually confirmed peer. All activity results belong to this session only. */
+public final class DirectActivity extends Activity implements DirectLink.Listener,DirectTransfer.Listener {
+    private static final int SCAN=8,OPEN=41,SAVE=42;
+    private KiwyTheme theme;
+    private LinearLayout root,content;
+    private ScrollView scroll;
+    private TextView notice;
+    private Button exit,controls;
+    private CheckBox stun;
+    private EditText field;
+    private DirectLink link;
+    private DirectTransfer transfer;
+    private PairingViewer viewer;
+    private ShareSession sharing;
+    private String peerPlatform;
+    private boolean answerMode,active,selecting,finishing,mediaRequested;
+    private DirectTransfer selected;
+    private int dp(int unit){return Math.round(unit*getResources().getDisplayMetrics().density);}
+    private void add(View v,int pad){
+        LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(pad);
+        content.addView(v,p);
+    }
+    private TextView label(String value,int size,boolean bold){
+        TextView v=new TextView(this);v.setText(value);v.setTextSize(size);v.setTextColor(bold?theme.ink:theme.muted);
+        v.setLineSpacing(dp(2),1);
+        if(bold)v.setTypeface(Typeface.DEFAULT_BOLD);
+        return v;
+    }
+    private Button button(String title,boolean primary,Runnable action){
+        Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextSize(16);b.setMinHeight(dp(52));
+        b.setTextColor(primary?theme.onAccent:theme.ink);
+        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(primary?theme.accent:theme.secondary));
+        b.setOnClickListener(v->action.run());return b;
+    }
+    private void action(String title,boolean primary,Runnable click){add(button(title,primary,click),8);}
+    private void paragraph(String value){add(label(value,16,false),8);}
+    private void page(String title){
+        getSystemService(InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
+        if(field!=null)field.setText("");field=null;
+        content.removeAllViews();scroll.scrollTo(0,0);
+        TextView heading=label(title,25,true);heading.setAccessibilityHeading(true);add(heading,4);
+        notice.setText("");
+        exit.setText(link==null?"Volver":"Cerrar conexión");
+    }
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);DirectFile.coldStart(getCacheDir());theme=new KiwyTheme(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(theme.page);
+        root.setOnApplyWindowInsetsListener((v,in)->{
+            if(Build.VERSION.SDK_INT>=30){
+                Insets edge=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                v.setPadding(dp(18)+edge.left,dp(8)+edge.top,dp(18)+edge.right,dp(8)+edge.bottom);
+                if(viewer!=null)viewer.stage.ime(in.isVisible(WindowInsets.Type.ime()));
+            }else{
+                v.setPadding(dp(18)+in.getSystemWindowInsetLeft(),dp(8)+in.getSystemWindowInsetTop(),
+                    dp(18)+in.getSystemWindowInsetRight(),dp(8)+in.getSystemWindowInsetBottom());
+                if(viewer!=null)viewer.stage.ime(in.getSystemWindowInsetBottom()>dp(100));
+            }
+            return in;
+        });
+        setContentView(root);
+        scroll=new ScrollView(this);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);scroll.addView(content);
+        notice=label("",15,false);notice.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);root.addView(notice);
+        LinearLayout tools=new LinearLayout(this);root.addView(tools);
+        controls=button("Controles",true,this::remoteActions);controls.setVisibility(View.GONE);
+        exit=button("Volver",false,()->{if(link!=null)end("Conexión cerrada.");else finish();});
+        tools.addView(controls,new LinearLayout.LayoutParams(0,-2,1));
+        tools.addView(exit,new LinearLayout.LayoutParams(0,-2,1));
+        home();
+    }
+    private void home(){
+        page("Conexión directa");
+        paragraph("Ambos pueden enviar archivos. Quien crea la invitación también puede compartir su pantalla. Necesitan dos códigos y una verificación mutua.");
+        stun=new CheckBox(this);stun.setText("Usar STUN para conectar por Internet");stun.setTextColor(theme.ink);stun.setChecked(true);
+        stun.setTextSize(17);stun.setMinHeight(dp(48));add(stun,10);
+        paragraph("Con Internet, Cloudflare STUN conoce tu IP pública para buscar una ruta directa. Desactívalo para trabajar sin STUN. Esto no impide conexiones externas. Algunas redes bloquean la conexión entre equipos.");
+        action("Crear invitación",true,()->begin(true,null));
+        action("Tengo una invitación",false,()->input(false));
+        paragraph("La invitación vence en cinco minutos. Los dos códigos incluyen direcciones IP y comparten el vencimiento. Envíalos en privado.");
+    }
+    private void input(boolean answer){
+        answerMode=answer;
+        page(answer?"Recibir la respuesta":"Leer invitación");
+        paragraph(answer?"Escanea el QR de respuesta o pega el código K1A del otro equipo.":"Escanea el QR inicial o pega el código K1O de quien te invitó.");
+        action("Escanear QR",true,()->ScanActivity.requestDirect(this));
+        TextView label=label(answer?"Código de respuesta":"Código de invitación",16,true);add(label,14);
+        field=new EditText(this);field.setId(View.generateViewId());label.setLabelFor(field.getId());
+        field.setTextColor(theme.ink);field.setHintTextColor(theme.muted);field.setHint(answer?"K1A.…":"K1O.…");
+        field.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS|InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        field.setSaveEnabled(false);field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setSingleLine(true);field.setMinHeight(dp(50));field.setFilters(new InputFilter[]{new InputFilter.LengthFilter(DirectCode.MAX+64)});
+        add(field,4);
+        action("Pegar código",false,()->{
+            ClipData data=getSystemService(ClipboardManager.class).getPrimaryClip();
+            CharSequence text=data!=null && data.getItemCount()>0?data.getItemAt(0).getText():null;
+            if(text==null || !DirectCode.matches(text.toString()))notice.setText("Copia un código de Directo antes de pegar.");
+            else field.setText(text);
+        });
+        action(answer?"Conectar":"Generar respuesta",true,()->submit(field.getText().toString()));
+        if(!answer)action("Cambiar opciones",false,this::home);
+    }
+    private void submit(String text){
+        if(field==null || !DirectCode.matches(text) || !text.trim().startsWith(answerMode?"K1A.":"K1O.")){
+            notice.setText(answerMode?"Se requiere la respuesta K1A.":"Usa una invitación K1O.");return;
+        }
+        if(answerMode){
+            page("Conectando equipos…");link.accept(text);
+        }else begin(false,text);
+    }
+    private void begin(boolean host,String code){
+        if(link!=null || ShareSession.current!=null){notice.setText("Cierra la asistencia activa antes de iniciar otra.");return;}
+        link=new DirectLink(host,stun.isChecked(),this);
+        page(host?"Preparando invitación…":"Preparando respuesta…");
+        paragraph("Buscando rutas directas. Esto puede tardar unos segundos.");
+        link.start(this,code);
+    }
+    @Override public void present(String code,boolean invitation){
+        page(invitation?"Envía la invitación":"Devuelve la respuesta");
+        paragraph(invitation?"En el otro equipo elige Tengo una invitación. Pídele el QR o código de respuesta.":"Entrega este QR o código a quien te invitó. Deja esta pantalla abierta hasta conectar.");
+        if(link.noPublicCandidate())
+            paragraph("STUN no devolvió una dirección pública. Puedes intentar la conexión, pero otra red podría bloquearla.");
+        if(code.length()<=2953)try{
+            int width=Math.min(getResources().getDisplayMetrics().widthPixels-dp(48),dp(320));
+            com.google.zxing.common.BitMatrix qr=new QRCodeWriter().encode(code,BarcodeFormat.QR_CODE,width,width,
+                Collections.singletonMap(EncodeHintType.ERROR_CORRECTION,ErrorCorrectionLevel.L));
+            int n=qr.getWidth();int[] pixels=new int[n*n];
+            for(int y=0;y<n;y++)for(int x=0;x<n;x++)pixels[y*n+x]=qr.get(x,y)?Color.BLACK:Color.WHITE;
+            ImageView image=new ImageView(this);image.setContentDescription(invitation?"Invitación QR de un solo uso":"Respuesta QR de un solo uso");
+            image.setImageBitmap(Bitmap.createBitmap(pixels,n,n,Bitmap.Config.ARGB_8888));
+            LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,width);p.topMargin=dp(12);content.addView(image,p);
+        }catch(Exception ignored){paragraph("El QR no está disponible. Copia el código largo.");}
+        else paragraph("El código es demasiado largo para QR. Puedes copiarlo completo.");
+        action("Copiar código",!invitation,()->{
+            ClipData clip=ClipData.newPlainText("Kiwy Directo",code);
+            PersistableBundle privacy=new PersistableBundle();privacy.putBoolean("android.content.extra.IS_SENSITIVE",true);
+            clip.getDescription().setExtras(privacy);
+            getSystemService(ClipboardManager.class).setPrimaryClip(clip);
+            notice.setText("Código copiado. Bórralo del portapapeles después de usarlo.");
+        });
+        if(invitation)action("Recibir respuesta",true,()->input(true));
+        else notice.setText("Esperando la conexión del otro equipo…");
+    }
+    @Override public void compare(String value){
+        page("Compara los 20 caracteres");
+        paragraph("Comprueba los cinco grupos por voz o en persona. Si algún carácter cambia, cierra la conexión.");
+        TextView text=label(value,24,true);text.setTextColor(theme.accent);text.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
+        text.setContentDescription(value.replace("", " ").trim());add(text,18);
+        action("Coinciden los cinco grupos",true,()->{
+            page("Esperando confirmación");
+            paragraph("La otra persona también debe confirmar los cinco grupos.");
+            link.confirm();
+        });
+        action("No coinciden · Cancelar",false,()->end("Verificación cancelada."));
+    }
+    @Override public void verified(){ready("Identidad confirmada por ambos equipos.");}
+    private void ready(String message){
+        if(!available())return;
+        page("Conexión verificada");
+        paragraph("Los archivos se cifran durante el envío. Cada persona elige qué acepta y dónde lo guarda. Máximo 25 MiB por archivo.");
+        action("Enviar archivo",true,this::choose);
+        if(link.host){
+            action("Compartir este Android",false,this::share);
+            paragraph("Android pedirá permiso antes de mostrar tu pantalla. Durante la asistencia se pausan las transferencias.");
+        }else paragraph("El otro equipo puede ofrecerte ver su pantalla. Tú eliges si quieres conectarte.");
+        notice.setText(message);
+    }
+    private boolean available(){return !finishing && link!=null && link.ready();}
+    private boolean busy(){return selecting || transfer!=null || sharing!=null || viewer!=null || mediaRequested || ShareSession.current!=null;}
+    private void choose(){
+        if(!available() || busy())return;
+        selecting=true;
+        try{startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),OPEN);}
+        catch(ActivityNotFoundException e){selecting=false;notice.setText("Se necesita un selector de archivos de Android.");}
+    }
+    private void transferPage(String title){
+        page(title);action("Cancelar transferencia",false,()->{if(transfer!=null)transfer.cancel("Transferencia cancelada.");});
+    }
+    @Override public void offered(DirectFile item){
+        page("Archivo entrante");
+        paragraph("El otro equipo quiere enviarte");
+        add(label(item.name,19,true),10);
+        paragraph(android.text.format.Formatter.formatFileSize(this,item.size)+" · Se comprobará la integridad antes de guardar. Acepta solo archivos que esperes.");
+        action("Rechazar archivo",false,()->{if(transfer!=null)transfer.cancel("Archivo rechazado.");});
+        action("Aceptar y elegir destino",true,()->{
+            if(!available() || transfer==null || selecting || ShareSession.current!=null)return;
+            selected=transfer;selecting=true;
+            try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,item.name),SAVE);}
+            catch(ActivityNotFoundException e){selected=null;selecting=false;transfer.cancel("Abre un selector de archivos compatible.");}
+        });
+    }
+    @Override public void progress(String message){notice.setText(message);}
+    @Override public void finished(String message){
+        transfer=null;
+        if(!finishing)ready(message);
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);
+        if(request==SCAN){
+            if(result==RESULT_OK && data!=null && field!=null)submit(data.getStringExtra("host"));
+            return;
+        }
+        if(request!=OPEN && request!=SAVE)return;
+        selecting=false;
+        DirectTransfer target=selected;selected=null;
+        if(!available() || viewer!=null || sharing!=null || ShareSession.current!=null)return;
+        Uri uri=result==RESULT_OK && data!=null?data.getData():null;
+        if(uri==null || !"content".equals(uri.getScheme())){
+            if(target!=null && target==transfer)target.cancel("Recepción cancelada.");return;
+        }
+        if(request==OPEN && transfer==null){
+            transferPage("Preparando envío");
+            transfer=new DirectTransfer(this,link,this,true);transfer.send(uri);
+        }else if(request==SAVE && target!=null && target==transfer){
+            transferPage("Recibiendo archivo");target.save(uri);
+        }
+    }
+    @Override public void incoming(JSONObject msg){
+        if(!available())return;
+        String type=msg.optString("t");
+        if(type.equals("offer")){
+            if(link.host || busy() || !(msg.opt("control") instanceof Boolean) || !DirectCode.video(msg.optString("sdp"))){
+                end("No se puede aceptar esta pantalla. Termina la transferencia antes de compartir.");return;
+            }
+            mediaRequested=true;peerPlatform=msg.optString("platform");
+            page("Invitación a ver pantalla");
+            boolean control=msg.optBoolean("control");
+            paragraph(control?"Ofrecen permiso de control para esta sesión. Puedes elegir solo ver.":"Te ofrecen una vista de la pantalla sin control.");
+            if(!peerPlatform.matches("macos|windows|android"))paragraph("El otro equipo no indicó qué sistema usa. Algunos atajos pueden variar.");
+            action("Solo ver",true,()->view(msg.optString("sdp"),false));
+            if(control)action("Ver y controlar",false,()->view(msg.optString("sdp"),true));
+            action("Rechazar y salir",false,()->end("Pantalla rechazada."));return;
+        }
+        if(type.equals("answer")){
+            if(link.host && sharing!=null && DirectCode.video(msg.optString("sdp")))sharing.directAnswer(msg.optString("sdp"));
+            else end("Respuesta de video inesperada.");return;
+        }
+        if(type.equals("file")){
+            String id=msg.optString("id");
+            if(!id.matches("[0-9a-f]{32}")){end("Identificador no válido.");return;}
+            if(busy() || !active){link.send(json("t","cancel","id",id));return;}
+            try{
+                if(!(msg.opt("size") instanceof Integer) || !(msg.opt("name") instanceof String))throw new IllegalArgumentException();
+                DirectFile item=new DirectFile(id,msg.optString("name"),msg.optLong("size"),msg.optString("sha"));
+                transfer=new DirectTransfer(this,link,this,false);transfer.receive(item);
+            }catch(IllegalArgumentException e){link.send(json("t","cancel","id",id));notice.setText("Se rechazó un archivo no válido o demasiado grande.");}
+        }else if(transfer!=null)transfer.message(msg);
+    }
+    private void share(){
+        if(!available() || busy())return;
+        sharing=new ShareSession(null);
+        sharing.startDirect("Equipo verificado",link.ice(),true,sdp->{
+            if(!available() || !link.send(json("t","offer","platform","android","sdp",sdp,"control",sharing.control)))
+                end("No se pudo compartir la pantalla.");
+        },reason->{sharing=null;if(!finishing)end(reason);});
+        page("Asistencia en curso");paragraph("El envío de archivos está bloqueado mientras compartes pantalla.");
+        startActivity(new Intent(this,ShareActivity.class).putExtra("direct",true));
+    }
+    private void view(String sdp,boolean control){
+        if(!available() || viewer!=null || ShareSession.current!=null)return;
+        scroll.setVisibility(View.GONE);
+        viewer=new PairingViewer(this,this::progress,()->end(notice.getText().toString()),
+            enabled->controls.setVisibility(enabled?View.VISIBLE:View.GONE),control,"android".equals(peerPlatform));
+        root.addView(viewer.view(),0,new LinearLayout.LayoutParams(-1,0,1));
+        viewer.receiveDirect(sdp,link.ice(),answer->{
+            if(!available() || !link.send(json("t","answer","sdp",answer)))end("No se pudo responder a la invitación.");
+        });
+    }
+    private void remoteActions(){
+        PairingViewer v=viewer;
+        if(v==null || controls.getVisibility()!=View.VISIBLE)return;
+        boolean touch="android".equals(peerPlatform);
+        String[] names=touch?new String[]{"Puntero y zoom","Volver a solo video"}:
+            new String[]{"Puntero y zoom","Volver a solo video",v.stage.keyboard?"Ocultar teclado":"Teclado","Intro","Tab","Esc","Copiar","Pegar"};
+        new AlertDialog.Builder(this).setTitle("Controles de asistencia").setItems(names,(d,i)->{
+            if(viewer!=v || controls.getVisibility()!=View.VISIBLE)return;
+            switch(i){
+                case 0:v.stage.showControls();break;
+                case 1:v.disableControl();break;
+                case 2:v.stage.post(()->{if(viewer==v && controls.getVisibility()==View.VISIBLE)v.stage.toggleKeyboard();});break;
+                case 3:v.key("Enter",0);break;
+                case 4:v.key("Tab",0);break;
+                case 5:v.key("Escape",0);break;
+                case 6:case 7:v.key(i==6?"KeyC":"KeyV","macos".equals(peerPlatform)?Shortcut.META:Shortcut.CTRL);break;
+            }
+        }).setNegativeButton("Cerrar",null).show();
+    }
+    @Override public void failure(String reason){end(reason);}
+    private void end(String reason){
+        if(finishing)return;finishing=true;
+        if(transfer!=null)transfer.cancel("Conexión cerrada.");
+        if(sharing!=null)sharing.stop(reason);
+        if(viewer!=null){viewer.close();root.removeView(viewer.view());viewer=null;}
+        if(link!=null)link.close();link=null;
+        controls.setVisibility(View.GONE);scroll.setVisibility(View.VISIBLE);
+        mediaRequested=selecting=false;selected=null;peerPlatform=null;
+        if(!isFinishing() && !isDestroyed()){home();notice.setText(reason);}
+        finishing=false;
+    }
+    @Override protected void onResume(){
+        super.onResume();active=true;
+        if(link!=null)link.checkExpiry();
+    }
+    @Override protected void onPause(){active=false;super.onPause();}
+    @Override public void onWindowFocusChanged(boolean focus){
+        super.onWindowFocusChanged(focus);
+        if(!focus && viewer!=null)viewer.release();
+    }
+    @Override protected void onStop(){
+        if(viewer!=null)end("Se cerró la asistencia al salir del visor.");
+        super.onStop();
+    }
+    @Override protected void onDestroy(){end("Sesión finalizada.");super.onDestroy();}
+}

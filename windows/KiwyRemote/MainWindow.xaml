@@ -67,6 +67,41 @@
         </Style>
       </TabControl.Resources>
 
+      <TabItem Name="DirectTab" Header="Directo" AutomationProperties.Name="Directo, sin VPN ni servidor de vinculación">
+        <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
+          <Border Background="{DynamicResource Panel}" CornerRadius="16" Padding="22,18" Margin="0,0,0,12">
+            <StackPanel>
+              <TextBlock Text="De equipo a equipo" Foreground="{DynamicResource HeroInk}" FontSize="25" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level2"/>
+              <TextBlock Text="Comparte pantalla o envía archivos cifrados en ambos sentidos. Funciona con Kiwy en Windows, Mac y Android. Sin cuenta, VPN ni servidor de vinculación." Foreground="{DynamicResource PanelInk}" Margin="0,6,0,15"/>
+              <CheckBox Name="Internet" IsChecked="True" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,0,0,5" Content="Intentar conexión entre redes distintas"/>
+              <TextBlock Text="Cloudflare recibe tu IP para localizar la ruta mediante STUN. Desmarca para omitir STUN, por ejemplo en tu red local. No hay retransmisión si la red bloquea la conexión directa." Foreground="{DynamicResource PanelInk}" Margin="0,0,0,12"/>
+              <WrapPanel>
+                <Button Name="Invite" Click="OpenDirect" Content="Crear invitación" Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentInk}"/>
+                <Button Click="OpenDirect" Content="Tengo una invitación"/>
+              </WrapPanel>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="Cómo conectar dos equipos" Style="{StaticResource Section}"/>
+              <TextBlock Text="1. En el equipo que podría compartir pantalla, crea una invitación y envía el código completo por un canal privado. También puedes mostrar el QR."/>
+              <TextBlock Margin="0,9,0,0" Text="2. En el otro dispositivo, abre Directo, introduce la invitación y devuelve la respuesta. Pégala en el primer equipo antes de cinco minutos."/>
+              <TextBlock Margin="0,9,0,0" Text="3. Comparen los cinco grupos por llamada o en persona. Solo si son idénticos, confirmen en los dos equipos. La sesión dura hasta 30 minutos."/>
+              <Expander Header="Qué permisos voy a dar">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Step}" Text="Archivos · Elige uno por vez, de hasta 25 MiB. Quien recibe decide si lo acepta y dónde guardarlo. El archivo no se abre automáticamente."/>
+                  <TextBlock Style="{StaticResource Step}" Text="Pantalla · Quien creó la invitación elige compartir. En Windows selecciona una ventana para mostrar solo esa aplicación."/>
+                  <TextBlock Style="{StaticResource Step}" Text="Control · En una PC con un solo monitor, elige la pantalla completa y confirma el permiso adicional. Pulsa Ctrl + Alt + F8 para terminar o Retirar control para seguir en solo vista."/>
+                </StackPanel>
+              </Expander>
+              <Expander Header="Si no conecta">
+                <TextBlock Style="{StaticResource Step}" Text="Prueba con ambos equipos en la misma Wi-Fi y sin STUN. Si los códigos vencieron, cierren la sesión y creen otra invitación. Algunos routers y redes corporativas impiden el enlace directo. No abras puertos ni desactives el firewall."/>
+              </Expander>
+            </StackPanel>
+          </Border>
+        </StackPanel></ScrollViewer>
+      </TabItem>
+
       <TabItem Header="Conectarme">
         <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel>
           <Border Background="{DynamicResource Panel}" CornerRadius="16" Padding="22,18" Margin="0,0,0,12">
@@ -105,7 +140,7 @@
           </Border>
           <WrapPanel>
             <Button Content="Compartir esta PC con una Mac" Click="ShowShare"/>
-            <Button Content="Asistencia sin VPN" Click="ShowPairing"/>
+            <Button Content="Asistencia con servidor" Click="ShowPairing"/>
           </WrapPanel>
         </StackPanel></ScrollViewer>
       </TabItem>
@@ -165,7 +200,7 @@
         </StackPanel></ScrollViewer>
       </TabItem>
 
-      <TabItem Name="PairTab" Header="Sin VPN" AutomationProperties.Name="Asistencia sin VPN. Compartir o ver pantalla, con control opcional.">
+      <TabItem Name="PairTab" Header="Con servidor" AutomationProperties.Name="Con servidor HTTPS. Compartir o ver pantalla sin VPN, con control opcional.">
         <Border Style="{StaticResource Card}" Padding="6"><ui:PairingPanel x:Name="Pairing"/></Border>
       </TabItem>
 

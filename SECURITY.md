@@ -2,7 +2,16 @@
 
 Kiwy Remote permite controlar una computadora. Usa solo equipos propios o para los que tengas autorización. Revisa los dispositivos autorizados, las reglas de Tailscale y las sesiones antes de compartir. No habilites Funnel. El modo directo heredado y el acceso privado de Kiwy tienen modelos de acceso distintos.
 
-## Asistencia temporal
+## Directo
+
+- Intercambia códigos solo con la persona esperada. Contienen direcciones de red, parámetros temporales de ICE y la huella del certificado de sesión. El texto comprimido y el QR se pueden leer y copiar. Ten en cuenta el historial del portapapeles, capturas y respaldos del chat. Si se exponen, cancela y crea otros.
+- Antes de confirmar, compara los **20 caracteres completos** por una llamada reconocida o en persona. Ver el mismo texto en un chat controlado por un tercero no comprueba la identidad. Sin esa verificación, alguien que sustituya los dos mensajes de vinculación podría hacerse pasar por la otra persona. Cada vinculación usa una sesión nueva.
+- La otra persona puede conocer tu IP. Si activas STUN, Cloudflare ve tu IP y puerto para ayudar a descubrir la ruta. Desactivarlo evita esa consulta. No garantiza que el otro extremo esté en tu red local. Directo no abre puertos permanentes ni cambia la configuración del router.
+- El canal [SCTP sobre DTLS](https://www.rfc-editor.org/rfc/rfc8831.html#section-5) protege el contenido y los metadatos de la transferencia en tránsito. Un observador de red puede inferir horario y volumen. El descifrado es automático en destino. La huella SHA-256 detecta discrepancias de contenido, no determina si hay malware. Confirma el nombre y la procedencia antes de abrir. Evita macros y ejecutables inesperados.
+- El archivo guardado queda legible según los permisos y copias de seguridad del destino. Android puede preparar una copia temporal privada y algunos proveedores de almacenamiento crean un destino vacío al elegirlo. Comprueba el resultado de la transferencia antes de usar el archivo y elige una carpeta local protegida si no quieres sincronización. Tras una interrupción, descarta las copias incompletas.
+- Para intercambiar documentos no hace falta compartir pantalla ni habilitar Accesibilidad. La pantalla puede revelar información privada, y el control permite operar otras aplicaciones con tus permisos. Evita tener sesiones simultáneas y retira el control antes de elegir archivos. Termina la conexión si pierdes de vista al otro usuario. No se requiere acceso desatendido.
+
+## Asistencia temporal con servidor
 
 Verifica el dominio HTTPS del servidor y el nombre del equipo. Compara los seis dígitos antes de autorizar y usa solo imagen cuando no haga falta controlar. Si la persona o el dominio te resultan desconocidos, cancela. El QR y el código de un solo uso dan entrada a la solicitud de vinculación. El control requiere confirmación adicional local y se restringe a la sesión. No muestres códigos de verificación, contraseñas, bancos ni otros datos sensibles mientras transmites. Detén la sesión antes de escribirlos.
 

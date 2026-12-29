@@ -1,0 +1,192 @@
+import AppKit
+import Combine
+
+enum DirectRole:String,Identifiable {
+    case create,join
+    var id:String {rawValue}
+}
+
+@MainActor final class DirectSession:ObservableObject {
+    enum Phase {case entry,working,exchange,compare,ready}
+    enum Screen {case idle,creating,sharing,offered,joining,watching}
+    typealias Issue=DirectCode.Issue
+    @Published var role:DirectRole
+    @Published var internet=true
+    @Published var input=""
+    @Published private(set) var phase=Phase.entry
+    @Published private(set) var code=""
+    @Published private(set) var expiry:Date?
+    @Published private(set) var check=""
+    @Published private(set) var confirmed=false
+    @Published var notice=""
+    @Published private(set) var screen=Screen.idle
+    @Published private(set) var control=false
+    @Published private(set) var requested=false
+    @Published private(set) var platform=""
+    let media=KiwyPairMedia()
+    let files=DirectFiles()
+    private var pendingSDP:String?
+    private var link:DirectLink?
+    private var negotiation:Task<Void,Never>?
+    private var mediaTask:Task<Void,Never>?
+    private var mediaTimeout:Task<Void,Never>?
+    var event:((String)->Void)?
+    var verifies:Bool {phase == .ready && link?.verified==true}
+    var allowFiles:Bool {verifies && !requested && !control && screen != .creating && screen != .offered && screen != .joining}
+    var creating:Bool {role == .create}
+    init(_ role:DirectRole){self.role=role}
+    func begin(){
+        guard phase == .entry else{return}
+        let value=input
+        if !creating {
+            do {_=try DirectCode.parse(value)}
+            catch {notice=error.localizedDescription;return}
+        }
+        let link=DirectLink(creator:creating,internet:internet)
+        self.link=link
+        files.bind(link)
+        link.onOpen={ [weak self,weak link] check in
+            guard let self,let link,self.link===link else{return}
+            self.phase = .compare;self.code="";self.input="";self.check=check
+            self.notice=""
+            self.event?("open")
+        }
+        link.onVerified={ [weak self,weak link] in
+            guard let self,let link,self.link===link else{return}
+            self.phase = .ready;self.expiry=Date().addingTimeInterval(1800)
+            self.check="";self.notice=""
+            self.event?("verified")
+        }
+        link.onFailure={ [weak self,weak link] reason in
+            if let self,let link,self.link===link {self.stop(reason)}
+        }
+        link.onPacket={ [weak self,weak link] packet in
+            if let self,let link,self.link===link {self.handle(packet)}
+        }
+        phase = .working;input="";notice="Buscando una ruta directa…"
+        negotiation=Task { [weak self] in
+            do {
+                let output=try await (link.creator ? link.invite():link.join(value))
+                guard let self,self.link===link,!link.opened else{return}
+                self.phase = .exchange;self.notice="";self.code=output.value
+                self.expiry=Date(timeIntervalSince1970:TimeInterval(output.expires))
+                self.event?(link.creator ? "invite":"reply")
+            } catch {
+                if let self,self.link===link {self.stop((error as? Issue)?.errorDescription ?? Issue.noRoute.localizedDescription)}
+            }
+        }
+    }
+    func apply(){
+        guard creating,phase == .exchange,let link else{return}
+        let value=input
+        do {
+            let offer=try DirectCode.parse(code)
+            _=try DirectCode.parse(value,replyingTo:offer)
+        } catch {notice=error.localizedDescription;return}
+        phase = .working;notice="Conectando con el otro equipo…";input="";code=""
+        negotiation=Task { [weak self] in
+            do {try await link.apply(value)}
+            catch {if let self,self.link===link {self.stop((error as? Issue)?.errorDescription ?? Issue.noRoute.localizedDescription)}}
+        }
+    }
+    func confirm(){
+        guard phase == .compare,!confirmed,let link else{return}
+        confirmed=true;link.confirm()
+    }
+    private func handle(_ packet:DirectPacket){
+        guard verifies,let link else{return}
+        switch packet.t {
+        case "offer":
+            guard !creating,screen == .idle,let sdp=packet.sdp,let requested=packet.control,
+                  (try? KiwyPairMedia.validate(sdp,allowControl:requested)) != nil,
+                  !sdp.lowercased().contains(" typ relay") else{return stop(Issue.channel.localizedDescription)}
+            self.requested=requested
+            platform=["macos","android","windows"].contains(packet.platform ?? "") ? (packet.platform ?? ""):""
+            pendingSDP=sdp;screen = .offered;timeout()
+            event?("offered")
+        case "answer":
+            guard creating,screen == .creating,let sdp=packet.sdp,!sdp.lowercased().contains(" typ relay")
+            else{return stop(Issue.channel.localizedDescription)}
+            screen = .joining
+            mediaTask=Task { [weak self] in
+                guard let self,self.link===link else{return}
+                do {
+                    try await self.media.finish(sdp:sdp)
+                    guard self.link===link else{return}
+                    self.screen = .sharing;self.mediaTimeout?.cancel();self.event?("sharing")
+                } catch {if self.link===link {self.stop("No se pudo conectar la pantalla.")}}
+            }
+        case "file","accept","chunk","ack","saved","cancel": files.receive(packet,allowRequest:allowFiles)
+        default:stop(Issue.channel.localizedDescription)
+        }
+    }
+    private func observe(_ link:DirectLink){
+        media.ended={ [weak self,weak link] reason in
+            if let self,let link,self.link===link {self.stop(reason)}
+        }
+        media.controlChanged={ [weak self,weak link] granted in
+            guard let self,let link,self.link===link else{return}
+            self.control=granted
+            if !granted {self.requested=false}
+            self.event?(granted ? "granted":"revoked")
+        }
+    }
+    private func timeout(){
+        mediaTimeout?.cancel()
+        mediaTimeout=Task { [weak self] in
+            try? await Task.sleep(nanoseconds:90_000_000_000)
+            if !Task.isCancelled {self?.stop("El otro equipo no completó la conexión de pantalla.")}
+        }
+    }
+    func share(control:Bool){
+        guard creating,verifies,let link,screen == .idle,!files.busy else{return}
+        observe(link)
+        requested=control;screen = .creating;notice=""
+        mediaTask=Task { [weak self] in
+            guard let self,self.link===link else{return}
+            do {
+                let sdp=try await self.media.offer(ice:link.ice,control:self.requested)
+                guard self.link===link,link.verified else{return}
+                let hasInput=sdp.contains("m=application ")
+                guard !hasInput || self.requested else{
+                    self.media.stop();self.screen = .idle;self.notice="Vuelve a elegir Solo imagen.";return
+                }
+                self.timeout()
+                link.send(DirectPacket(t:"offer",sdp:sdp,control:hasInput,platform:"macos"))
+            } catch {
+                guard self.link===link else{return}
+                self.media.stop();self.screen = .idle;self.requested=false
+                self.notice=(error as? AlertMessage)?.errorDescription ?? "No se compartió la pantalla."
+            }
+        }
+    }
+    func viewScreen(){
+        guard !creating,verifies,let link,screen == .offered,let sdp=pendingSDP,!files.busy else{return}
+        observe(link)
+        pendingSDP=nil;screen = .joining
+        mediaTask=Task { [weak self] in
+            guard let self,self.link===link else{return}
+            do {
+                let reply=try await self.media.answer(sdp:sdp,ice:link.ice)
+                guard self.link===link,link.send(DirectPacket(t:"answer",sdp:reply)) else{return}
+                self.screen = .watching;self.mediaTimeout?.cancel();self.event?("watching")
+            } catch {if self.link===link {self.stop("No se pudo presentar la pantalla.")}}
+        }
+    }
+    func revoke(){
+        guard verifies else{return}
+        requested=false;control=false;media.revokeControl()
+    }
+    func stop(_ reason:String=""){
+        let old=link;link=nil
+        negotiation?.cancel();negotiation=nil
+        mediaTimeout?.cancel();mediaTimeout=nil
+        mediaTask?.cancel();mediaTask=nil
+        media.controlChanged=nil;media.ended=nil;media.stop()
+        files.stop();old?.close()
+        phase = .entry;notice=reason;screen = .idle
+        input="";code="";check="";expiry=nil;confirmed=false
+        requested=false;control=false;platform="";pendingSDP=nil
+        if old != nil {event?(reason.isEmpty ? "closed":"error")}
+    }
+}

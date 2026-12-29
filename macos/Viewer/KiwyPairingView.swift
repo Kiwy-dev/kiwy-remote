@@ -292,7 +292,7 @@ struct KiwyPairingView:View {
             }.pickerStyle(.segmented).labelsHidden()
             Guidance(text:model.hosting ?
                 "Crea un QR o código temporal. Tras comparar los números, elige si la otra persona puede ver o también controlar esta Mac." :
-                "En el otro equipo, abre Asistencia sin VPN y crea una invitación. Pega el enlace o escribe el servidor y los 12 dígitos.")
+                "En el otro equipo, abre Con servidor y crea una invitación. Pega el enlace o escribe el servidor y los 12 dígitos.")
             VStack(alignment:.leading,spacing:6){
                 Text(model.hosting ? "Servidor de vinculación":"Invitación o servidor").font(.headline)
                 TextField("https://…",text:$model.server).accessibilityLabel("Dirección HTTPS de confianza")
@@ -381,7 +381,7 @@ struct KiwyPairingView:View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 RoleIcon(symbol:"person.2.wave.2")
-                Text("Asistencia sin VPN").font(.system(size:21,weight:.bold,design:.rounded))
+                Text("Asistencia con servidor").font(.system(size:21,weight:.bold,design:.rounded))
                 Spacer()
                 Button(model.running ? "Terminar sesión":"Cerrar") {model.stop();dismiss()}.keyboardShortcut(.cancelAction)
             }

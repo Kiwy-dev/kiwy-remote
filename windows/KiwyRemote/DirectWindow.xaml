@@ -1,0 +1,93 @@
+<Window x:ClassModifier="internal" x:Class="KiwyRemote.DirectWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:wv="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+    Title="Kiwy Remote · Directo" Width="730" Height="785" MinWidth="430" MinHeight="340"
+    FontFamily="Segoe UI" FontSize="15" Background="{DynamicResource Page}" Foreground="{DynamicResource Ink}"
+    WindowStartupLocation="CenterScreen">
+  <Window.Resources>
+    <Style x:Key="PrimaryAction" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource Primary}"/>
+      <Setter Property="Foreground" Value="{DynamicResource OnPrimary}"/>
+    </Style>
+    <Style x:Key="Heading" TargetType="TextBlock">
+      <Setter Property="FontSize" Value="20"/><Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="TextWrapping" Value="Wrap"/><Setter Property="Margin" Value="0,0,0,7"/>
+      <Setter Property="AutomationProperties.HeadingLevel" Value="Level2"/>
+    </Style>
+  </Window.Resources>
+  <DockPanel Margin="18">
+    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+      <Rectangle Fill="{DynamicResource Brand}" OpacityMask="{StaticResource KiwyMark}" Width="42" Height="42" Margin="0,0,10,0"/>
+      <Button Name="Stop" Content="Terminar" Click="StopClick" DockPanel.Dock="Right" Background="{DynamicResource Danger}" Foreground="{DynamicResource DangerInk}"/>
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Text="Directo" FontSize="23" FontWeight="SemiBold" AutomationProperties.HeadingLevel="Level1"/>
+        <TextBlock Name="TimeLeft" Foreground="{DynamicResource Hint}"/>
+      </StackPanel>
+    </DockPanel>
+    <Border DockPanel.Dock="Bottom" Background="{DynamicResource Footer}" CornerRadius="12" Padding="12" Margin="0,12,0,0">
+      <StackPanel>
+        <TextBlock Name="Feedback" Text="Preparando el enlace privado…" FontWeight="SemiBold" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
+        <wv:WebView2 Name="Surface" Height="26" AllowExternalDrop="False" Focusable="False" AutomationProperties.Name="Estado del enlace directo"/>
+      </StackPanel>
+    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <Border Background="{DynamicResource Light}" CornerRadius="16" Padding="20" VerticalAlignment="Top">
+        <StackPanel>
+          <StackPanel Name="Output" Visibility="Collapsed">
+            <TextBlock Name="OutputHeading" Style="{StaticResource Heading}"/>
+            <TextBlock Name="OutputHelp"/>
+            <Image Name="Qr" Margin="0,12" Width="320" Height="320" RenderOptions.BitmapScalingMode="NearestNeighbor"
+                   AutomationProperties.Name="QR privado. Para compartirlo como texto, usa Copiar código."/>
+            <TextBlock Name="QrHelp" Visibility="Collapsed" Foreground="{DynamicResource Hint}"/>
+            <WrapPanel>
+              <Button Name="Copy" Content="Copiar código" Click="CopyClick" Style="{StaticResource PrimaryAction}"/>
+              <Button Name="CopyImage" Content="Copiar QR" Click="CopyClick"/>
+            </WrapPanel>
+          </StackPanel>
+          <StackPanel Name="Entry" Visibility="Collapsed">
+            <TextBlock Name="EntryHeading" Style="{StaticResource Heading}" Margin="0,12,0,5"/>
+            <TextBlock Name="EntryHelp" Margin="0,0,0,8"/>
+            <PasswordBox Name="Code" Padding="8" MaxLength="24580" AutomationProperties.Name="Código privado completo" KeyDown="CodeKey"/>
+            <WrapPanel>
+              <Button Name="Submit" Click="SubmitClick" Style="{StaticResource PrimaryAction}"/>
+              <Button Content="Pegar" Click="PasteClick"/>
+              <Button Name="ReadImage" Content="Leer QR de imagen" Click="ImageClick"/>
+            </WrapPanel>
+          </StackPanel>
+          <StackPanel Name="Compare" Visibility="Collapsed">
+            <TextBlock Text="¿Coinciden los cinco grupos?" Style="{StaticResource Heading}"/>
+            <TextBlock Text="Comparen los 20 caracteres en persona o por una llamada de confianza. Si hay una sola diferencia, termina la sesión."/>
+            <Border Background="{DynamicResource Panel}" Padding="15" Margin="0,15" CornerRadius="12">
+              <TextBlock Name="Check" Foreground="{DynamicResource HeroInk}" FontFamily="Consolas" FontSize="27" FontWeight="Bold" TextAlignment="Center"/>
+            </Border>
+            <WrapPanel>
+              <Button Name="Confirm" Content="Sí, todos coinciden" Click="ConfirmClick" Style="{StaticResource PrimaryAction}"/>
+              <Button Content="No coinciden · Salir" Click="StopClick"/>
+            </WrapPanel>
+          </StackPanel>
+          <StackPanel Name="Actions" Visibility="Collapsed">
+            <TextBlock Text="Archivos cifrados" Style="{StaticResource Heading}"/>
+            <TextBlock Text="Hasta 25 MiB por archivo. La otra persona debe aceptar cada envío y elegir dónde guardarlo."/>
+            <Button Name="SendFile" Click="SendClick" Content="Elegir y enviar archivo" HorizontalAlignment="Left" Style="{StaticResource PrimaryAction}"/>
+            <StackPanel Name="Transfer" Visibility="Collapsed" Margin="0,8,0,0">
+              <TextBlock Name="Filename" FontWeight="SemiBold"/>
+              <ProgressBar Name="Progress" Maximum="100" Height="12" Margin="0,10" AutomationProperties.Name="Progreso de transferencia"/>
+              <WrapPanel>
+                <Button Name="Save" Content="Aceptar y guardar como…" Click="AcceptClick" Style="{StaticResource PrimaryAction}"/>
+                <Button Name="Reject" Content="Rechazar" Click="CancelFile"/>
+              </WrapPanel>
+            </StackPanel>
+            <TextBlock Name="FileState" AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource Hint}" Margin="0,6,0,10"/>
+            <Separator Margin="0,5,0,16"/>
+            <TextBlock Text="Pantalla y control" Style="{StaticResource Heading}"/>
+            <TextBlock Name="ScreenHelp"/>
+            <WrapPanel Margin="0,6,0,0">
+              <Button Name="Share" Click="ShareClick" Content="Elegir pantalla"/>
+              <Button Name="View" Click="ViewClick" Content="Ver pantalla" Visibility="Collapsed"/>
+              <Button Name="Decline" Click="StopClick" Content="Rechazar y salir" Visibility="Collapsed"/>
+            </WrapPanel>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+    </ScrollViewer>
+  </DockPanel>
+</Window>

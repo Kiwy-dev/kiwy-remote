@@ -2,6 +2,19 @@
 
 Aplicación nativa para teléfonos ARM64 con Android 9 o posterior. La APK de prueba usa una firma local de desarrollo. La app abre el escritorio con WebRTC sin WebView y solicita la cámara solo al escanear un QR. No requiere permiso de micrófono ni de almacenamiento general.
 
+## Directo por QR o código largo
+
+Abre **Directo · QR o código** desde el inicio o **Mis equipos**. No necesitas Tailscale, una cuenta ni un servidor de vinculación. En esta modalidad cualquiera de los dos equipos puede enviar archivos. Quien crea la invitación también puede ofrecer su pantalla.
+
+1. Para conectar desde redes distintas, deja activo **Usar STUN para conectar por Internet**. Cloudflare STUN conoce tu IP pública al buscar rutas. Puedes desactivar la consulta de STUN en cada equipo. Esta opción no limita las conexiones a tu red local. Algunas redes y tipos de NAT impiden establecer una ruta directa. Kiwy no abre puertos en tu router ni usa un servidor de retransmisión en esta modalidad. Si una interfaz tarda en responder, a los 12 segundos Kiwy puede usar las rutas ya descubiertas. Si aparece el aviso de que STUN no obtuvo una dirección pública y no logras conectar, prueba de nuevo o cambia de red.
+2. En el equipo que va a compartir pantalla elige **Crear invitación**. En el otro elige **Tengo una invitación**, escanea el QR o pega el código **K1O** y pulsa **Generar respuesta**. Usa **Copiar código** si el QR es demasiado grande o si los equipos están lejos.
+3. Devuelve la respuesta **K1A** a quien te invitó. En el primer equipo elige **Recibir respuesta**, escanea o pega la respuesta y pulsa **Conectar**. Ambos códigos caducan a los cinco minutos de crear la invitación. Incluyen direcciones de red en texto codificado. Envíalos solo por un canal privado y bórralos del portapapeles después de usarlos.
+4. Compara los **cinco grupos de cuatro caracteres** por voz o en persona, fuera del canal por el que recibiste los códigos. Solo si coinciden los 20 caracteres, confirma en ambos equipos. Si no coinciden, cancela. Sin ambas confirmaciones no se habilitan el envío de nombres o archivos ni la pantalla.
+5. Para compartir un archivo, toca **Enviar archivo**. Puedes mandar un archivo de hasta 25 MiB por vez. La otra persona debe aceptarlo y elegir el destino con el selector de Android. El canal WebRTC cifra la transferencia. Kiwy verifica el tamaño y SHA-256 antes de escribir el contenido en el destino. Un archivo íntegro aún puede ser peligroso. Kiwy no lo abre ni lo ejecuta. El envío solo se confirma cuando el receptor informa que ya lo guardó.
+6. Para compartir desde Android, usa **Compartir este Android** y elige **Solo ver** o autoriza los gestos en esa sesión. Consulta la guía de permisos de pantalla y notificaciones más abajo. El otro equipo también debe aceptar la pantalla. Las transferencias se bloquean durante la asistencia. **Retirar control** deja solo imagen. **Detener** en la notificación o **Cerrar conexión** termina la sesión.
+
+La sesión dura como máximo 30 minutos desde la verificación. Si se interrumpe, crea una invitación nueva. El QR de Directo no sirve para las otras opciones de conexión. Consulta el [protocolo de Directo](../pairing/DIRECT.md) para los límites y la interoperabilidad.
+
 ## Asistencia temporal sin VPN
 
 Usa un servidor HTTPS de vinculación que reconozcas y comprueba su dominio antes de continuar. Si la red impide una conexión directa, el servidor necesita TURN con credenciales temporales. Cada invitación se usa una vez y vence en tres minutos. Antes de aceptar, compara **los seis dígitos en ambas pantallas** con la persona a la que vas a ayudar. Si no coinciden, cancela. No compartas códigos ni QR en capturas públicas.

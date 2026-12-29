@@ -9,7 +9,11 @@ framework="${KIWY_FRAMEWORKS:-$rtc/macos-x86_64_arm64}"
 flags=(-parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos13.0")
 swiftc "${flags[@]}" Viewer/SessionPolicy.swift Viewer/RemoteInput.swift Tests/SessionPolicyChecks.swift -o "$build/session"
 "$build/session"
-swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia}.swift Tests/PairMediaChecks.swift -o "$build/peers"
+swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia}.swift Tests/{SyntheticMedia,PairMediaChecks}.swift -o "$build/peers"
 "$build/peers"
 swiftc "${flags[@]}" Viewer/ReceiveFolders.swift Tests/ReceiveFoldersChecks.swift -o "$build/folders"
 "$build/folders"
+swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" \
+  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectQR}.swift \
+  Tests/{SyntheticMedia,DirectChecks}.swift -o "$build/direct"
+"$build/direct"

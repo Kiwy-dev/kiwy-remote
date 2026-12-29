@@ -1,6 +1,12 @@
 # Kiwy Remote
 
-**Asistencia sin VPN** conecta dos equipos mediante una invitación temporal y un [servidor HTTPS de vinculación](pairing/README.md). Elige entre solo imagen o control autorizado. La ruta privada con Tailscale conserva audio, portapapeles, archivos y acceso RDP compatible. Esta vista previa se compila desde la rama de desarrollo.
+**Directo** permite intercambiar archivos o compartir pantalla con permiso, sin VPS, cuenta ni Tailscale. La invitación y la respuesta viajan por QR o texto. Entre redes diferentes, ambas aplicaciones intentan abrir una ruta directa. Si no es posible, la sesión falla sin pasar a un retransmisor. Es una vista previa de desarrollo.
+
+| Modo | Cómo se vincula | Qué permite |
+|---|---|---|
+| [Directo](pairing/DIRECT.md) | Dos QR o textos largos, con STUN opcional | Archivos en ambos sentidos, vista y control temporal autorizado |
+| [Asistencia con servidor](pairing/README.md) | Servicio HTTPS de confianza, QR o 12 dígitos | Vista y control temporal autorizado, TURN opcional |
+| Red privada | Tailscale y autorización del dispositivo | Incluye también audio, portapapeles y RDP donde se admitan |
 
 **Versión en desarrollo.** Kiwy Remote deriva de [TailRemote 2.1.0](https://github.com/LewisOrton/tailremote/tree/4c511b389190096b0a943c106c6f22b931cf3366). Las compilaciones de TailRemote corresponden al proyecto original.
 
@@ -21,7 +27,18 @@ Para quitar la aplicación usa **Configuración → Aplicaciones → Aplicacione
 
 Desde Android 0.14 y Mac 0.5 elige **Entrar a Windows** para usar el cliente RDP integrado. Requiere que el equipo tenga una sesión iniciada, que Kiwy siga compartiendo y que el administrador haya habilitado Escritorio remoto de Windows con autenticación de nivel de red. Consulta la [configuración y límites](windows/README.md#pc-bloqueada). Usa **Conectar** para asistencia sin interrumpir la pantalla local. **Pasar datos** permite intercambiar archivos y texto.
 
-## Primera conexión sin VPN
+## Conexión directa sin VPS
+
+1. Abre **Directo** en ambos equipos. En redes distintas deja habilitado STUN. Si solo necesitas la red local puedes desactivarlo en ambos.
+2. En A, el equipo cuya pantalla podrías compartir, crea una invitación. B la escanea o pega el código completo y genera una respuesta. Devuelve la respuesta a A y ábrela ahí. Puedes usar un chat privado de confianza. Mantén Kiwy abierto y devuelve el código cuanto antes. La invitación vence a los cinco minutos.
+3. Compara los cinco grupos de cuatro caracteres en ambas pantallas, en persona o por llamada. Si los veinte caracteres coinciden, confirma en ambos equipos. Si difieren, termina la conexión y revisa con quién intercambiaste los códigos.
+4. Para documentos, elige un archivo no vacío de hasta 25 MiB en cualquiera de los equipos. El receptor acepta y elige dónde guardarlo. Espera la confirmación de guardado. Para compartir pantalla, A elige el modo de visualización y decide si también permite el control. La sesión termina como máximo a los 30 minutos.
+
+**Privacidad.** Las invitaciones contienen datos de red. Evita publicarlas. [Cloudflare STUN](https://developers.cloudflare.com/realtime/turn/) ayuda a encontrar la dirección pública y recibe tu IP al usarlo. Los archivos viajan por el [canal cifrado de WebRTC](https://www.rfc-editor.org/rfc/rfc8831.html#section-5). Kiwy los descifra en destino y verifica su integridad con SHA-256. Se guardan como archivos normales y pueden sincronizarse si eliges una carpeta en la nube. Lee las [precauciones](SECURITY.md) antes de aceptar un archivo o permitir el control.
+
+**Si no conecta.** Asegúrate de que ambos relojes estén en hora y de que el código recibido corresponda a la sesión actual. Crea un par nuevo de códigos tras cambiar de red. Algunas combinaciones de NAT y firewall impiden la conexión. Prueba otra red sin desactivar protecciones ni abrir puertos. No hay garantía de conectividad entre todas las redes.
+
+## Asistencia sin VPN con servidor HTTPS
 
 1. En el equipo que va a compartir, abre **Asistencia sin VPN** o **Compartir este Android**. Usa el servidor HTTPS de confianza y crea una invitación.
 2. En el visor, abre la misma opción y elige unirte. Escanea el QR en Android o usa el enlace o el servidor y los 12 dígitos. Compara los seis dígitos por otro medio y confirma en ambos.

@@ -2,7 +2,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Foreground="{DynamicResource Ink}">
   <ScrollViewer VerticalScrollBarVisibility="Auto">
     <StackPanel Margin="14">
-      <TextBlock FontSize="22" FontWeight="SemiBold" Text="Asistencia sin VPN"/>
+      <TextBlock FontSize="22" FontWeight="SemiBold" Text="Asistencia con servidor HTTPS"/>
       <TextBlock Margin="0,5,0,8" Foreground="{DynamicResource Hint}"
                  Text="Crea un QR para compartir esta PC o introduce la invitación del otro dispositivo. Ambos deben confirmar el código. El anfitrión elige la pantalla y decide si concede control por esta sesión."/>
       <TextBlock Name="Feedback" AutomationProperties.LiveSetting="Polite" Margin="0,0,0,8"
@@ -24,7 +24,7 @@
         <Button Name="Cancel" Click="CancelRoom" Content="Terminar asistencia" HorizontalAlignment="Left" Background="{DynamicResource Danger}" Foreground="{DynamicResource DangerInk}"/>
         <TextBlock Name="Details" Margin="0,8"/>
         <StackPanel Name="PresentCode" Visibility="Collapsed">
-          <TextBlock Text="Asistencia sin VPN" FontWeight="SemiBold"/>
+          <TextBlock Text="Asistencia con servidor HTTPS" FontWeight="SemiBold"/>
           <TextBlock Text="Escanear el QR solicita acceso. La pantalla solo se comparte tras confirmar el código y elegir qué mostrar. El control requiere un permiso adicional."/>
           <TextBox Name="Code" IsReadOnly="True" AutomationProperties.Name="Código de invitación" FontSize="25" FontWeight="SemiBold" Padding="8"/>
           <Image Name="Qr" AutomationProperties.Name="Invitación para solicitar asistencia. El QR por sí solo no otorga control." HorizontalAlignment="Left" Width="180" Height="180" Margin="0,8" RenderOptions.BitmapScalingMode="NearestNeighbor"/>

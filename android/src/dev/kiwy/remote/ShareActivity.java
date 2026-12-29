@@ -21,7 +21,7 @@ public final class ShareActivity extends Activity {
     private Button stop;
     private EditText address,name;
     private ShareSession room;
-    private boolean input;
+    private boolean input,direct;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void add(LinearLayout parent,View v,int pad){
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
@@ -62,7 +62,10 @@ public final class ShareActivity extends Activity {
         state=text("",16,false);state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);add(box,state,9);
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);add(box,content,10);
         stop=button("Volver",false,()->{if(room==null)finish();else room.stop("Asistencia finalizada.");});add(root,stop,6);
+        direct=getIntent().getBooleanExtra("direct",false);
         room=ShareSession.current;
+        if(direct && (room==null || room.origin!=null)){finish();return;}
+        if(room!=null)direct=room.origin==null;
         if(room!=null)room.ui=this::render;
         render(room==null?"Vincula un equipo con un QR de un solo uso. Tú decides si solo ve la pantalla o también usa gestos.":room.message);
     }
@@ -70,6 +73,7 @@ public final class ShareActivity extends Activity {
         if(isFinishing())return;
         content.removeAllViews();
         if(room!=ShareSession.current)room=null;
+        if(direct && room==null){finish();return;}
         state.setText(reason);stop.setText(room==null?"Volver":"Terminar sesión");
         if(room==null){
             address=field("Servidor de vinculación","https://…",17);
@@ -171,6 +175,7 @@ public final class ShareActivity extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();
+        if(direct && (room==null || room!=ShareSession.current)){finish();return;}
         if(room!=null && room.ready && !room.starting)render(room.message);
     }
     @Override protected void onDestroy(){

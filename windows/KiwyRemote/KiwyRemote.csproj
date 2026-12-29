@@ -21,6 +21,7 @@
     <PackageReference Include="QRCoder" Version="1.7.0" />
     <PackageReference Include="ZXing.Net" Version="[0.16.11]" />
     <None Update="ZXing.Net-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <EmbeddedResource Include="LocalCandidates.js" LogicalName="Kiwy.LocalCandidates.js"/>
     <EmbeddedResource Include="Direct.html" LogicalName="Kiwy.Direct.html"/>
     <EmbeddedResource Include="Direct.js" LogicalName="Kiwy.Direct.js"/>
     <EmbeddedResource Include="Assistance.html" LogicalName="Kiwy.Assistance.html"/>

@@ -12,7 +12,7 @@ async function open(browser,host,monitor=false){
   await page.route('**/*',route=>{
     const url=route.request().url();
     if(url===origin)return route.fulfill({contentType:'text/html',body:asset('html'),headers});
-    if(url===origin+'session.js')return route.fulfill({contentType:'text/javascript',body:asset('js'),headers});
+    if(url===origin+'session.js')return route.fulfill({contentType:'text/javascript',body:Buffer.concat([fs.readFileSync(path.join(__dirname,'../KiwyRemote/LocalCandidates.js')),Buffer.from('\n'),asset('js')]),headers});
     return route.abort();
   });
   await page.addInitScript(monitor=>{

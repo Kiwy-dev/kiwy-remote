@@ -14,6 +14,7 @@
     <Compile Include="../KiwyRemote/DeviceInbox.cs" Link="DeviceInbox.cs"/>
     <Compile Include="../KiwyRemote/InputPacket.cs" Link="InputPacket.cs"/>
     <Compile Include="../KiwyRemote/DirectFiles.cs" Link="DirectFiles.cs"/>
+    <Compile Include="../KiwyRemote/DirectIPv4.cs" Link="DirectIPv4.cs"/>
     <Compile Include="../KiwyRemote/DirectQr.cs" Link="DirectQr.cs"/>
     <PackageReference Include="ZXing.Net" Version="[0.16.11]"/>
   </ItemGroup>

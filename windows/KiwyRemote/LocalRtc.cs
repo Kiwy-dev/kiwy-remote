@@ -10,6 +10,18 @@ internal static class LocalRtc
 {
     internal const string Screen="https://kiwy-assistance.invalid/";
     internal const string Data="https://kiwy-direct.invalid/";
+    static Stream? Resource(string prefix,string? asset){
+        var assembly=typeof(LocalRtc).Assembly;
+        if(asset==null)return null;
+        if(asset=="html")return assembly.GetManifestResourceStream(prefix+asset);
+        using var common=assembly.GetManifestResourceStream("Kiwy.LocalCandidates.js");
+        using var script=assembly.GetManifestResourceStream(prefix+asset);
+        if(common==null || script==null)return null;
+        var bytes=new MemoryStream();
+        common.CopyTo(bytes);bytes.WriteByte(10);script.CopyTo(bytes);
+        bytes.Position=0;
+        return bytes;
+    }
     internal static async Task Open(WebView2 surface,string origin,Func<bool> closed,
         Action<string> receive,Action failure,Func<bool>? allowPicker=null){
         string prefix=origin switch{Screen=>"Kiwy.Assistance.",Data=>"Kiwy.Direct.",_=>throw new ArgumentException()};
@@ -42,7 +54,7 @@ internal static class LocalRtc
         core.AddWebResourceRequestedFilter("*",CoreWebView2WebResourceContext.All);
         core.WebResourceRequested+=(_,e)=>{
             string? asset=e.Request.Uri==origin?"html":e.Request.Uri==origin+"session.js"?"js":null;
-            var bytes=asset==null?null:typeof(LocalRtc).Assembly.GetManifestResourceStream(prefix+asset);
+            var bytes=Resource(prefix,asset);
             var mime=asset=="js"?"text/javascript":"text/html";
             e.Response=env.CreateWebResourceResponse(bytes,bytes==null?403:200,bytes==null?"Denied":"OK",
                 "Content-Type: "+mime+"; charset=utf-8\r\nCache-Control: no-store\r\n"+

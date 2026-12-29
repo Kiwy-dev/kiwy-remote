@@ -75,6 +75,9 @@
               <TextBlock Text="Comparte pantalla o envía archivos cifrados en ambos sentidos. Funciona con Kiwy en Windows, Mac y Android. Sin cuenta, VPN ni servidor de vinculación." Foreground="{DynamicResource PanelInk}" Margin="0,6,0,15"/>
               <CheckBox Name="Internet" IsChecked="True" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,0,0,5" Content="Intentar conexión entre redes distintas"/>
               <TextBlock Text="Cloudflare recibe tu IP para localizar la ruta mediante STUN. Desmarca para omitir STUN, por ejemplo en tu red local. No hay retransmisión si la red bloquea la conexión directa." Foreground="{DynamicResource PanelInk}" Margin="0,0,0,12"/>
+              <CheckBox Name="IncludeIPv4" IsChecked="False" Foreground="{DynamicResource HeroInk}" FontWeight="SemiBold" Margin="0,0,0,5" Content="Incluir mi IPv4 local en el código"
+                        AutomationProperties.HelpText="Opcional para Android en la misma Wi-Fi si falla mDNS. Quien reciba el código podrá ver tu dirección IPv4 local."/>
+              <TextBlock Text="Actívalo solo si Android en la misma Wi-Fi no conecta por mDNS. Quien reciba el QR o el código podrá ver tu IPv4 local. Se aplica a una sesión." Foreground="{DynamicResource PanelInk}" Margin="0,0,0,12"/>
               <WrapPanel>
                 <Button Name="Invite" Click="OpenDirect" Content="Crear invitación" Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentInk}"/>
                 <Button Click="OpenDirect" Content="Tengo una invitación"/>

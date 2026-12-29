@@ -68,7 +68,7 @@ async function runtime(browser,engine='Direct') {
   await page.route('**/*',route=>{
     const url=route.request().url();
     if (url===origin) return route.fulfill({contentType:'text/html',body:asset('html')});
-    if (url.startsWith(origin) && url.endsWith('.js')) return route.fulfill({contentType:'text/javascript',body:asset('js')});
+    if (url.startsWith(origin) && url.endsWith('.js')) return route.fulfill({contentType:'text/javascript',body:Buffer.concat([readFileSync(join(__dirname,'../../windows/KiwyRemote/LocalCandidates.js')),Buffer.from('\n'),asset('js')])});
     return route.abort();
   });
   await page.addInitScript(()=>{

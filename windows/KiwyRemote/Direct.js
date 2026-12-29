@@ -11,6 +11,7 @@
   const hash=async text=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',utf8.encode(text))),
     b=>b.toString(16).padStart(2,'0')).join('');
   const encode=bytes=>btoa(String.fromCharCode(...bytes)).replaceAll('+','-').replaceAll('/','_').replace(/=+$/,'');
+  let localIPv4;
   let pc,channel,invite,reply,expires=0,check,started=false,host=false,answering=false;
   let ended=false,opened=false,mine=false,theirs=false,ready=false,deadline=0;
   const timer=setInterval(()=>{if(expires && expired())end('expired');},500);
@@ -77,7 +78,7 @@
       pc.addEventListener('icegatheringstatechange',changed);changed();
     });
     ensure(!ended && !expired());
-    const payload=encode(await transform(utf8.encode(validate(pc.localDescription.sdp)),true));
+    const payload=encode(await transform(utf8.encode(validate(kiwyLocalDescription(pc.localDescription.sdp,localIPv4))),true));
     const code=host?'K1O.'+expires+'.'+payload:'K1A.'+expires+'.'+await hash(invite)+'.'+payload;
     ensure(!ended && !expired() && code.length<=24576);
     if(host)invite=code;else reply=code;
@@ -128,6 +129,7 @@
   async function start(data) {
     ensure(!started);started=true;
     host=data.code==null;
+    localIPv4=data.localIPv4;
     ensure(Array.isArray(data.ice) && data.ice.length<=1 &&
       data.ice.every(s=>s.urls==='stun:stun.cloudflare.com:3478'));
     const remote=host?null:await parse(invite=data.code.trim(),true);

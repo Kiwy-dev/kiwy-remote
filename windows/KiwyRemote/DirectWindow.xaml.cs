@@ -13,6 +13,7 @@ namespace KiwyRemote;
 internal partial class DirectWindow : Window
 {
     readonly bool host;
+    readonly string? localIPv4;
     readonly PairingClient.Ice[] ice;
     readonly CancellationTokenSource lifetime=new();
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(500)};
@@ -27,7 +28,8 @@ internal partial class DirectWindow : Window
     bool Locked=>!ready || ended || selecting || (host && screen!=null);
     bool Expired=>expires!=0 && (Now>=expires || Environment.TickCount64>=deadline);
 
-    public DirectWindow(bool host,bool internet){
+    public DirectWindow(bool host,bool internet,string? localIPv4){
+        this.localIPv4=localIPv4;
         InitializeComponent();
         Width=Math.Min(Width,SystemParameters.WorkArea.Width);
         Height=Math.Min(Height,SystemParameters.WorkArea.Height);
@@ -187,8 +189,15 @@ internal partial class DirectWindow : Window
         string incoming=Code.Password;
         ResetCodes();
         Feedback.Text="Buscando una ruta directa entre los equipos…";
-        try{Post(new{type=host?"answer":"start",ice,code=incoming});}
+        try{
+            if(host)Post(new{type="answer",code=incoming});
+            else Begin(incoming);
+        }
         catch(Exception){Finish("No fue posible abrir el enlace.");}
+    }
+    void Begin(string? invitation=null){
+        if(localIPv4==null)Post(new{type="start",ice,code=invitation});
+        else Post(new{type="start",ice,code=invitation,localIPv4});
     }
     void ConfirmClick(object sender,RoutedEventArgs e){
         if(!opened || approved || ended || Expired)return;
@@ -210,7 +219,7 @@ internal partial class DirectWindow : Window
             switch(msg.GetProperty("type").GetString()){
                 case "loaded" when !initialized:
                     initialized=true;
-                    if(host)Post(new{type="start",ice});
+                    if(host)Begin();
                     else{
                         Entry.Visibility=Visibility.Visible;Code.Focus();
                         Feedback.Text="Pega la invitación que recibiste por un canal privado.";
@@ -311,7 +320,7 @@ internal partial class DirectWindow : Window
     }
     void OpenScreen(){
         try{
-            var window=screen=new AssistanceWindow(host,room!,Signal,lifetime.Token){Owner=this};
+            var window=screen=new AssistanceWindow(host,room!,Signal,lifetime.Token,localIPv4){Owner=this};
             window.Closed+=(_,_)=>{if(!ended)Finish(window.Result+" Se cerró el enlace directo.");};
             View.Visibility=Decline.Visibility=Share.Visibility=Visibility.Collapsed;
             ScreenHelp.Text="Al terminar la asistencia se cierra el enlace directo y cualquier transferencia en curso.";

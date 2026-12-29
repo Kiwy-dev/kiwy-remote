@@ -120,7 +120,17 @@ public partial class MainWindow : Window
                 "Otra sesión en curso",MessageBoxButton.OK,MessageBoxImage.Information);
             return;
         }
-        new DirectWindow(sender==Invite,Internet.IsChecked==true){Owner=this}.ShowDialog();
+        string? localIPv4=null;
+        if(IncludeIPv4.IsChecked==true){
+            IncludeIPv4.IsChecked=false;
+            localIPv4=DirectIPv4.Read();
+            if(localIPv4==null){
+                MessageBox.Show(this,"No se encontró una única IPv4 privada en una red Wi-Fi o Ethernet activa con puerta de enlace. Vuelve a intentarlo sin incluir la IPv4 o usa una sola conexión.",
+                    "No se compartió ninguna dirección",MessageBoxButton.OK,MessageBoxImage.Information);
+                return;
+            }
+        }
+        new DirectWindow(sender==Invite,Internet.IsChecked==true,localIPv4){Owner=this}.ShowDialog();
     }
     internal static void EnableAnnouncements(TextBlock label){
         DependencyPropertyDescriptor.FromProperty(TextBlock.TextProperty,typeof(TextBlock))

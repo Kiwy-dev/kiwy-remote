@@ -4,6 +4,7 @@ const stage=document.getElementById('screen'), choose=document.getElementById('s
 const message=document.getElementById('message');
 const bridge=window.chrome.webview;
 const notify=(type,fields={})=>bridge.postMessage({type,...fields});
+let localIPv4;
 let pc, channel, capture, host, authorized=false, controlCapable=false;
 let remoteSet=false, stopped=false, firstFrame=false, seq=0, initializing=false;
 const label='kiwy-input-v1';
@@ -58,7 +59,7 @@ async function local(description){
     pc.addEventListener('icegatheringstatechange',ready);
     timer=setTimeout(finish,9000);ready();
   });
-  if(!stopped)notify('signal',{sdp:pc.localDescription.sdp});
+  if(!stopped)notify('signal',{sdp:kiwyLocalDescription(pc.localDescription.sdp,localIPv4)});
 }
 choose.onclick=async e=>{
   if(!host || !e.isTrusted || initializing || stopped)return;
@@ -91,6 +92,7 @@ bridge.addEventListener('message',async e=>{
   try{
     if(data.type==='init' && !pc){
       host=data.host;
+      localIPv4=data.localIPv4;
       controlCapable=data.control;
       pc=new RTCPeerConnection({iceServers:data.ice,bundlePolicy:'max-bundle'});
       pc.onconnectionstatechange=()=>{

@@ -35,6 +35,8 @@ struct DirectContact:Identifiable,Codable {
     // the first verified connection with this Mac's current identity.
     var binding:QuickBinding?
     var automatic:Bool?
+    // Only an explicit host grant can attach a display to a trusted contact.
+    var controlDisplay:String?
     var pinned:Bool?
     var canTrust:Bool {
         guard saved,lastSeen != nil,let binding else{return false}
@@ -102,7 +104,7 @@ struct DirectContact:Identifiable,Codable {
         var item=old ?? DirectContact(id:UUID(),number:number,origin:origin,alias:"",saved:false)
         var binding:QuickBinding?
         if let origin,let localTag,let peer {binding=QuickBinding(origin:origin,localTag:localTag,peer:peer)}
-        if item.binding != binding || !item.saved || !item.canTrust {item.automatic=nil}
+        if item.binding != binding || !item.trusted {item.automatic=nil;item.controlDisplay=nil}
         item.binding=binding
         item.lastSeen=Date();item.tag=peer?.tag;item.label=peer?.name;item.platform=peer?.platform
         var recent=0
@@ -123,7 +125,7 @@ struct DirectContact:Identifiable,Codable {
         change(id){if $0.saved {$0.pinned=value ? true:nil}}
     }
     func setSaved(_ id:UUID,_ value:Bool){
-        change(id){$0.saved=value;if !value {$0.preview=nil;$0.automatic=nil;$0.pinned=nil}}
+        change(id){$0.saved=value;if !value {$0.preview=nil;$0.automatic=nil;$0.controlDisplay=nil;$0.pinned=nil}}
     }
     func isTrusted(origin:String,localTag:String,peer:QuickPeer)->Bool {
         guard error.isEmpty,let current=QuickBinding(origin:origin,localTag:localTag,peer:peer),
@@ -135,14 +137,22 @@ struct DirectContact:Identifiable,Codable {
         if enabled {
             guard item.canTrust,let binding,item.binding==binding else{return false}
         }
-        change(id){$0.automatic=enabled ? true:nil}
+        change(id){$0.automatic=enabled ? true:nil;$0.controlDisplay=nil}
         return error.isEmpty && entries.first(where:{$0.id==id})?.trusted==enabled
+    }
+    func authorizeControl(_ id:UUID,binding:QuickBinding,display:String)->Bool {
+        guard error.isEmpty,!display.isEmpty,var item=entries.first(where:{$0.id==id}),
+              item.binding==binding else{return false}
+        item.saved=true
+        guard item.canTrust else{return false}
+        change(id){$0.saved=true;$0.automatic=true;$0.controlDisplay=display}
+        return error.isEmpty && entries.first(where:{$0.id==id})?.controlDisplay==display
     }
     func invalidateLocalIdentity(origin:String,keeping tag:String?=nil) {
         var rows=entries,changed=false
         for index in rows.indices where rows[index].origin==origin {
             guard let known=rows[index].binding,known.localTag != tag else{continue}
-            rows[index].binding=nil;rows[index].automatic=nil;changed=true
+            rows[index].binding=nil;rows[index].automatic=nil;rows[index].controlDisplay=nil;changed=true
         }
         if changed {update(rows)}
     }

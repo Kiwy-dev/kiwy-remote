@@ -2,9 +2,10 @@ import AppKit
 import Carbon
 
 /// Host-side interlock. This object never requests a permission or connects to
-/// the privileged input service. A new grant always requires a fresh session.
+/// the privileged input service. Revocation lasts through this session.
 @MainActor final class PairControlSafety:NSObject {
     private let display:CGDirectDisplayID
+    private let initialUUID:String?
     private let initialBounds:CGRect
     private let stopAction:()->Void
     private var status:NSStatusItem?
@@ -21,6 +22,21 @@ import Carbon
             session[kCGSessionLoginDoneKey as String] as? Bool == true &&
             session["CGSSessionScreenIsLocked"] as? Bool != true
     }
+    private static func stableUUID(_ id:CGDirectDisplayID)->String? {
+        guard let uuid=CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue() else{return nil}
+        return (CFUUIDCreateString(nil,uuid) as String).lowercased()
+    }
+    static func readyMainDisplay()->(id:CGDirectDisplayID,uuid:String)? {
+        let id=CGMainDisplayID()
+        guard id != kCGNullDirectDisplay,CGDisplayIsActive(id) != 0,!CGDisplayBounds(id).isEmpty,
+              unlocked(CGSessionCopyCurrentDictionary() as? [String:Any]),
+              CGPreflightScreenCaptureAccess(),AXIsProcessTrusted(),!IsSecureEventInputEnabled(),
+              let uuid=stableUUID(id),id==CGMainDisplayID() else{return nil}
+        return (id,uuid)
+    }
+    var canResume:Bool {
+        available && initialUUID != nil && initialUUID==Self.stableUUID(display) && CGPreflightScreenCaptureAccess()
+    }
     var available:Bool {
         active && CGDisplayIsActive(display) != 0 && !initialBounds.isEmpty &&
         CGDisplayBounds(display)==initialBounds && AXIsProcessTrusted() &&
@@ -29,13 +45,14 @@ import Carbon
     }
     init(display:CGDirectDisplayID, stop:@escaping()->Void) {
         self.display=display
+        initialUUID=Self.stableUUID(display)
         initialBounds=CGDisplayBounds(display)
         stopAction=stop
         super.init()
     }
 
     func arm()->Bool {
-        guard available else{return false}
+        guard canResume else{return false}
         let button=NSStatusBar.system.statusItem(withLength:NSStatusItem.variableLength)
         guard let trigger=button.button else {NSStatusBar.system.removeStatusItem(button);return false}
         status=button
@@ -74,7 +91,7 @@ import Carbon
         let timer=Timer(timeInterval:0.3,repeats:true){[weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else{return}
-                if !self.available {self.revoke()}
+                if !self.canResume {self.revoke()}
             }
         }
         checkTimer=timer

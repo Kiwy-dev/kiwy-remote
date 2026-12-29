@@ -12,8 +12,8 @@ private struct QuickMessage:Decodable {
     let peer:QuickPeer?
 }
 
-/// Manual by default. Automatic acceptance authorizes only a data connection
-/// while listening for calls. Screen, control and files keep their own prompts.
+/// Connection trust and main-display control are separate grants. Only the
+/// receiving Mac can remember a grant after verification of this exact call.
 @MainActor final class QuickSession:ObservableObject {
     enum Stage {case idle,connecting,listening,calling,ring,accepting,negotiating,live}
     @Published private(set) var stage=Stage.idle
@@ -24,6 +24,12 @@ private struct QuickMessage:Decodable {
     private var previewTag:String?
     private let preferences:UserDefaults?
     private static let backgroundKey="KiwyQuickBackgroundIdentity"
+    private static let pausedKey="KiwyQuickPaused"
+    var foregroundEnabled:Bool {
+        preferences != nil && preferences?.bool(forKey:Self.pausedKey) != true &&
+        QuickIdentity.origin(origin)==QuickIdentity.defaultOrigin && previewTag != nil
+    }
+    var foregroundVisible=true
     @Published private(set) var automatic=false
     private(set) var localTag:String?
     @Published private(set) var peer:QuickPeer?
@@ -35,7 +41,7 @@ private struct QuickMessage:Decodable {
     @Published var dial=""
     @Published var notice=""
     @Published private(set) var recordID:UUID?
-    let direct=DirectSession(.create)
+    let direct:DirectSession
     let history:DirectHistory
     private let credential:QuickCredential
     private let makePolicy:()->QuickPolicy
@@ -43,14 +49,21 @@ private struct QuickMessage:Decodable {
     private var listenTask:Task<Void,Never>?,timeout:Task<Void,Never>?
     private var expectedTag:String?,rid:String?,requestedID:String?
     private var callee=false
+    var receiver:Bool {callee}
+    private var pendingControl:(rid:String,binding:QuickBinding,display:String)?
     private var open=false
     private var sent=false
     private var exchanged=false
     var event:((String)->Void)?
 
-    init(history:DirectHistory,credential:QuickCredential=QuickDeviceCredential(),preferences:UserDefaults?=nil,policy:@escaping()->QuickPolicy={QuickPolicy()}) {
+    init(history:DirectHistory,credential:QuickCredential=QuickDeviceCredential(),preferences:UserDefaults?=nil,pinStore:TransferPIN?=nil,policy:@escaping()->QuickPolicy={QuickPolicy()}) {
+        direct=DirectSession(.create,pinStore:pinStore)
         self.history=history;self.credential=credential;self.preferences=preferences;makePolicy=policy
         direct.event={ [weak self] event in self?.handleDirect(event) }
+        direct.files.trustedSender={ [weak self] in
+            guard let self,self.stage == .live,let peer=self.peer else{return false}
+            return self.permitsAutomatic(peer)
+        }
     }
     private let storageError="No se pudo abrir la identidad cifrada. Desbloquea esta Mac y vuelve a intentarlo. Si restauraste el archivo en otra Mac, olvida el código en Ajustes para generar otro."
     func setBackground(_ value:Bool){
@@ -59,10 +72,12 @@ private struct QuickMessage:Decodable {
             if previewTag==nil {prepareNumber()}
             guard let previewTag else{return}
             preferences?.set(previewTag,forKey:Self.backgroundKey)
+            preferences?.removeObject(forKey:Self.pausedKey)
             background=true
             if stage == .idle {enable()}
         } else {
             preferences?.removeObject(forKey:Self.backgroundKey)
+            preferences?.set(true,forKey:Self.pausedKey)
             background=false
             if stage == .listening {stop()}
         }
@@ -77,6 +92,11 @@ private struct QuickMessage:Decodable {
             background=preferences?.string(forKey:Self.backgroundKey)==tag
             history.invalidateLocalIdentity(origin:host,keeping:tag)
         } catch {previewTag=nil;previewNumber=nil;background=false;notice=storageError}
+    }
+    func activateCode(){
+        guard stage == .idle else{return}
+        preferences?.removeObject(forKey:Self.pausedKey)
+        enable()
     }
     func enable(){
         guard stage == .idle else{return}
@@ -182,12 +202,47 @@ private struct QuickMessage:Decodable {
     @discardableResult func setTrust(_ item:DirectContact,enabled:Bool)->Bool {
         guard !enabled || canEnableTrust(item) else{return false}
         let ok=history.setTrust(item.id,enabled:enabled,binding:item.binding)
+        if !enabled,recordID==item.id,item.controlDisplay != nil,stage == .live {
+            if ok {endSession()}
+            else {stop("No se pudo retirar el acceso. El código quedó en pausa.");setBackground(false)}
+        }
         if !ok {notice="No se pudo guardar el cambio de confianza en esta Mac."}
         return ok
     }
     private func permitsAutomatic(_ peer:QuickPeer)->Bool {
         guard callee,let localTag,QuickIdentity.number(localTag)==number else{return false}
         return history.isTrusted(origin:activeOrigin,localTag:localTag,peer:peer)
+    }
+    private let permissionNotice="Desbloquea esta Mac y comprueba los permisos de Grabación de pantalla y Accesibilidad. La pantalla sigue privada."
+    func allowControl(for expected:QuickPeer){
+        guard callee,stage == .ring || stage == .live,let rid,peer==expected,let localTag,
+              let binding=QuickBinding(origin:activeOrigin,localTag:localTag,peer:expected),
+              binding.localNumber==number,direct.screen == .idle,!direct.files.busy else{return}
+        guard let display=PairControlSafety.readyMainDisplay() else{notice=permissionNotice;return}
+        pendingControl=(rid,binding,display.uuid)
+        if stage == .ring {accept()} else {startAuthorizedControl()}
+    }
+    private func startAuthorizedControl(){
+        let grant=pendingControl
+        pendingControl=nil
+        guard callee,stage == .live,direct.verifies,direct.screen == .idle,!direct.files.busy,
+              let peer,let rid,let recordID,let localTag,
+              let binding=QuickBinding(origin:activeOrigin,localTag:localTag,peer:peer),
+              binding.localNumber==number else{return}
+        if let grant {
+            guard grant.rid==rid,grant.binding==binding else{return}
+            guard PairControlSafety.readyMainDisplay()?.uuid==grant.display else{notice=permissionNotice;return}
+            guard history.authorizeControl(recordID,binding:binding,display:grant.display) else{
+                notice="No se pudo guardar el permiso. La pantalla sigue privada.";return
+            }
+        } else if !automatic {return}
+        guard permitsAutomatic(peer),let item=history.contact(activeOrigin,peer.id),item.id==recordID,
+              let approved=item.controlDisplay else{return}
+        guard let display=PairControlSafety.readyMainDisplay(),display.uuid==approved else{
+            notice="La pantalla principal autorizada no está disponible. "+permissionNotice;return
+        }
+        notice=""
+        direct.share(control:true,target:.display(display.id),autoView:true)
     }
     func accept(){
         guard stage == .ring,let rid else{return}
@@ -292,6 +347,7 @@ private struct QuickMessage:Decodable {
             timeout?.cancel();stage = .live
             if automatic && !permitsAutomatic(peer) {stop("Se retiró la confianza. Conexión finalizada.");return}
             recordID=history.record(origin:activeOrigin,peer:peer,localTag:localTag)
+            startAuthorizedControl()
             event?("verified")
         case "error","closed":endSession(direct.notice)
         default:event?(eventName)
@@ -315,15 +371,16 @@ private struct QuickMessage:Decodable {
         session?.invalidateAndCancel();session=nil
     }
     private func reset(_ message:String) {
+        pendingControl=nil
         timeout?.cancel();timeout=nil;expectedTag=nil
         automatic=false;progress="";rid=nil;requestedID=nil;peer=nil;sent=false;exchanged=false;callee=false;open=false
         direct.stop();recordID=nil
         stage=socket==nil ? .idle:.listening;notice=message
         if !message.isEmpty {event?("error")}
     }
-    // Restore the listener only. Never redial a peer or resume a screen share.
+    // Restore only the listener. A new call must revalidate any saved grant.
     func endSession(_ message:String=""){
-        let resume=stage == .live && background
+        let resume=stage == .live && (background || (foregroundVisible && foregroundEnabled))
         stop(message)
         if resume {enable()}
     }

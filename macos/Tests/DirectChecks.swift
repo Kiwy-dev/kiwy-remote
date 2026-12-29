@@ -12,6 +12,11 @@ import WebRTC
         preconditionFailure("Timeout: "+description)
     }
     @MainActor private static func deviceCredentialChecks(_ folder:URL)throws {
+        if let session=CGSessionCopyCurrentDictionary() as? [String:Any],
+           session["CGSSessionScreenIsLocked"] as? Bool==true {
+            print("SKIP · prueba de identidad en Secure Enclave pendiente hasta desbloquear la Mac")
+            return
+        }
         guard SecureEnclave.isAvailable else {
             print("SKIP · el equipo de pruebas no tiene Secure Enclave")
             return
@@ -36,6 +41,10 @@ import WebRTC
         let defaults=UserDefaults(suiteName:prefsName)!
         defer{defaults.removePersistentDomain(forName:prefsName)}
         let view=QuickSession(history:DirectHistory(url:nil),credential:store,preferences:defaults)
+        view.origin=QuickIdentity.defaultOrigin;view.prepareNumber()
+        precondition(view.foregroundEnabled)
+        view.setBackground(false);view.prepareNumber()
+        precondition(!view.foregroundEnabled)
         view.origin=origin;view.prepareNumber()
         precondition(view.stage == .idle && view.previewNumber==QuickIdentity.number(QuickIdentity.tag(secret)) && !view.background)
         defaults.set(QuickIdentity.tag(secret),forKey:"KiwyQuickBackgroundIdentity")
@@ -79,6 +88,9 @@ import WebRTC
         precondition(id==legacy && !reopened.isTrusted(origin:host,localTag:local,peer:peer))
         precondition(reopened.setTrust(id,enabled:true,binding:binding))
         let current=DirectHistory(url:store)
+        precondition(current.entries.first?.controlDisplay==nil)
+        precondition(current.authorizeControl(id,binding:binding,display:"display-77"))
+        precondition(DirectHistory(url:store).entries.first?.controlDisplay=="display-77")
         precondition(current.isTrusted(origin:"HTTPS://COORDINATOR.EXAMPLE:443/",localTag:local,peer:peer))
         current.renameAlias(id,"Alias")
         precondition(current.isTrusted(origin:host,localTag:local,peer:next))
@@ -92,6 +104,7 @@ import WebRTC
         precondition(!current.isTrusted(origin:host,localTag:local,peer:impostor))
         precondition(!current.isTrusted(origin:host,localTag:otherLocal,peer:peer))
         current.invalidateLocalIdentity(origin:host,keeping:otherLocal)
+        precondition(current.entries.first?.controlDisplay==nil)
         precondition(!current.isTrusted(origin:host,localTag:local,peer:peer))
         precondition(!current.setTrust(id,enabled:true,binding:binding))
         current.record(origin:host,peer:peer,localTag:local)
@@ -176,7 +189,8 @@ import WebRTC
         precondition(!FileManager.default.fileExists(atPath:result.path))
         do {_=try DirectSink(file,to:source);preconditionFailure("Overwrote a file")}catch DirectCode.Issue.write{}
         print("PASS · nombres seguros, integridad y escritura sin sobrescribir")
-        let a=DirectSession(.create,manualHistory:reopened),b=DirectSession(.join)
+        let pin=TransferPIN(url:folder.appendingPathComponent("test-pin.json"))
+        let a=DirectSession(.create,manualHistory:reopened,pinStore:pin),b=DirectSession(.join)
         a.internet=false;b.internet=false
         defer{a.stop();b.stop()}
         KiwyPairInput.make={ _ in KiwyPairInput(receive:{_ in preconditionFailure("Unexpected input")},release:{})}
@@ -219,7 +233,21 @@ import WebRTC
         precondition(b.files.received==0 && !a.files.accepted)
         b.files.cancel(b.files.incoming!.id)
         try await wait("declined"){!a.files.busy && !b.files.busy}
+        b.files.choose(source)
+        try await wait("unconfigured"){!b.files.busy && a.files.notice.contains("Configura")}
+        precondition(a.files.incoming==nil)
+        let testPIN=String(Int.random(in:100000...999999))
+        let configured=await pin.set(testPIN,current:"")
+        precondition(configured == .valid)
+        b.files.choose(source)
+        try await wait("PIN challenge"){b.files.pinRequest != nil}
+        precondition(a.files.incoming==nil && !b.files.accepted)
+        b.files.submitPIN("000000",id:b.files.pinRequest!)
+        try await wait("wrong PIN"){!b.files.busy && !a.files.busy}
+        precondition(a.files.incoming==nil && b.files.notice.contains("incorrecto"))
         a.files.choose(source);b.files.choose(source)
+        try await wait("new challenge"){b.files.pinRequest != nil}
+        b.files.submitPIN(testPIN,id:b.files.pinRequest!)
         try await wait("both offered"){a.files.incoming != nil && b.files.incoming != nil}
         b.files.accept(source)
         precondition(b.files.destination==nil)
@@ -234,6 +262,35 @@ import WebRTC
         precondition(!a.allowFiles && !b.allowFiles && !a.control && !b.control)
         b.viewScreen()
         try await wait("control"){a.control && b.control}
+        try await wait("sharing"){a.screen == .sharing && b.screen == .watching}
+        precondition(a.allowFiles && b.allowFiles)
+        b.files.choose([source,second,result])
+        try await wait("one PIN for batch"){b.files.pinRequest != nil}
+        precondition(a.files.incomingOffers.isEmpty && a.control && b.control)
+        b.files.submitPIN(testPIN,id:b.files.pinRequest!)
+        try await wait("selection"){a.files.incomingOffers.count==3}
+        precondition(!a.control && a.requested && b.control && !b.files.accepted)
+        let batch=a.files.incomingOffers
+        let first=folder.appendingPathComponent("renamed-a.bin"),last=folder.appendingPathComponent("renamed-c.bin")
+        var sent=[String]()
+        b.files.event={e,file in if e=="sent" {sent.append(file.id)}}
+        a.files.approve([batch[0].id:first,batch[2].id:last])
+        try await wait("batch saved"){!b.files.busy && !a.files.busy && a.files.lastSaved==last}
+        let one=try Data(contentsOf:first),three=try Data(contentsOf:last)
+        precondition(one==bytes && three==bytes && sent==[batch[0].id,batch[2].id])
+        precondition(a.control && b.control)
+        a.files.trustedSender={true}
+        b.files.choose(source)
+        try await wait("trusted requires local approval only"){a.files.incoming != nil}
+        precondition(b.files.pinRequest==nil && !a.control && !b.files.accepted)
+        a.files.declineOffers()
+        try await wait("control restored after rejection"){!b.files.busy && a.control && b.control}
+        print("PASS · NIP de anfitrión, selección 1 y 3, nombres locales, aprobación y control restaurado")
+        a.switchTarget(.window(54))
+        try await wait("window only"){!a.switching && a.sharedTarget == .window(54)}
+        precondition(!a.control && a.requested && b.control)
+        a.switchTarget(.display(77))
+        try await wait("back to main"){!a.switching && a.sharedTarget == .display(77) && a.control}
         a.revoke()
         try await wait("revoked"){!a.control && !b.control && a.allowFiles && b.allowFiles}
         precondition(b.screen == .watching)

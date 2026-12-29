@@ -44,6 +44,10 @@ import WebRTC
         let answer=try await client.answer(sdp:offer,ice:[])
         precondition(answer.contains("a=recvonly") && answer.contains("a=candidate:"))
         try await host.finish(sdp:answer)
+        precondition(host.sharedTarget == .display(77))
+        try await host.switchTarget(.window(54))
+        precondition(host.sharedTarget == .window(54) && !host.controlPaused)
+        try await host.switchTarget(.display(77))
         for _ in 0..<30 {
             if !client.view.subviews.isEmpty {break}
             try await Task.sleep(nanoseconds:100_000_000)
@@ -52,6 +56,9 @@ import WebRTC
         client.stop()
         precondition(client.view.subviews.isEmpty)
         host.stop()
+        precondition(host.sharedTarget==nil)
+        do {_=try await host.offer(ice:[],control:true,target:.window(54));preconditionFailure("Control sobre una ventana")}
+        catch is AlertMessage {}
         do {try await host.finish(sdp:answer);preconditionFailure("Unexpected late answer")}
         catch is CancellationError {}
         print("PASS · oferta y respuesta WebRTC locales y cancelación")
@@ -128,16 +135,65 @@ import WebRTC
             try await Task.sleep(nanoseconds:50_000_000)
         }
         precondition(releaseCount==2 && events.count==3)
+        let first=host.pauseForLocalPanel()
+        let second=host.pauseForLocalPanel()
+        precondition(host.controlPaused && !hostOn && releaseCount==3)
+        first();first()
+        precondition(host.controlPaused && !hostOn)
+        controls.sendText("panel")
+        try await Task.sleep(nanoseconds:150_000_000)
+        second()
+        precondition(hostOn && !host.controlPaused && events.count==3)
+        try await host.switchTarget(.window(54))
+        precondition(host.sharedTarget == .window(54) && !hostOn && host.controlPaused && releaseCount==4)
+        controls.sendText("ventana")
+        channel.sendData(RTCDataBuffer(data:click,isBinary:true))
+        try await Task.sleep(nanoseconds:150_000_000)
+        let nested=host.pauseForLocalPanel()
+        try await host.switchTarget(.display(77))
+        precondition(host.sharedTarget == .display(77) && !hostOn && host.controlPaused)
+        nested()
+        precondition(hostOn && !host.controlPaused && events.count==3)
+        controls.sendText("de vuelta")
+        for _ in 0..<40 {
+            if events.count>3 {break}
+            try await Task.sleep(nanoseconds:50_000_000)
+        }
+        precondition(events.count==4)
+        print("PASS · pausa anidada, ventana sin control y regreso a la pantalla autorizada")
+        let lateResume=host.pauseForLocalPanel()
+        KiwyShareSource.whenSwitching={host.revokeControl()}
+        try await host.switchTarget(.window(54))
+        KiwyShareSource.whenSwitching=nil
+        try await host.switchTarget(.display(77))
+        lateResume()
         host.revokeControl()
         for _ in 0..<40 {
             if !clientOn {break}
             try await Task.sleep(nanoseconds:100_000_000)
         }
-        precondition(!hostOn && !clientOn && releaseCount==3 && !controls.inputReady)
+        precondition(!hostOn && !clientOn && !host.controlPaused && !controls.inputReady && releaseCount==5)
         precondition(client.view.subviews.count==1)
         host.revokeControl()
         controls.sendText("late")
-        precondition(releaseCount==3 && events.count==3 && controls.input==nil)
+        precondition(events.count==4 && controls.input==nil && releaseCount==5)
         print("PASS · canal de asistencia, validación de entrada, revocación sin perder video")
+        host.stop();client.stop()
+        let newOffer=try await host.offer(ice:[],control:true,target:.display(77))
+        let newAnswer=try await client.answer(sdp:newOffer,ice:[])
+        try await host.finish(sdp:newAnswer)
+        for _ in 0..<80 {
+            if hostOn && clientOn {break}
+            try await Task.sleep(nanoseconds:100_000_000)
+        }
+        precondition(hostOn && clientOn)
+        try await host.switchTarget(.display(78))
+        precondition(!hostOn && !host.controlPaused && host.sharedTarget == .display(78))
+        try await host.switchTarget(.display(77))
+        precondition(!hostOn && !host.controlPaused)
+        do {try await host.switchTarget(.window(999));preconditionFailure("Ventana inexistente")}
+        catch is AlertMessage {}
+        precondition(host.sharedTarget==nil && !hostOn)
+        print("PASS · otro monitor retira el permiso y un destino inválido detiene la captura")
     }
 }

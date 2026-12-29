@@ -42,7 +42,7 @@ struct QuickView:View {
             HStack {
                 VStack(alignment:.leading,spacing:4) {
                     let alias=history.entries.first(where:{$0.id==model.recordID})?.name
-                    Text(alias ?? model.peer?.name ?? "Sesión activa")
+                    Text((model.receiver ? "Conexión de " : "")+(alias ?? model.peer?.name ?? "Sesión activa"))
                         .font(.system(size:22,weight:.bold,design:.rounded)).accessibilityAddTraits(.isHeader)
                     if let peer=model.peer {
                         Label("Sesión cifrada  ·  "+DirectContact.display(peer.id),systemImage:"lock")
@@ -72,7 +72,7 @@ struct QuickView:View {
                         .accessibilityLabel(value.map(String.init).joined(separator:" "))
                 }
                 Text(model.stage == .listening
-                     ? (model.background ? "Disponible también en segundo plano. Tu pantalla sigue privada." : "Dáselo a quien quieras invitar. Tu pantalla sigue privada.")
+                     ? (model.background ? "Disponible también en segundo plano. Revisa los accesos en Equipos." : "Disponible mientras la ventana esté abierta. Comparte el código solo con quien conozcas.")
                      : (model.background ? "Solicitudes en pausa. Reintenta para volver a recibirlas." : "Actívalo para recibir solicitudes."))
                     .font(.callout).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal:false,vertical:true)
             }
@@ -83,7 +83,7 @@ struct QuickView:View {
                 Button {model.setBackground(false)} label:{Image(systemName:"pause.circle").font(.title2).frame(width:32,height:36)}
                     .buttonStyle(.plain).help("Dejar de recibir solicitudes").accessibilityLabel("Desactivar código")
             } else {
-                Button(model.background ? "Reintentar":"Activar código"){model.enable()}.buttonStyle(CodeButton())
+                Button(model.background ? "Reintentar":"Activar código"){model.activateCode()}.buttonStyle(CodeButton())
             }
         }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
             .foregroundStyle(.white).background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:15))
@@ -127,11 +127,13 @@ struct QuickView:View {
                     .accessibilityLabel(peer.id.map(String.init).joined(separator:" "))
                 Text("Nombre indicado por el equipo  ·  "+peer.name+"  ·  "+(peer.platform=="macos" ? "macOS":peer.platform.capitalized))
                 if model.stage == .ring {
-                    Guidance(text:"Confirma el número con la otra persona. Aceptar solo establece una conexión cifrada. Tu pantalla sigue privada.")
+                    Guidance(text:"Comprueba el número en el otro equipo. Si aceptas una vez, tú decides qué compartir durante esta sesión.")
                     HStack {
-                        Button("Aceptar conexión"){model.accept()}.buttonStyle(KiwyAction())
+                        Button("Aceptar una vez"){model.accept()}.buttonStyle(KiwyAction())
                         Button("Rechazar",role:.destructive){model.reject()}.controlSize(.large)
                     }
+                    Divider()
+                    RememberControl(model:model,peer:peer)
                 }
             }.card()
         }
@@ -139,6 +141,19 @@ struct QuickView:View {
             let step = model.stage == .calling ? "Esperando que acepten…" :
                 (model.stage == .accepting ? "Confirmando la solicitud…" : model.progress)
             waiting((model.automatic ? "Aceptada automáticamente. " : "") + step)
+        }
+    }
+}
+
+private struct RememberControl:View {
+    @ObservedObject var model:QuickSession
+    let peer:QuickPeer
+    var body:some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text("Acceso de confianza").font(.headline)
+            Guidance(text:"Este equipo podrá ver la pantalla principal y usar el teclado y el mouse ahora y al reconectarse, sin pedirte permiso. Podrás quitarle el acceso en Equipos. Los archivos aún requieren tu aprobación.")
+            Button("Permitir siempre pantalla y control"){model.allowControl(for:peer)}
+                .controlSize(.large).accessibilityHint("Guarda el equipo y le da acceso sin confirmación en esta Mac desbloqueada.")
         }
     }
 }
@@ -152,12 +167,20 @@ private struct QuickReady:View {
     @ObservedObject var history:DirectHistory
     let recordID:UUID?
     var body:some View {
-        if model.automatic && direct.screen == .idle {
-            Label("Conexión aceptada automáticamente. Tu pantalla sigue privada.",systemImage:"checkmark.shield")
-                .font(.callout).foregroundStyle(KiwyStyle.tint)
-        }
-        if let item=history.entries.first(where:{$0.id==recordID}),item.saved {
-            QuickTrustSwitch(model:model,entry:item)
+        if let item=history.entries.first(where:{$0.id==recordID}) {
+            if item.trusted && item.controlDisplay != nil {
+                HStack {
+                    Label("Acceso de confianza · Pantalla y control",systemImage:"checkmark.shield.fill")
+                        .font(.callout).foregroundStyle(KiwyStyle.tint)
+                    Spacer()
+                    Button("Quitar acceso y desconectar",role:.destructive){model.setTrust(item,enabled:false)}
+                }
+            } else {
+                if model.receiver,let peer=model.peer,direct.screen == .idle,!files.busy {
+                    RememberControl(model:model,peer:peer).card()
+                }
+                if item.saved {QuickTrustSwitch(model:model,entry:item)}
+            }
         }
         if !direct.notice.isEmpty {Notice(message:direct.notice)}
         DirectReady(model:direct,files:files,permission:permission,showShare:$showShare,history:history,recordID:recordID)
@@ -364,7 +387,8 @@ struct QuickPreferences:View {
             Toggle("Recibir solicitudes en segundo plano",isOn:Binding(get:{model.background},set:{model.setBackground($0)}))
                 .disabled(changed || (model.stage != .idle && model.stage != .listening))
                 .toggleStyle(.switch)
-            Guidance(text:"Al abrir Kiwy y al terminar una sesión, se envían tu nombre, código e IP al servidor elegido. Puedes minimizar u ocultar la ventana. Cerrarla pausa las solicitudes. Tu pantalla sigue privada.")
+            Guidance(text:"Al activar el código, el servidor recibe tu nombre, código e IP. Segundo plano permite minimizar u ocultar Kiwy. Cerrar la ventana pausa las solicitudes. Revisa el acceso automático en Equipos.")
+            TransferPINSettings()
             if model.stage == .listening {
                 Button("Desactivar código para editar"){model.setBackground(false)}
             }
@@ -404,8 +428,46 @@ struct QuickPreferences:View {
     }
 }
 
-/// An explicit, local, per-device choice. Saving a number, renaming a device
-/// and reconnecting never enable this permission.
+private struct TransferPINSettings:View {
+    @ObservedObject private var pin=TransferPIN.shared
+    private final class Options:ObservableObject {
+        @Published var current=""
+        @Published var newValue=""
+        @Published var confirmation=""
+        @Published var message=""
+        @Published var saving=false
+        @Published var expanded=false
+    }
+    @StateObject private var fields=Options()
+    private func reset(){fields.current="";fields.newValue="";fields.confirmation=""}
+    var body:some View {
+        DisclosureGroup(pin.configured ? "Cambiar NIP de archivos":"Configurar NIP de archivos",isExpanded:$fields.expanded){
+            VStack(alignment:.leading,spacing:10){
+                Guidance(text:"Un NIP de 6 a 12 dígitos para esta Mac. Los equipos sin confianza lo escriben en su dispositivo. Tú decides qué archivos guardar.")
+                if pin.configured {SecureField("NIP actual",text:$fields.current)}
+                SecureField("Nuevo NIP",text:$fields.newValue)
+                SecureField("Repite el nuevo NIP",text:$fields.confirmation)
+                if !fields.confirmation.isEmpty && fields.confirmation != fields.newValue {Text("Los NIP no coinciden.").font(.callout)}
+                Button(fields.saving ? "Guardando…":"Guardar NIP"){
+                    let previous=fields.current,value=fields.newValue
+                    fields.saving=true;fields.message="";reset()
+                    Task {
+                        let result=await pin.set(value,current:previous)
+                        fields.saving=false
+                        switch result {
+                        case .valid:fields.message="NIP guardado en esta Mac."
+                        case .wrong:fields.message="El NIP actual no coincide."
+                        case .locked:fields.message="Demasiados intentos. Espera cinco minutos."
+                        default:fields.message="No se pudo guardar el NIP."
+                        }
+                    }
+                }.disabled(!TransferPIN.isValid(fields.newValue) || fields.newValue != fields.confirmation || (pin.configured && !TransferPIN.isValid(fields.current)))
+                if !fields.message.isEmpty {Text(fields.message).font(.callout)}
+            }.textFieldStyle(.roundedBorder).padding(.top,8).disabled(fields.saving)
+        }.onChange(of:fields.expanded){if !$0 {reset();fields.message=""}}.onDisappear{reset()}
+    }
+}
+
 private struct QuickTrustSwitch:View {
     @ObservedObject var model:QuickSession
     let entry:DirectContact
@@ -414,14 +476,14 @@ private struct QuickTrustSwitch:View {
         guard model.canEnableTrust(entry),let binding=entry.binding else{return}
         let prompt=NSAlert()
         prompt.messageText="¿Aceptar automáticamente a "+entry.name+"?"
-        prompt.informativeText="Equipo de confianza  ·  "+DirectContact.display(binding.remoteNumber)+"\nEsta Mac  ·  "+DirectContact.display(binding.localNumber)+"\nServidor  ·  "+binding.origin+"\n\nMientras tu código esté activo, ese equipo podrá conectarse sin otro aviso. Tendrás que autorizar cada archivo, compartir la pantalla y dar control por separado. Puedes desactivar esta opción en Equipos."
+        prompt.informativeText="Equipo de confianza  ·  "+DirectContact.display(binding.remoteNumber)+"\nEsta Mac  ·  "+DirectContact.display(binding.localNumber)+"\nServidor  ·  "+binding.origin+"\n\nPodrá conectarse y proponerte archivos sin NIP. Tú decides qué guardar. Para compartir pantalla y dar control tendrás que autorizarlo por separado."
         prompt.addButton(withTitle:"Cancelar")
         prompt.addButton(withTitle:"Aceptar automáticamente")
         guard prompt.runModal() == .alertSecondButtonReturn,model.canEnableTrust(entry) else{return}
         model.setTrust(entry,enabled:true)
     }
     private var explanation:String? {
-        if entry.trusted {return "Equipo de confianza. Solo se acepta la conexión mientras tu código está activo."}
+        if entry.trusted {return entry.controlDisplay==nil ? "Conexión automática. Los archivos requieren tu aprobación sin NIP." : "Puede ver y controlar la pantalla principal sin confirmación. Apaga este interruptor para revocar el acceso."}
         if !entry.canTrust {return "Confirma primero una sesión con este equipo y el número actual de esta Mac."}
         if model.stage == .live && model.direct.screen != .idle {return "Activa la confianza fuera de la pantalla compartida."}
         if !model.canEnableTrust(entry) {return "Activa el código de esta Mac en Inicio con el mismo servidor para poder autorizar al equipo."}
@@ -434,7 +496,7 @@ private struct QuickTrustSwitch:View {
                     .toggleStyle(.switch).controlSize(.small)
                     .disabled(!entry.trusted && !model.canEnableTrust(entry))
                     .accessibilityLabel("Aceptar conexiones automáticamente de "+entry.name)
-                    .accessibilityHint("Solo autoriza la conexión. Pantalla, control y archivos se autorizan por separado.")
+                    .accessibilityHint(entry.controlDisplay==nil ? "Solo autoriza la conexión. Los archivos se aceptan por separado sin NIP." : "Desactiva para retirar el acceso automático a la pantalla y al control.")
                 if entry.trusted {
                     Label("Activado",systemImage:"checkmark.shield.fill")
                         .font(.callout.weight(.medium)).foregroundStyle(KiwyStyle.tint).accessibilityHidden(true)

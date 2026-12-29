@@ -21,11 +21,13 @@ enum DirectRole:String,Identifiable {
     @Published private(set) var confirmed=false
     @Published var notice=""
     @Published private(set) var screen=Screen.idle
+    @Published private(set) var sharedTarget:KiwyShareSource.Target?
+    @Published private(set) var switching=false
     @Published private(set) var control=false
     @Published private(set) var requested=false
     @Published private(set) var platform=""
     let media=KiwyPairMedia()
-    let files=DirectFiles()
+    let files:DirectFiles
     private var pendingSDP:String?
     private var link:DirectLink?
     private let supportsStreaming:Bool
@@ -35,10 +37,13 @@ enum DirectRole:String,Identifiable {
     private var mediaTimeout:Task<Void,Never>?
     var event:((String)->Void)?
     var verifies:Bool {phase == .ready && link?.verified==true}
-    var allowFiles:Bool {verifies && !requested && !control && screen != .creating && screen != .offered && screen != .joining}
+    var allowFiles:Bool {verifies && !switching && screen != .creating && screen != .offered && screen != .joining}
     var creating:Bool {role == .create}
-    init(_ role:DirectRole,supportsStreaming:Bool=true,manualHistory:DirectHistory?=nil){
+    init(_ role:DirectRole,supportsStreaming:Bool=true,manualHistory:DirectHistory?=nil,pinStore:TransferPIN?=nil){
+        files=DirectFiles(pinStore:pinStore)
         self.role=role;self.supportsStreaming=supportsStreaming;self.manualHistory=manualHistory
+        files.isHost={ [weak self] in self?.creating ?? true }
+        files.pauseInput={ [weak self] in self?.media.pauseForLocalPanel() ?? {} }
     }
     func begin(){
         guard phase == .entry else{return}
@@ -122,7 +127,8 @@ enum DirectRole:String,Identifiable {
                     self.screen = .sharing;self.mediaTimeout?.cancel();self.event?("sharing")
                 } catch {if self.link===link {self.stop("No se pudo conectar la pantalla.")}}
             }
-        case "file","accept","chunk","ack","digest","saved","cancel": files.receive(packet,allowRequest:allowFiles)
+        case "file","fileBatch","batchAccept","pinRequired","pinReply","accept","chunk","ack","digest","saved","cancel":
+            files.receive(packet,allowRequest:allowFiles)
         default:stop(Issue.channel.localizedDescription)
         }
     }
@@ -133,6 +139,7 @@ enum DirectRole:String,Identifiable {
         media.controlChanged={ [weak self,weak link] granted in
             guard let self,let link,self.link===link else{return}
             self.control=granted
+            if self.media.controlPaused {self.event?("paused");return}
             if !granted {self.requested=false}
             self.event?(granted ? "granted":"revoked")
         }
@@ -144,25 +151,50 @@ enum DirectRole:String,Identifiable {
             if !Task.isCancelled {self?.stop("El otro equipo no completó la conexión de pantalla.")}
         }
     }
-    func share(control:Bool){
+    func share(control:Bool,target:KiwyShareSource.Target?=nil,autoView:Bool=false){
         guard creating,verifies,let link,screen == .idle,!files.busy else{return}
         observe(link)
         requested=control;screen = .creating;notice=""
         mediaTask=Task { [weak self] in
             guard let self,self.link===link else{return}
             do {
-                let sdp=try await self.media.offer(ice:link.ice,control:self.requested)
+                let sdp=try await self.media.offer(ice:link.ice,control:self.requested,target:target)
                 guard self.link===link,link.verified else{return}
                 let hasInput=sdp.contains("m=application ")
                 guard !hasInput || self.requested else{
                     self.media.stop();self.screen = .idle;self.notice="Vuelve a elegir Solo imagen.";return
                 }
+                self.sharedTarget=self.media.sharedTarget
                 self.timeout()
-                link.send(DirectPacket(t:"offer",sdp:sdp,control:hasInput,platform:"macos"))
+                link.send(DirectPacket(t:"offer",sdp:sdp,control:hasInput,platform:"macos",autoView:autoView && hasInput ? true:nil))
             } catch {
                 guard self.link===link else{return}
                 self.media.stop();self.screen = .idle;self.requested=false
                 self.notice=(error as? AlertMessage)?.errorDescription ?? "No se compartió la pantalla."
+            }
+        }
+    }
+    func switchTarget(_ target:KiwyShareSource.Target){
+        guard creating,verifies,let link,screen == .sharing,!switching,!files.busy,
+              let current=sharedTarget,current != target else{return}
+        switching=true;notice=""
+        let hadControl=requested
+        let resume=media.pauseForLocalPanel()
+        mediaTask=Task { [weak self] in
+            guard let self,self.link===link else{return}
+            do {
+                try await self.media.switchTarget(target)
+                guard self.link===link else{return}
+                guard link.verified,self.media.sharedTarget==target else{throw CancellationError()}
+                self.sharedTarget=target
+                resume()
+                self.switching=false
+                if hadControl && !self.requested {
+                    self.notice="Se retiró el control. La nueva vista es de solo imagen."
+                }
+            } catch {
+                guard self.link===link else{return}
+                self.stop((error as? AlertMessage)?.errorDescription ?? "Se cerró la sesión porque no se pudo cambiar la vista.")
             }
         }
     }
@@ -191,6 +223,7 @@ enum DirectRole:String,Identifiable {
         media.controlChanged=nil;media.ended=nil;media.stop()
         files.stop();old?.close()
         phase = .entry;notice=reason;screen = .idle
+        sharedTarget=nil;switching=false
         input="";code="";check="";expiry=nil;confirmed=false
         requested=false;control=false;platform="";pendingSDP=nil
         if old != nil {event?(reason.isEmpty ? "closed":"error")}

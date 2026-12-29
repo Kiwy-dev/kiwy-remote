@@ -116,6 +116,12 @@ final class KiwyPairMedia {
     // Negotiating SCTP never grants permission on its own.
     private var advertisedControl=false
     private var authorized=false
+    private var controlDisplay:CGDirectDisplayID?
+    private var changingSource=false
+    private var panelPauses=Set<UUID>()
+    private var inputGeneration=0
+    private(set) var controlPaused=false
+    var sharedTarget:KiwyShareSource.Target? {sending ? source.target:nil}
     private var channel:RTCDataChannel?
     private var delegate:PairDataDelegate?
     private var hostInput:KiwyPairInput?
@@ -183,11 +189,13 @@ final class KiwyPairMedia {
         guard channel.label==inputLabel,channel.isOrdered,channel.maxRetransmits==UInt16.max,
               channel.maxPacketLifeTime==UInt16.max else {channel.close();return}
         self.channel=channel
+        let generation=inputGeneration
         let receiver=PairDataDelegate { [weak self] channel,message in
             guard let self,self.channel===channel,self.pendingControl else{return}
             switch channel.readyState {
             case .closed,.closing: self.revokeControl()
             case .open:
+                guard generation==self.inputGeneration,!self.controlPaused else{return}
                 if let message {self.handle(message)}
                 else if self.sending {self.beginInput()}
             default:break
@@ -198,7 +206,7 @@ final class KiwyPairMedia {
         if sending && channel.readyState == .open {beginInput()}
     }
     private func beginInput() {
-        guard !authorized,controlTimeout==nil else{return}
+        guard !authorized,!controlPaused,controlTimeout==nil else{return}
         let stamp=ticket
         controlTimeout=Task { [weak self] in
             for _ in 0..<40 {
@@ -218,11 +226,11 @@ final class KiwyPairMedia {
                 }
                 try? await Task.sleep(nanoseconds:100_000_000)
             }
-            if let self,stamp==self.ticket {self.revokeControl()}
+            if let self,!Task.isCancelled,stamp==self.ticket {self.revokeControl()}
         }
     }
     private func activateInput() {
-        guard let display=source.selectedDisplay,let make=KiwyPairInput.make,
+        guard !controlPaused,let display=source.selectedDisplay,display==controlDisplay,let make=KiwyPairInput.make,
               let channel,channel.readyState == .open else{return revokeControl()}
         let stamp=ticket
         let gate=PairControlSafety(display:display) { [weak self] in
@@ -250,8 +258,8 @@ final class KiwyPairMedia {
             controlChanged?(true)
             return
         }
-        guard authorized,let hostInput,let safety else{return}
-        guard safety.available,source.deliveringFrames else{return revokeControl()}
+        guard authorized,!controlPaused,let hostInput,let safety else{return}
+        guard safety.available,source.selectedDisplay==controlDisplay,source.deliveringFrames else{return revokeControl()}
         guard let action=envelope.decode(message.data,binary:message.isBinary) else{return}
         switch action {
         case .release: hostInput.release()
@@ -268,11 +276,73 @@ final class KiwyPairMedia {
             if self?.ticket==stamp {completion(bytes)}
         }
     }
+    // Each local interaction owns its own pause. A late or repeated dismissal
+    // cannot clear another panel's pause or restore a withdrawn grant.
+    func pauseForLocalPanel() -> @MainActor () -> Void {
+        guard sending,pendingControl else{return {}}
+        let id=UUID()
+        panelPauses.insert(id)
+        pauseInput()
+        return { [weak self] in
+            guard let self,self.panelPauses.remove(id) != nil else{return}
+            self.resumeIfSafe()
+        }
+    }
+    private func pauseInput(){
+        guard pendingControl,!controlPaused else{return}
+        controlPaused=true
+        controlTimeout?.cancel();controlTimeout=nil
+        hostInput?.release()
+        envelope=InputEnvelope()
+        if authorized {controlChanged?(false)}
+    }
+    private func resumeIfSafe(){
+        guard pendingControl,controlPaused,!changingSource,panelPauses.isEmpty else{return}
+        if case .window=source.target {return}
+        guard let display=controlDisplay,source.selectedDisplay==display,let channel,
+              channel.readyState == .open,source.deliveringFrames,
+              !authorized || safety?.canResume==true else{return revokeControl()}
+        // The old delegate's queued events still carry the previous generation.
+        // Keep the same channel and the same safety interlock throughout.
+        inputGeneration+=1
+        controlPaused=false
+        attach(channel)
+        if authorized {controlChanged?(true)}
+    }
+    func switchTarget(_ target:KiwyShareSource.Target) async throws {
+        guard sending,peer != nil,watchdog != nil,!changingSource,let current=source.target else{throw CancellationError()}
+        guard current != target else{return}
+        let stamp=ticket
+        changingSource=true
+        pauseInput()
+        if case let .display(id)=target,controlDisplay != id {revokeControl()}
+        do {
+            try check(stamp)
+            try await source.switchTarget(target)
+            try check(stamp)
+            for _ in 0..<40 {
+                if source.deliveringFrames {break}
+                try await Task.sleep(nanoseconds:100_000_000)
+                try check(stamp)
+            }
+            guard source.target==target,source.deliveringFrames else{
+                throw AlertMessage("La nueva vista no envió imagen. Se detuvo la captura.")
+            }
+            changingSource=false
+            resumeIfSafe()
+        } catch {
+            if stamp==ticket {stop()}
+            throw error
+        }
+    }
     func revokeControl() {
         let notify=pendingControl || authorized
-        pendingControl=false;authorized=false
+        let wasPaused=controlPaused
+        pendingControl=false;authorized=false;controlPaused=false
+        controlDisplay=nil;panelPauses.removeAll()
         controlTimeout?.cancel();controlTimeout=nil
-        hostInput?.release();hostInput=nil
+        if !wasPaused {hostInput?.release()}
+        hostInput=nil
         safety?.stop();safety=nil
         envelope=InputEnvelope()
         surface?.setChannel(nil)
@@ -315,12 +385,12 @@ final class KiwyPairMedia {
             throw AlertMessage("La oferta contiene canales incompatibles con esta asistencia.")
         }
     }
-    func offer(ice:[KiwyICE],control:Bool=false) async throws -> String {
+    func offer(ice:[KiwyICE],control:Bool=false,target:KiwyShareSource.Target?=nil) async throws -> String {
         let peer=try prepare(ice,sending:true)
         let stamp=ticket
         pendingControl=control
         do {
-            let track=try await source.start(factory:Self.factory,control:control) { [weak self] in
+            let track=try await source.start(factory:Self.factory,control:control,target:target) { [weak self] in
                 self?.end(stamp,"Se detuvo la captura de pantalla.")
             }
             try check(stamp)
@@ -329,9 +399,10 @@ final class KiwyPairMedia {
             options.streamIds=["screen"]
             guard peer.addTransceiver(with:track,init:options) != nil else {throw AlertMessage("No se pudo preparar el video.")}
             if pendingControl {
-                guard KiwyPairInput.make != nil,source.selectedDisplay != nil else {
+                guard KiwyPairInput.make != nil,let display=source.selectedDisplay else {
                     throw AlertMessage("No se puede habilitar el control de esta pantalla.")
                 }
+                controlDisplay=display
                 let settings=RTCDataChannelConfiguration()
                 settings.isOrdered=true
                 guard let input=peer.dataChannel(forLabel:inputLabel,configuration:settings) else{
@@ -391,7 +462,7 @@ final class KiwyPairMedia {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds:1_000_000_000)
                 guard !Task.isCancelled,let self,self.ticket==stamp,let peer=self.peer else{return}
-                if self.sending && self.authorized && !self.source.deliveringFrames {self.revokeControl()}
+                if self.sending && self.authorized && !self.changingSource && !self.source.deliveringFrames {self.revokeControl()}
                 self.surface?.updatePicture()
                 switch peer.iceConnectionState {
                 case .connected,.completed: established=true;disconnected=0
@@ -411,7 +482,7 @@ final class KiwyPairMedia {
     }
     func stop() {
         ticket+=1
-        advertisedControl=false
+        advertisedControl=false;changingSource=false
         watchdog?.cancel();watchdog=nil
         revokeControl()
         source.stop()

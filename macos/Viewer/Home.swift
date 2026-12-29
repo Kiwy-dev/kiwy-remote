@@ -48,6 +48,8 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
                                   styleMask:[.titled,.closable,.resizable,.miniaturizable],
                                   backing:.buffered, defer:false)
     private var polling: Task<Void,Never>?
+    private var deferredOpen:Bool?
+    private var unlockObserver:NSObjectProtocol?
     public init(permission: @escaping (String) -> Void, unlock: @escaping (Bool) throws -> Void) {
         super.init()
         window.title = "Kiwy Remote"
@@ -65,14 +67,40 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         window.contentMinSize = NSSize(width:825, height:525)
         window.center()
         window.setFrameAutosaveName("KiwyRemoteHomeV3")
+        unlockObserver=DistributedNotificationCenter.default().addObserver(
+            forName:Notification.Name("com.apple.screenIsUnlocked"),object:nil,queue:.main
+        ){ [weak self] _ in
+            Task { @MainActor in
+                guard let self,let foreground=self.deferredOpen,self.polling != nil else{return}
+                self.openCode(foreground:foreground)
+            }
+        }
+    }
+    deinit {
+        if let unlockObserver {DistributedNotificationCenter.default().removeObserver(unlockObserver)}
+    }
+    private func openCode(foreground:Bool){
+        let quick=model.quick
+        deferredOpen=nil
+        guard quick.stage == .idle,model.direct==nil,!model.assistance else{return}
+        guard PairControlSafety.unlocked(CGSessionCopyCurrentDictionary() as? [String:Any]) else{
+            deferredOpen=foreground
+            quick.notice="El código estará disponible al desbloquear esta Mac."
+            return
+        }
+        quick.notice=""
+        quick.prepareNumber()
+        if quick.background || (foreground && quick.foregroundVisible && quick.foregroundEnabled) {
+            quick.enable()
+        }
     }
     public func show(sharing: Bool? = nil, destination: URL? = nil, settings: Bool = false, activate: Bool = true) {
         if sharing != nil || settings { model.settings = settings }
         if let sharing { model.section = sharing ? .sharing : .home }
         if let destination { model.open(destination.absoluteString) }
         if polling == nil {
-            model.quick.prepareNumber()
-            if model.quick.background {model.quick.enable()}
+            model.quick.foregroundVisible=true
+            openCode(foreground:activate && destination==nil && !settings)
             polling = Task { [local = model.local] in await local.poll() }
         }
         NSApp.setActivationPolicy(.regular)
@@ -109,11 +137,16 @@ public final class KiwyHomeController: NSObject, NSWindowDelegate {
         model.quick.stop()
     }
     public func windowDidMiniaturize(_ notification: Notification) {
+        model.quick.foregroundVisible=false
         if !model.quick.background && model.quick.stage != .live && model.quick.stage != .idle {
             model.quick.stop("Se pausaron las solicitudes al minimizar la ventana.")
         }
     }
+    public func windowDidDeminiaturize(_ notification: Notification) {
+        model.quick.foregroundVisible=true
+    }
     public func windowWillClose(_ notification: Notification) {
+        deferredOpen=nil
         polling?.cancel()
         polling = nil
         model.local.pairing = false
@@ -176,7 +209,11 @@ private struct Home:View {
             Task {await model.local.refreshStatus()}
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didHideNotification)){_ in
+            quick.foregroundVisible=false
             if !quick.background && quick.stage != .live && quick.stage != .idle {quick.stop("Se pausaron las solicitudes al ocultar Kiwy.")}
+        }
+        .onReceive(NotificationCenter.default.publisher(for:NSApplication.didUnhideNotification)){_ in
+            quick.foregroundVisible=true
         }
         .onChange(of:quick.stage){ stage in
             if session {

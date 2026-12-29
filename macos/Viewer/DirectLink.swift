@@ -62,6 +62,8 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     private var applying=false
     private let supportsStreaming:Bool
     private(set) var streaming=false
+    private(set) var fileGate=false
+    private(set) var batches=false
     private(set) var verified=false
     private(set) var opened=false
     private(set) var check=""
@@ -168,6 +170,8 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
                 if packet.t=="ok" {
                     guard !receivedOK else{return}
                     streaming=supportsStreaming && packet.v==2
+                    fileGate=packet.fileGate==1
+                    batches=streaming && packet.batch==1
                     receivedOK=true;verify();return
                 }
                 guard verified else{throw Issue.channel}
@@ -177,7 +181,7 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     }
     func confirm() {
         guard opened,!sentOK,!closed else{return}
-        if transmit(DirectPacket(t:"ok",v:supportsStreaming ? 2:nil)) {sentOK=true;verify()}
+        if transmit(DirectPacket(t:"ok",platform:"macos",v:supportsStreaming ? 2:nil,fileGate:1,batch:1)) {sentOK=true;verify()}
     }
     private func verify() {
         guard opened,sentOK,receivedOK,!verified,!closed else{return}

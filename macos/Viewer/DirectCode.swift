@@ -102,6 +102,8 @@ struct DirectCode {
     }
 }
 
+struct DirectBatchItem:Codable {let id:String,name:String,size:Int}
+
 struct DirectPacket:Codable {
     let t:String
     var id:String?=nil
@@ -114,4 +116,9 @@ struct DirectPacket:Codable {
     var control:Bool?=nil
     var platform:String?=nil
     var v:Int?=nil
+    var fileGate:Int?=nil
+    var autoView:Bool?=nil
+    var batch:Int?=nil
+    var items:[DirectBatchItem]?=nil
+    var ids:[String]?=nil
 }

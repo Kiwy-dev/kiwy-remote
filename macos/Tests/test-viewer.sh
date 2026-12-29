@@ -16,6 +16,12 @@ swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" Viewe
 swiftc "${flags[@]}" Viewer/ReceiveFolders.swift Tests/ReceiveFoldersChecks.swift -o "$build/folders"
 "$build/folders"
 swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" \
-  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR}.swift \
+  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR,TransferPIN}.swift \
   Tests/{SyntheticMedia,DirectChecks}.swift -o "$build/direct"
 "$build/direct"
+swiftc "${flags[@]}" Viewer/TransferPIN.swift Tests/TransferPINChecks.swift -o "$build/pin"
+"$build/pin"
+swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" \
+  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR,TransferPIN,ReceiveSelection,ReceiveFolders,KiwyDesign}.swift \
+  Tests/{SyntheticMedia,ReceiveSelectionChecks}.swift -o "$build/selection"
+"$build/selection"

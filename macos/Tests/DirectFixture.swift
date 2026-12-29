@@ -14,7 +14,8 @@ import WebRTC
     @MainActor static func main() async throws {
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
-        var session=DirectSession(.create)
+        let pinStore=TransferPIN(url:folder.appendingPathComponent("test-pin.json"))
+        var session=DirectSession(.create,pinStore:pinStore)
         var quick:QuickSession?
         defer{session.event=nil;session.stop();try? FileManager.default.removeItem(at:folder)}
         session.internet=false
@@ -36,7 +37,7 @@ import WebRTC
             switch command {
             case "quick":
                 guard quick==nil,session.phase == .entry else{emit("error");continue}
-                let live=QuickSession(history:DirectHistory(url:nil),credential:try VolatileIdentity(),policy:{QuickLocalPolicy()})
+                let live=QuickSession(history:DirectHistory(url:nil),credential:try VolatileIdentity(),pinStore:pinStore,policy:{QuickLocalPolicy()})
                 quick=live
                 live.direct.files.event=session.files.event
                 session=live.direct
@@ -70,6 +71,9 @@ import WebRTC
                 if let quick,let first=quick.history.entries.first(where:{$0.saved}) {quick.reconnect(first)}
             case "call":quick?.dial=item["id"] as? String ?? "";quick?.call()
             case "take":quick?.accept()
+            case "allowControl":
+                guard let quick,let peer=quick.peer else{emit("error");continue}
+                quick.allowControl(for:peer)
             case "reject":quick?.reject()
             case "invite":session.role = .create;session.begin()
             case "join":session.role = .join;session.input=item["code"] as? String ?? "";session.begin()

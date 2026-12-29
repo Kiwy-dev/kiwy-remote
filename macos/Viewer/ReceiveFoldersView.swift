@@ -45,15 +45,15 @@ struct ReceiveFoldersView:View {
                 }
             }
             VStack(alignment:.leading,spacing:8) {
-                SectionCaption("Por código o QR")
-                Guidance(text:"Al aceptar cada archivo, elige dónde guardarlo en esta Mac.")
+                SectionCaption("Guardar archivos")
+                Guidance(text:"Por código o QR, Guardado rápido usa la carpeta predeterminada. Guardar como… te deja elegir otra ubicación para ese envío.")
             }.card()
             VStack(alignment:.leading,spacing:12) {
-                SectionCaption("Carpetas de Tailscale")
-                Guidance(text:"Usa una carpeta predeterminada o elige otra para cada equipo de tu red privada.")
+                SectionCaption("Carpeta de recepción")
+                Guidance(text:"Elige Todos para cambiar la carpeta de Guardado rápido. Las excepciones por equipo solo se aplican a Tailscale.")
                 folderSelection
                 if options.offline {
-                    Guidance(text:"Para ver tus equipos, inicia sesión en Tailscale y en Kiwy. Después vuelve a Archivos.")
+                    Guidance(text:"Puedes usar la carpeta predeterminada sin Tailscale.")
                 }
                 DisclosureGroup("Cómo recibir un archivo copiado") {
                     VStack(alignment:.leading,spacing:6) {

@@ -4,7 +4,7 @@ import CryptoKit
 import LocalAuthentication
 
 enum QuickIdentity {
-    // Suggested URL only. Opening this pane never activates the network.
+    // Only this server is eligible for foreground activation by default.
     static let defaultOrigin="https://kiwy-remote-quick.kiwystudio.workers.dev"
     static func origin(_ text:String)->String? {
         let value=text.trimmingCharacters(in:.whitespacesAndNewlines).lowercased()

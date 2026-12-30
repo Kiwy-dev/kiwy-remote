@@ -34,7 +34,7 @@ enum DirectRole:String,Identifiable {
     private var qualityJob:Task<Void,Never>?
     private var qualitySerial=0
     private var lastRequest:PairVideo?
-    private var queuedVideo:DirectPacket?
+    private(set) var queuedVideo:DirectPacket?
     private var rememberVideo:((PairVideo)->Void)?
     var canSetQuality:Bool {verifies && !creating && screen == .watching && link?.videoSettings==true}
     private var pendingSDP:String?
@@ -143,7 +143,7 @@ enum DirectRole:String,Identifiable {
         guard creating,link.videoSettings,let n=packet.n,n>0,n<=Int(Int32.max) else{return}
         guard screen == .sharing || screen == .joining,!switching,
               let value=PairVideo(packet.profile) else {
-            link.send(DirectPacket(t:"videoResult",n:n,applied:false));return
+            link.send(DirectPacket(t:"videoResult",n:n,profile:quality.wire,applied:false));return
         }
         // ScreenCaptureKit may still be applying an earlier request after the viewer times out.
         // Coalesce retries into a single pending value. Never update one stream concurrently.
@@ -158,7 +158,7 @@ enum DirectRole:String,Identifiable {
             guard self.link===link,!Task.isCancelled else{return}
             self.qualityJob=nil
             if applied {self.quality=value}
-            guard link.send(DirectPacket(t:"videoResult",n:n,applied:applied)) else{return}
+            guard link.send(DirectPacket(t:"videoResult",n:n,profile:self.quality.wire,applied:applied)) else{return}
             if let next=self.queuedVideo {
                 self.queuedVideo=nil
                 self.configureVideo(next,link:link)
@@ -174,7 +174,10 @@ enum DirectRole:String,Identifiable {
             guard canSetQuality,let value=lastRequest,packet.n==qualitySerial else{return}
             qualityJob?.cancel();qualityJob=nil;pendingQuality=nil;lastRequest=nil
             if packet.applied==true {quality=value;qualityError="";rememberVideo?(value)}
-            else {qualityError="El equipo no pudo aplicar la calidad. Vuelve a intentarlo."}
+            else {
+                if let current=PairVideo(packet.profile) {quality=current}
+                qualityError="El equipo no pudo aplicar la calidad. Vuelve a intentarlo."
+            }
         case "offer":
             guard !creating,screen == .idle,let sdp=packet.sdp,let requested=packet.control,
                   (try? KiwyPairMedia.validate(sdp,allowControl:requested)) != nil,

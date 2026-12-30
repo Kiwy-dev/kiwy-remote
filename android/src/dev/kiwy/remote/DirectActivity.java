@@ -55,13 +55,16 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(!link.send(json("t","videoConfig","n",++videoSerial,"profile",next.wire())))return;
         pendingVideo=next;panel.showProfile(next,true);panel.postDelayed(videoTimeout,8000);
     }
-    private void finishVideo(boolean applied){
+    private void finishVideo(boolean applied,VideoProfile actual){
         if(panel==null || pendingVideo==null)return;
         panel.removeCallbacks(videoTimeout);
         if(applied){
             profile=pendingVideo;
             if(quick!=null)quick.rememberVideo(profile);
-        }else panel.status("No se confirmó la calidad. Vuelve a intentarlo.");
+        }else{
+            if(actual!=null)profile=actual;
+            panel.status("No se confirmó la calidad. Vuelve a intentarlo.");
+        }
         pendingVideo=null;panel.showProfile(profile,false);
     }
     private DirectTransfer selected;
@@ -421,12 +424,13 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             if(!link.host || !link.videoSettings() || !(serial instanceof Integer) || (Integer)serial<=0)return;
             VideoProfile value=VideoProfile.parse(msg.optString("profile"));
             boolean applied=sharing!=null && value!=null && sharing.directVideo(value);
-            link.send(json("t","videoResult","n",serial,"applied",applied));
+            if(applied)profile=value;
+            link.send(json("t","videoResult","n",serial,"applied",applied,"profile",profile.wire()));
             return;
         }
         if(type.equals("videoResult")){
             if(!link.host && link.videoSettings() && Integer.valueOf(videoSerial).equals(msg.opt("n")))
-                finishVideo(Boolean.TRUE.equals(msg.opt("applied")));
+                finishVideo(Boolean.TRUE.equals(msg.opt("applied")),VideoProfile.parse(msg.optString("profile")));
             return;
         }
         if(type.equals("offer")){
@@ -536,13 +540,14 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         releaseFile();
         if(sharing!=null)sharing.stop(reason);
         if(viewer!=null){
-            panel.removeCallbacks(videoTimeout);pendingVideo=null;profile=VideoProfile.AUTO;
+            panel.removeCallbacks(videoTimeout);pendingVideo=null;
             viewer.close();root.removeView(panel);viewer=null;panel=null;
             ViewerPanel.immersive(root,false);
         }
         if(quick!=null)quick.close();
         if(link!=null)link.close();link=null;
         scroll.setVisibility(View.VISIBLE);exit.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
+        profile=VideoProfile.AUTO;
         mediaRequested=selecting=false;selected=null;peerPlatform=null;
         if(!isFinishing() && !isDestroyed()){
             if(quick!=null){

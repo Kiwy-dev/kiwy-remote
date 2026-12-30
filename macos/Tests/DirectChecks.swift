@@ -320,9 +320,18 @@ import WebRTC
         try await wait("delayed reconfiguration"){KiwyShareSource.changingVideo}
         b.expireQualityRequest()
         let profile=PairVideo("720@30")!
+        b.setQuality(PairVideo("480@24")!)
+        try await wait("first retry queued"){a.queuedVideo?.profile=="480@24"}
+        b.expireQualityRequest()
         b.setQuality(profile)
-        try await Task.sleep(nanoseconds:150_000_000)
+        try await wait("last retry wins"){a.queuedVideo?.profile==profile.wire}
+        KiwyShareSource.rejectedVideo=profile
         KiwyShareSource.holdingVideo=false
+        try await wait("rejected last request"){b.pendingQuality==nil && !b.qualityError.isEmpty}
+        precondition(a.quality.wire=="1080@60" && b.quality==a.quality)
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="480@15")
+        KiwyShareSource.rejectedVideo=nil
+        b.setQuality(profile)
         try await wait("video quality"){a.quality==profile && b.quality==profile && b.pendingQuality==nil}
         precondition(a.control && b.control)
         let updated=DirectHistory(url:displayPrefs)

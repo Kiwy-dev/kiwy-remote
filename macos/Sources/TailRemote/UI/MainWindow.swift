@@ -415,9 +415,12 @@ final class HubViewController: NSViewController {
                         onConnect: { [weak self] targetPeer in self?.model.connect(to: targetPeer) },
                         onWake: { [weak self] targetPeer in self?.model.wake(peer: targetPeer) },
                         onCopyURL: { [weak self] targetPeer in self?.model.copyPeerURL(targetPeer) },
-                        onOpenTroubleshooting: { [weak self] in
-                            guard let self else { return }
-                            NSWorkspace.shared.open(self.troubleshootingURL())
+                        onOpenTroubleshooting: {
+                            let help = NSAlert()
+                            help.messageText = "Conexión por Tailscale"
+                            help.informativeText = "Abre Kiwy Remote y Tailscale en ambas computadoras. Comprueba que estén en la misma red privada y que la otra computadora haya autorizado esta Mac. Después vuelve a detectar equipos."
+                            help.addButton(withTitle: AppLanguage.t("update.ok"))
+                            NonModalAlert.present(help, tag: "kiwy-network-help")
                         }
                     )
                     peerRowsByID[peer.id] = created
@@ -454,15 +457,6 @@ final class HubViewController: NSViewController {
         if desired > 0 {
             onDesiredHeight?(desired)
         }
-    }
-
-    private func troubleshootingURL() -> URL {
-        let map = [
-            "zh-Hans": "/zh", "zh-Hant": "/zh-tw", "ja": "/ja", "ko": "/ko",
-            "de": "/de", "fr": "/fr", "es": "/es", "pt": "/pt"
-        ]
-        let prefix = map[AppLanguage.shared.resolvedCode] ?? ""
-        return URL(string: "https://tailremote.com\(prefix)/docs#troubleshooting")!
     }
 
     @objc private func toggleRemoteUnlock(_ sender: NSButton) {

@@ -7,7 +7,7 @@ final class VideoProfileTest {
     public static void main(String[] args) throws java.io.IOException {
         for(int l:VideoProfile.LINES)for(int r:VideoProfile.RATES){
             VideoProfile v=VideoProfile.parse(l+"@"+r);
-            assert v!=null && v.wire().equals(l+"@"+r) && v.fps()==(r==0?30:r);
+            assert v!=null && v.wire().equals(l+"@"+r) && v.fps()==(r==0?60:r);
             int[] a=v.fit(2560,1440),b=v.fit(1440,2560);
             assert a[0]==b[1] && a[1]==b[0] && a[0]%2==0 && a[1]%2==0;
             assert a[1]==(l==0?900:l);
@@ -39,6 +39,17 @@ final class VideoProfileTest {
         assert VideoProfile.metrics(video,-1).isEmpty();
         video.put("framesPerSecond",24);video.put("framesDropped",0);video.put("jitter",0.006);
         assert VideoProfile.metrics(video,0.053).equals("24 fps · Ida y vuelta 53 ms · Variación 6 ms · Descartados 0");
-        System.out.println("PASS · video presets, portrait, aspect ratio, auto, validation and metrics");
+        assert VideoProfile.PLAYOUT_DELAY_ENABLED;
+        assert VideoProfile.sendFieldTrials().equals("WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:40/");
+        assert VideoProfile.receiveFieldTrials().equals("WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:40/");
+        assert VideoProfile.sendFieldTrials(true).equals("WebRTC-ForceSendPlayoutDelay/min_ms:0,max_ms:40/");
+        assert VideoProfile.receiveFieldTrials(true).equals("WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:40/");
+        assert VideoProfile.sendFieldTrials(false).isEmpty();
+        assert VideoProfile.receiveFieldTrials(false).isEmpty();
+        assert VideoProfile.playoutFieldTrial("WebRTC-ForcePlayoutDelay",true,0,0).equals("WebRTC-ForcePlayoutDelay/min_ms:0,max_ms:0/");
+        assert VideoProfile.playoutFieldTrial("WebRTC-ForcePlayoutDelay",true,-1,40).isEmpty();
+        assert VideoProfile.playoutFieldTrial("WebRTC-ForcePlayoutDelay",true,50,40).isEmpty();
+        assert VideoProfile.playoutFieldTrial("WebRTC-ForceSendPlayoutDelay",false,0,40).isEmpty();
+        System.out.println("PASS · video presets, portrait, aspect ratio, auto, validation, metrics and field trials");
     }
 }

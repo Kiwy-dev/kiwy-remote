@@ -4,7 +4,7 @@ import WebRTC
 
 @main enum PairMediaChecks {
     @MainActor static func main() async throws {
-        precondition(PairVideo.automatic.macFPS==24 && PairVideo("720@30")?.macFPS==30)
+        precondition(PairVideo.automatic.macFPS==60 && PairVideo("720@30")?.macFPS==30)
         for lines in PairVideo.resolutions {
             for rate in PairVideo.rates {
                 let profile=PairVideo("\(lines)@\(rate)")!

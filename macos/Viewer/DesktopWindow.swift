@@ -3,7 +3,7 @@ import WebRTC
 
 final class Receiver:NSObject, RTCPeerConnectionDelegate, RTCVideoRenderer {
     static let factory:RTCPeerConnectionFactory = {
-        RTCInitializeSSL()
+        KiwyVideoRuntime.initialize()
         let f=RTCPeerConnectionFactory(encoderFactory:nil,decoderFactory:RTCVideoDecoderFactoryH264())
         let opts=RTCPeerConnectionFactoryOptions()
         opts.ignoreVPNNetworkAdapter=false

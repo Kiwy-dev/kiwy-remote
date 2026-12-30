@@ -39,10 +39,12 @@ final class ShareMedia implements PeerConnection.Observer,DataChannel.Observer {
         PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions.builder(app.getApplicationContext()).createInitializationOptions());
         egl=EglBase.create();
         // libwebrtc constructs a receive stream even for a send-only transceiver.
-        factory=PeerConnectionFactory.builder()
+        PeerConnectionFactory.Builder builder=PeerConnectionFactory.builder()
             .setVideoEncoderFactory(new DefaultVideoEncoderFactory(egl.getEglBaseContext(),true,true))
-            .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
-            .createPeerConnectionFactory();
+            .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));
+        String trials=VideoProfile.sendFieldTrials();
+        if(!trials.isEmpty())builder.setFieldTrials(trials);
+        factory=builder.createPeerConnectionFactory();
         PeerConnection.RTCConfiguration cfg=new PeerConnection.RTCConfiguration(PairingViewer.servers(servers));
         cfg.sdpSemantics=PeerConnection.SdpSemantics.UNIFIED_PLAN;
         pc=factory.createPeerConnection(cfg,this);

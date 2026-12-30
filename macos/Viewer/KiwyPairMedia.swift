@@ -2,6 +2,18 @@ import AppKit
 import Network
 import WebRTC
 
+// WebRTC 158 exposes this setting only at process initialization on macOS.
+// Both factories must use the same once token, even when the private viewer
+// opens first. A send hint leaves the remote receiver free to adapt and does
+// not override the private host's own playout settings on incoming tracks.
+enum KiwyVideoRuntime {
+    private static let startup: Void = {
+        RTCInitFieldTrialDictionary(["WebRTC-ForceSendPlayoutDelay":"min_ms:0,max_ms:40"])
+        RTCInitializeSSL()
+    }()
+    static func initialize() { _ = startup }
+}
+
 extension PairVideo {
     @MainActor static func screenLimit(_ screen:NSScreen?) -> Int {
         guard let screen else{return 60}
@@ -115,7 +127,7 @@ private final class PairObserver:NSObject,RTCPeerConnectionDelegate {
 @MainActor
 final class KiwyPairMedia {
     static let factory:RTCPeerConnectionFactory = {
-        RTCInitializeSSL()
+        KiwyVideoRuntime.initialize()
         return RTCPeerConnectionFactory(encoderFactory:RTCDefaultVideoEncoderFactory(),decoderFactory:RTCDefaultVideoDecoderFactory())
     }()
     private let source=KiwyShareSource()

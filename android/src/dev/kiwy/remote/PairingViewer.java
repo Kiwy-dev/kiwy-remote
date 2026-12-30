@@ -54,9 +54,11 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
             egl=EglBase.create();
             screen.init(egl.getEglBaseContext(),this);
             screen.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT);
-            factory=PeerConnectionFactory.builder()
-                .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()))
-                .createPeerConnectionFactory();
+            PeerConnectionFactory.Builder builder=PeerConnectionFactory.builder()
+                .setVideoDecoderFactory(new DefaultVideoDecoderFactory(egl.getEglBaseContext()));
+            String trials=VideoProfile.receiveFieldTrials();
+            if(!trials.isEmpty())builder.setFieldTrials(trials);
+            factory=builder.createPeerConnectionFactory();
         }catch(RuntimeException | LinkageError e){
             ui(()->fail("El motor de video no está disponible en este equipo."));
         }

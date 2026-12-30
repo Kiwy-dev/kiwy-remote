@@ -9,6 +9,23 @@ final class VideoProfile {
     static final int[] LINES={0,480,720,1080};
     static final int[] RATES={0,15,24,30,60,90,120};
     static final VideoProfile AUTO=new VideoProfile(0,0);
+    // Only used by the video-only assistance factories on the pinned WebRTC SDK.
+    // Delay hints are in ms. Leave the legacy desktop and audio factories alone.
+    static final boolean PLAYOUT_DELAY_ENABLED=true;
+    static final int PLAYOUT_DELAY_MIN_MS=0;
+    static final int PLAYOUT_DELAY_MAX_MS=40;
+    static String sendFieldTrials(){return sendFieldTrials(PLAYOUT_DELAY_ENABLED);}
+    static String sendFieldTrials(boolean enabled){
+        return playoutFieldTrial("WebRTC-ForceSendPlayoutDelay",enabled,PLAYOUT_DELAY_MIN_MS,PLAYOUT_DELAY_MAX_MS);
+    }
+    static String receiveFieldTrials(){return receiveFieldTrials(PLAYOUT_DELAY_ENABLED);}
+    static String receiveFieldTrials(boolean enabled){
+        return playoutFieldTrial("WebRTC-ForcePlayoutDelay",enabled,PLAYOUT_DELAY_MIN_MS,PLAYOUT_DELAY_MAX_MS);
+    }
+    static String playoutFieldTrial(String name,boolean enabled,int minMs,int maxMs){
+        if(!enabled || minMs<0 || maxMs<minMs)return "";
+        return name+"/min_ms:"+minMs+",max_ms:"+maxMs+"/";
+    }
     final int lines,rate;
     private VideoProfile(int lines,int rate){this.lines=lines;this.rate=rate;}
     static VideoProfile parse(String value){
@@ -40,7 +57,7 @@ final class VideoProfile {
     VideoProfile withLines(VideoProfile next){
         return next==null?this:new VideoProfile(next.lines,rate);
     }
-    int fps(){return rate==0?30:rate;}
+    int fps(){return rate==0?60:rate;}
     String label(){return (lines==0?"Auto":lines+"p")+" · "+(rate==0?"Auto":rate+" fps");}
 
     int[] fit(int width,int height){

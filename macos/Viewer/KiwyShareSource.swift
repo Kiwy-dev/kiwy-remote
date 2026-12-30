@@ -218,7 +218,7 @@ final class KiwyShareSource {
         config.width=size.width
         config.height=size.height
         config.minimumFrameInterval=CMTime(value:1,timescale:value.macFPS)
-        config.queueDepth=4
+        config.queueDepth=3
         config.showsCursor=true
         config.capturesAudio=false
         config.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
@@ -262,26 +262,55 @@ final class KiwyShareSource {
 }
 
 private final class ShareFrames:NSObject,SCStreamOutput,SCStreamDelegate {
-    private let source:RTCVideoSource
-    private let capturer:RTCVideoCapturer
+    private struct Sample {
+        let buffer: CVPixelBuffer
+        let timestamp: Int64
+    }
+    private enum Action {
+        case skip
+        case invalidate
+        case send(CVPixelBuffer)
+    }
+
     private let ended:()->Void
     private let lock=NSLock()
+    private let mailbox:LatestFrameMailbox<Sample>
+    private let health:Health
     private var enabled=true
     private var lastImage: CVPixelBuffer?
     private var lastTimestamp: Int64 = 0
-    private var delivered:TimeInterval?
+    private final class Health {
+        private let lock=NSLock()
+        private var last:TimeInterval?
+        var delivered:TimeInterval? {
+            get {lock.withLock {last}}
+            set {lock.withLock {last=newValue}}
+        }
+    }
     var live:Bool {
         lock.lock();defer{lock.unlock()}
-        guard enabled,let delivered else{return false}
+        guard enabled,lastImage != nil,let delivered=health.delivered else{return false}
         return ProcessInfo.processInfo.systemUptime-delivered < 5
     }
 
     init(source:RTCVideoSource, ended:@escaping ()->Void) {
-        self.source=source
         self.ended=ended
-        capturer=RTCVideoCapturer(delegate:source)
+        let health=Health()
+        self.health=health
+        let capturer=RTCVideoCapturer(delegate:source)
+        self.mailbox=LatestFrameMailbox(label:"dev.kiwy.remote.assistance.frames") { sample in
+            let frame=RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:sample.buffer),rotation:._0,timeStampNs:sample.timestamp)
+            source.capturer(capturer,didCapture:frame)
+            health.delivered=ProcessInfo.processInfo.systemUptime
+        }
     }
-    func disable() {lock.lock();enabled=false;lastImage=nil;lock.unlock()}
+    func disable() {
+        lock.lock()
+        enabled=false
+        lastImage=nil
+        lock.unlock()
+        mailbox.disable()
+    }
     func stream(_ stream:SCStream,didStopWithError error:Error) {disable();ended()}
     func stream(_ stream:SCStream,didOutputSampleBuffer sampleBuffer:CMSampleBuffer,of type:SCStreamOutputType) {
         guard type == .screen,sampleBuffer.isValid,
@@ -289,27 +318,33 @@ private final class ShareFrames:NSObject,SCStreamOutput,SCStreamDelegate {
               let raw=details.first?[.status] as? Int else{return}
         let timestamp=CMTimeConvertScale(sampleBuffer.presentationTimeStamp,timescale:1_000_000_000,method:.default)
         guard timestamp.isNumeric else{return}
-        // Once disable() returns, even an in-flight callback cannot publish an old frame.
-        lock.lock();defer{lock.unlock()}
-        guard let buffer=nextFrame(sampleBuffer,raw,timestamp.value) else{return}
-        let frame=RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:buffer),rotation:._0,timeStampNs:timestamp.value)
-        source.capturer(capturer,didCapture:frame)
+        lock.lock()
+        let action=nextFrame(sampleBuffer,raw,timestamp.value)
+        lock.unlock()
+        switch action {
+        case .skip:
+            break
+        case .invalidate:
+            mailbox.invalidate()
+            health.delivered=nil
+        case .send(let buffer):
+            mailbox.submit(Sample(buffer:buffer,timestamp:timestamp.value))
+        }
     }
-    private func nextFrame(_ sampleBuffer:CMSampleBuffer,_ raw:Int,_ timestamp:Int64)->CVPixelBuffer? {
-        guard enabled else{return nil}
+    private func nextFrame(_ sampleBuffer:CMSampleBuffer,_ raw:Int,_ timestamp:Int64)->Action {
+        guard enabled else{return .skip}
         switch SCFrameStatus(rawValue:raw) {
         case .complete,.started:
             lastImage=sampleBuffer.imageBuffer
         case .idle:
             // A viewer joining a still desktop needs an image after negotiation.
-            guard timestamp - lastTimestamp >= 1_000_000_000 else{return nil}
+            guard timestamp - lastTimestamp >= 1_000_000_000 else{return .skip}
         default:
-            lastImage=nil;delivered=nil
-            return nil
+            lastImage=nil
+            return .invalidate
         }
-        guard let buffer=lastImage else{return nil}
+        guard let buffer=lastImage else{return .skip}
         lastTimestamp=timestamp
-        delivered=ProcessInfo.processInfo.systemUptime
-        return buffer
+        return .send(buffer)
     }
 }

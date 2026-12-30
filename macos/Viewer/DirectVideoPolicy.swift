@@ -29,7 +29,7 @@ struct PairVideo: Equatable, Sendable {
     func limited(to ceiling:Int) -> PairVideo {
         PairVideo(lines:lines,rate:Self.rates.last { $0<=min(rate,ceiling) } ?? 0)
     }
-    var macFPS: Int32 { Int32(rate == 0 ? 24 : rate) }
+    var macFPS: Int32 { Int32(rate == 0 ? 60 : rate) }
     func fit(_ width:Int, _ height:Int) -> (width:Int,height:Int) {
         let longSide = lines == 480 ? 854 : lines == 720 ? 1280 : 1920
         let shortSide = lines == 0 ? 1080 : lines
@@ -147,5 +147,73 @@ struct DirectVideoNegotiation {
         guard request.remember else{return .applied(save:nil)}
         preferred=request.preference
         return .applied(save:preferred)
+    }
+}
+
+/// Single-producer, single-slot coalescing mailbox delivering the newest frame
+/// on a serial userInitiated queue without holding the input lock during delivery.
+final class LatestFrameMailbox<Frame>: @unchecked Sendable {
+    private let lock = NSLock()
+    private let queue: DispatchQueue
+    private let queueKey = DispatchSpecificKey<UInt8>()
+    private let deliver: (Frame) -> Void
+    private var pending: Frame?
+    private var scheduled = false
+    private var disabled = false
+
+    init(label: String = "dev.kiwy.remote.assistance.mailbox", deliver: @escaping (Frame) -> Void) {
+        self.queue = DispatchQueue(label: label, qos: .userInitiated)
+        self.queue.setSpecific(key: queueKey, value: 1)
+        self.deliver = deliver
+    }
+
+    func submit(_ frame: Frame) {
+        lock.lock()
+        guard !disabled else {
+            lock.unlock()
+            return
+        }
+        let replaced = pending
+        pending = frame
+        if !scheduled {
+            scheduled = true
+            queue.async { self.drain() }
+        }
+        lock.unlock()
+        withExtendedLifetime(replaced) {}
+    }
+
+    func invalidate() { flush(terminal:false) }
+    func disable() { flush(terminal:true) }
+
+    private func discard(terminal:Bool) {
+        lock.lock()
+        if terminal { disabled = true }
+        let dropped = pending
+        pending = nil
+        lock.unlock()
+        withExtendedLifetime(dropped) {}
+    }
+
+    private func flush(terminal:Bool) {
+        discard(terminal:terminal)
+        // No input lock while waiting for an in-flight delivery.
+        if DispatchQueue.getSpecific(key: queueKey) == nil {
+            queue.sync {}
+        }
+    }
+
+    private func drain() {
+        while true {
+            lock.lock()
+            guard !disabled, let frame = pending else {
+                scheduled = false
+                lock.unlock()
+                return
+            }
+            pending = nil
+            lock.unlock()
+            deliver(frame)
+        }
     }
 }

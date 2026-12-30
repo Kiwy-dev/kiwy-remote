@@ -24,8 +24,10 @@ import Foundation
     }
     static func main()throws {
         try matrix()
+        profiles()
         preferences()
         retries()
+        mailbox()
     }
     static func matrix()throws {
         let text=try String(contentsOfFile:"../tests/direct/video-capabilities.txt",encoding:.utf8)
@@ -105,5 +107,96 @@ import Foundation
         precondition(video.resolve(n:second.n,profile:"720@60",applied:true) == .ignored)
         precondition(video.adapt()==nil)
         print("PASS · reintento manual por cambio de límite, envío fallido y respuestas obsoletas")
+    }
+    static func profiles() {
+        precondition(PairVideo.automatic.wire=="0@0" && PairVideo.automatic.macFPS==60)
+        precondition(PairVideo.automatic.limited(to:60).wire=="0@0" && PairVideo.automatic.limited(to:60).macFPS==60)
+        precondition(PairVideo.automatic.limited(to:120).wire=="0@0" && PairVideo.automatic.limited(to:120).macFPS==60)
+        for rate in PairVideo.rates where rate > 0 {
+            let profile=PairVideo("720@\(rate)")!
+            precondition(profile.wire=="720@\(rate)" && profile.macFPS==Int32(rate))
+        }
+        precondition(PairVideo("1080@120")!.limited(to:60).wire=="1080@60")
+        precondition(PairVideo("1080@90")!.limited(to:120).wire=="1080@90")
+        var video=watching("0@0")
+        precondition(video.active == .automatic && video.adapt()==nil)
+        let manual=video.choose(PairVideo("1080@90")!)!
+        precondition(accept(&video,manual) == .applied(save:PairVideo("1080@90")!))
+        let auto=video.choose(.automatic)!
+        precondition(auto.sent.wire=="0@0" && accept(&video,auto) == .applied(save:.automatic))
+        print("PASS · techo automático a 60 fps conservando wire 0 y perfiles manuales")
+    }
+    static func mailbox() {
+        let stateLock=NSLock()
+        var delivered=[Int]()
+        let firstEntered=DispatchSemaphore(value:0)
+        let releaseFirst=DispatchSemaphore(value:0)
+        let latestDone=DispatchSemaphore(value:0)
+        let coalesceBox=LatestFrameMailbox<Int>(label:"test.mailbox.coalesce") { value in
+            precondition(!Thread.isMainThread)
+            stateLock.lock()
+            delivered.append(value)
+            let count=delivered.count
+            stateLock.unlock()
+            if count==1 {
+                firstEntered.signal()
+                precondition(releaseFirst.wait(timeout:.now()+5) == .success)
+            } else {
+                latestDone.signal()
+            }
+        }
+        coalesceBox.submit(1)
+        precondition(firstEntered.wait(timeout:.now()+5) == .success)
+        coalesceBox.submit(2)
+        coalesceBox.submit(3)
+        coalesceBox.submit(4)
+        releaseFirst.signal()
+        precondition(latestDone.wait(timeout:.now()+5) == .success)
+        coalesceBox.disable()
+        stateLock.lock()
+        precondition(delivered==[1,4])
+        delivered.removeAll()
+        stateLock.unlock()
+
+        // A pending sample signals when discarded. We need not guess how long
+        // another thread takes to reach the barrier on a busy test machine.
+        final class Sample {
+            let id:Int
+            let discarded:DispatchSemaphore?
+            init(_ id:Int,_ discarded:DispatchSemaphore?=nil) {self.id=id;self.discarded=discarded}
+            deinit {discarded?.signal()}
+        }
+        for terminal in [false,true] {
+            let entered=DispatchSemaphore(value:0), release=DispatchSemaphore(value:0)
+            let dropped=DispatchSemaphore(value:0), returned=DispatchSemaphore(value:0)
+            let resumed=DispatchSemaphore(value:0)
+            let box=LatestFrameMailbox<Sample> { sample in
+                if sample.id==10 {
+                    entered.signal()
+                    precondition(release.wait(timeout:.now()+5) == .success)
+                }
+                stateLock.withLock {delivered.append(sample.id)}
+                if sample.id==30 {resumed.signal()}
+            }
+            box.submit(Sample(10))
+            precondition(entered.wait(timeout:.now()+5) == .success)
+            box.submit(Sample(20,dropped))
+            DispatchQueue.global(qos:.userInitiated).async {
+                if terminal {box.disable()} else {box.invalidate()}
+                returned.signal()
+            }
+            precondition(dropped.wait(timeout:.now()+5) == .success)
+            precondition(returned.wait(timeout:.now()) == .timedOut)
+            release.signal()
+            precondition(returned.wait(timeout:.now()+5) == .success)
+            box.submit(Sample(30))
+            if !terminal {precondition(resumed.wait(timeout:.now()+5) == .success)}
+            box.disable()
+            stateLock.withLock {
+                precondition(delivered==(terminal ? [10]:[10,30]))
+                delivered.removeAll()
+            }
+        }
+        print("PASS · último cuadro, pausa y cierre sin imágenes pendientes")
     }
 }

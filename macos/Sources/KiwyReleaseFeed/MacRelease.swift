@@ -31,10 +31,14 @@ public struct MacRelease: Equatable, Sendable {
         var remaining = byteCount
         while remaining > 0 {
             try Task.checkCancellation()
-            guard let data = try handle.read(upToCount: Int(min(remaining, 1_048_576))),
-                  !data.isEmpty else { return false }
-            hash.update(data: data)
-            remaining -= Int64(data.count)
+            // Foundation can retain autoreleased buffers until this whole task finishes.
+            let read = try autoreleasepool { () throws -> Int in
+                guard let data = try handle.read(upToCount: Int(min(remaining, 1_048_576))) else { return 0 }
+                hash.update(data: data)
+                return data.count
+            }
+            guard read > 0 else { return false }
+            remaining -= Int64(read)
         }
         guard try handle.read(upToCount: 1)?.isEmpty != false else { return false }
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == sha256.lowercased()

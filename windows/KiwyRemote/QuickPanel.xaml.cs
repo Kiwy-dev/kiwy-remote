@@ -14,7 +14,8 @@ public partial class QuickPanel:UserControl
     enum Phase {Off,Connecting,Available,Calling,Ringing,Accepting,Negotiating}
     Phase phase;
     internal bool InUse=>phase!=Phase.Off;
-    bool directory;
+    bool directory,temporary;
+    long temporaryDeadline;
     List<RecentDevice> devices=[];
     internal static readonly DependencyProperty CanConnectProperty=DependencyProperty.Register(nameof(CanConnect),typeof(bool),typeof(QuickPanel),new PropertyMetadata(true));
     public bool CanConnect {get=>(bool)GetValue(CanConnectProperty);private set=>SetValue(CanConnectProperty,value);}
@@ -28,9 +29,9 @@ public partial class QuickPanel:UserControl
     QuickBackground? preference;
     bool ListeningInForeground=>IsVisible && owner is {IsActive:true,CanQuick:true} &&
         owner.WindowState!=WindowState.Minimized;
-    internal bool BackgroundActive=>preference!=null && client is {} active && active.Origin==preference.Origin &&
+    internal bool BackgroundActive=>!temporary && preference!=null && client is {} active && active.Origin==preference.Origin &&
         (phase==Phase.Connecting || active.LocalTag==preference.LocalTag);
-    bool AutoAllowed=>Usable && QuickBackground.CanAccept(ListeningInForeground,BackgroundActive,QuickDesktop.Interactive());
+    bool AutoAllowed=>!temporary && Usable && QuickBackground.CanAccept(ListeningInForeground,BackgroundActive,QuickDesktop.Interactive());
     readonly DispatcherTimer limit=new(){Interval=TimeSpan.FromSeconds(1)};
     long timeout;
     public QuickPanel(){
@@ -41,12 +42,17 @@ public partial class QuickPanel:UserControl
         Server.TextChanged+=(_,_)=>{if(!InUse)InactiveNumber();};
         MainWindow.EnableAnnouncements(Number);
         Set(Phase.Off,"");
-        limit.Tick+=(_,_)=>{if(session?.Opened==true)limit.Stop();else if(Environment.TickCount64>=timeout)Stop("La llamada venció. Vuelve a intentarlo.");};
+        limit.Tick+=(_,_)=>{
+            if(ExpireTemporary())return;
+            if(temporary && phase==Phase.Available){ActiveStatus();return;}
+            if(session?.Opened==true)limit.Stop();
+            else if(Environment.TickCount64>=timeout)Stop("La llamada venció. Vuelve a intentarlo.");
+        };
     }
     internal void AssistanceOnly()=>ManualServer.Visibility=Visibility.Visible;
     internal void Attach(MainWindow window)=>owner=window;
     internal void ResumeBackground(){
-        if(InUse || owner is not {CanQuick:true,IsLoaded:true})return;
+        if(temporary || InUse || owner is not {CanQuick:true,IsLoaded:true})return;
         try{
             if(DeviceStore.Background() is {} restore)_=StartAsync(null,resume:restore);
         }catch(Exception){Feedback.Text="No se pudo recuperar la opción de segundo plano. Activa tu número manualmente.";}
@@ -58,10 +64,16 @@ public partial class QuickPanel:UserControl
     }
     void ActiveStatus(){
         if(client==null)return;
+        if(temporary){
+            var remaining=TimeSpan.FromMilliseconds(Math.Max(0,temporaryDeadline-Environment.TickCount64+999));
+            Service.Text=$"Una conexión · Vence en {remaining.Minutes:00}:{remaining.Seconds:00}. Tú aceptas la solicitud.";
+            return;
+        }
         Service.Text=(BackgroundActive?"Activo · También en segundo plano.":"Activo · Mantén Inicio o Equipos abierto.")+
             (client.Origin==DefaultServer?"":" "+client.Origin);
     }
     void BackgroundClick(object sender,RoutedEventArgs e){
+        if(temporary)return;
         bool allow=ReceiveInBackground.IsChecked==true;
         ReceiveInBackground.IsChecked=preference!=null;
         try{
@@ -83,6 +95,7 @@ public partial class QuickPanel:UserControl
     }
     internal void ShowDirectory(bool enabled){
         directory=enabled;
+        UpdateTailnetVisibility();
         Filters.Visibility=Clear.Visibility=enabled?Visibility.Visible:Visibility.Collapsed;
         All.Visibility=enabled?Visibility.Collapsed:Visibility.Visible;
         Title.Text=enabled?"Mis equipos":"Recientes";
@@ -91,6 +104,20 @@ public partial class QuickPanel:UserControl
         Page.ScrollToTop();
         Refresh();
     }
+    internal void SetTailnet(MainWindow.Peer[]? hosts){
+#if !KIWY_ASSISTANCE_ONLY
+        // Mirror the existing Tailscale check without adding peers to Quick history.
+        if(hosts!=null && TailnetHosts.ItemsSource is MainWindow.Peer[] old && old.SequenceEqual(hosts))return;
+        TailnetHosts.ItemsSource=hosts;
+        TailnetHint.Visibility=hosts is {Length:0}?Visibility.Visible:Visibility.Collapsed;
+        UpdateTailnetVisibility();
+#endif
+    }
+    void UpdateTailnetVisibility(){
+        TailnetCard.Visibility=directory && CanConnect && TailnetHosts.ItemsSource!=null?Visibility.Visible:Visibility.Collapsed;
+    }
+    void TailnetConnect(object sender,RoutedEventArgs e)=>owner?.OpenTailnetPeer(sender,e);
+    void TailnetPermissions(object sender,RoutedEventArgs e)=>owner?.OpenTailnetPermissions(sender,e);
     void Reflow(object sender,SizeChangedEventArgs e){
         bool sideBySide=e.NewSize.Width>=730;
         DialWidth.Width=new GridLength(sideBySide?1.18:0,GridUnitType.Star);
@@ -107,6 +134,11 @@ public partial class QuickPanel:UserControl
         preference=null;
         ReceiveInBackground.IsEnabled=false;
         ReceiveInBackground.IsChecked=false;
+        if(temporary){
+            Number.Text="Sin código";
+            Service.Text="Tu ID fijo sigue oculto. Genera otro código si necesitas ayuda.";
+            return;
+        }
         Number.Text="Sin activar";
         Service.Text="Actívalo para recibir solicitudes.";
         try{
@@ -127,12 +159,19 @@ public partial class QuickPanel:UserControl
         phase=state;Feedback.Text=text;
         UpdateTrust();
         bool offline=state==Phase.Off;
-        CanConnect=state is Phase.Off or Phase.Available;
-        ReceiveInBackground.IsEnabled=state==Phase.Available;
-        Start.Visibility=offline?Visibility.Visible:Visibility.Collapsed;
+        bool idle=state is Phase.Off or Phase.Available;
+        CanConnect=!temporary && idle;
+        UpdateTailnetVisibility();
+        ReceiveInBackground.IsEnabled=!temporary && state==Phase.Available;
+        NumberHeading.Text=temporary?"Código temporal":"Tu ID fijo";
+        Start.Visibility=offline && !temporary?Visibility.Visible:Visibility.Collapsed;
+        TemporaryCode.Visibility=(temporary?offline:idle)?Visibility.Visible:Visibility.Collapsed;
+        TemporaryCode.Content=temporary?"Generar otro código":"Código temporal";
+        ReturnToFixed.Visibility=temporary && idle?Visibility.Visible:Visibility.Collapsed;
+        Tools.Visibility=RecentCard.Visibility=temporary?Visibility.Collapsed:Visibility.Visible;
         Server.IsEnabled=DeviceName.IsEnabled=offline;
         ChangeHint.Visibility=Disconnect.Visibility=offline?Visibility.Collapsed:Visibility.Visible;
-        Disconnect.Content=state is Phase.Calling or Phase.Connecting?"Cancelar":"Desconectar";
+        Disconnect.Content=state is Phase.Calling or Phase.Connecting?"Cancelar":temporary?"Anular código":"Desconectar";
         CopyNumber.Visibility=state is Phase.Off or Phase.Connecting?Visibility.Collapsed:Visibility.Visible;
         Dialer.Visibility=CanConnect?Visibility.Visible:Visibility.Collapsed;
         Request.Visibility=state==Phase.Ringing?Visibility.Visible:Visibility.Collapsed;
@@ -142,7 +181,8 @@ public partial class QuickPanel:UserControl
         else if(state==Phase.Connecting){Number.Text="Activando…";Service.Text="";}
         else if(state==Phase.Available)ActiveStatus();
         if(!CanConnect)Page.ScrollToTop();
-        if(state is Phase.Negotiating or Phase.Calling or Phase.Ringing or Phase.Accepting){
+        if(temporary && state==Phase.Available)limit.Start();
+        else if(state is Phase.Negotiating or Phase.Calling or Phase.Ringing or Phase.Accepting){
             timeout=Environment.TickCount64+(state==Phase.Negotiating?120000:60000);limit.Start();
         }else limit.Stop();
     }
@@ -154,12 +194,14 @@ public partial class QuickPanel:UserControl
         Set(Phase.Off,message);
     }
     void StopClick(object sender,RoutedEventArgs e){
+        if(temporary){Stop("Código temporal anulado.");return;}
         try{
             if(BackgroundActive)DeviceStore.SetBackground(client!.Origin,null);
             Stop(BackgroundActive?"Número y recepción en segundo plano desactivados.":"Número desconectado.");
         }catch(Exception){Stop("Se desconectó el número, pero no se pudo borrar la preferencia de segundo plano.");}
     }
     void CopyClick(object sender,RoutedEventArgs e){
+        if(ExpireTemporary())return;
         try{if(client!=null)Clipboard.SetText(client.Number);}
         catch(Exception){Feedback.Text="No se pudo copiar el número.";}
     }
@@ -167,8 +209,46 @@ public partial class QuickPanel:UserControl
         if(Window.GetWindow(this) is MainWindow owner)owner.ShowDirect(sender,e);
     }
     async void StartClick(object sender,RoutedEventArgs e)=>await StartAsync(null);
+    bool ExpireTemporary(){
+        if(!temporary || phase is not (Phase.Available or Phase.Ringing or Phase.Accepting) ||
+           Environment.TickCount64<temporaryDeadline)return false;
+        Stop("El código temporal venció.");
+        return true;
+    }
+    void FixedClick(object sender,RoutedEventArgs e){
+        if(!temporary || phase is not (Phase.Off or Phase.Available))return;
+        Stop("");
+        temporary=false;
+        Set(Phase.Off,"");
+        Refresh();
+    }
+    async void TemporaryClick(object sender,RoutedEventArgs e){
+        if(phase is not (Phase.Off or Phase.Available) || !Usable)return;
+        temporary=true;
+        Help.IsChecked=More.IsChecked=false;
+        Stop("");
+        QuickClient? active=null;
+        try{
+            var origin=PairingClient.ParseOrigin(Server.Text);
+            if(MessageBox.Show(Window.GetWindow(this),
+                $"¿Generar un código para recibir asistencia? Vence en 10 minutos o tras una conexión. Tu ID fijo queda en pausa.\n\n{origin.Authority} recibirá una identidad temporal y datos de conexión. Cloudflare recibe tu IP para buscar una ruta directa.",
+                "Asistencia temporal",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes ||
+                !temporary || !Usable || phase!=Phase.Off)return;
+            client=active=new QuickClient(origin);
+            Set(Phase.Connecting,"Generando código temporal…");
+            await active.ConnectTemporary();
+            if(active!=client)return;
+            if(!Usable){Stop("");return;}
+            temporaryDeadline=Environment.TickCount64+600_000;
+            Number.Text=RecentDevice.Grouped(active.Number);
+            Set(Phase.Available,"");
+            _=Listen(active);
+        }catch(Exception){
+            if(temporary && client==active)Stop("No se pudo generar el código temporal. Revisa la conexión y el servidor.");
+        }
+    }
     async Task StartAsync(RecentDevice? saved,string? dial=null,QuickBackground? resume=null){
-        if(phase!=Phase.Off)return;
+        if(temporary || phase!=Phase.Off)return;
         if(resume==null && !Usable){Feedback.Text="Termina la otra sesión antes de activar tu número.";return;}
         if(resume!=null && (saved!=null || dial!=null || owner is not {CanQuick:true,IsLoaded:true}))return;
         QuickClient? active=null;
@@ -209,7 +289,7 @@ public partial class QuickPanel:UserControl
         }catch(FormatException ex){Feedback.Text=ex.Message;Dial.Focus();}
     }
     async Task DialAsync(string number){
-        if(phase!=Phase.Available || client is not {} active || !Usable)return;
+        if(temporary || phase!=Phase.Available || client is not {} active || !Usable)return;
         try{
             requested=QuickProtocol.Number(number);
             if(requested==active.Number){Feedback.Text="Introduce el número del otro equipo.";return;}
@@ -222,7 +302,7 @@ public partial class QuickPanel:UserControl
     async void RejectClick(object sender,RoutedEventArgs e)=>await Decide(false);
     async void AcceptClick(object sender,RoutedEventArgs e)=>await Decide(true);
     async Task Decide(bool accept){
-        if(phase!=Phase.Ringing || !host || client is not {} active || !Usable)return;
+        if(ExpireTemporary() || phase!=Phase.Ringing || !host || client is not {} active || !Usable)return;
         try{
             if(automatic!=null && (!AutoAllowed || peer==null ||
                RecentDevices.Decide(DeviceStore.Load(),active.Origin,peer,active.Number,active.LocalTag,true)!=IncomingDecision.Accept)){
@@ -239,9 +319,10 @@ public partial class QuickPanel:UserControl
         try{
             while(active==client && session?.Opened!=true){
                 var msg=await active.Receive();
-                if(client!=active || session?.Opened==true)return;
+                if(client!=active || session?.Opened==true || ExpireTemporary())return;
                 if(!Usable){Stop();return;}
                 string type=Field(msg,"t"),id=Field(msg,"rid");
+                if(type=="ping"){await active.Send(new{t="pong"});continue;}
                 if(type=="error"){
                     string error=Error(Field(msg,"reason"));
                     if(phase==Phase.Calling && rid==""){requested="";IncludeIPv4.IsChecked=false;Set(Phase.Available,error);continue;}
@@ -252,6 +333,13 @@ public partial class QuickPanel:UserControl
                     if(rid!="" || phase!=(type=="calling"?Phase.Calling:Phase.Available))throw new InvalidDataException();
                     var target=Peer(msg.GetProperty("peer"));
                     if(target.Number==active.Number || type=="calling" && target.Number!=requested)throw new InvalidDataException();
+                    if(active.Temporary){
+                        if(type!="ring")throw new InvalidDataException();
+                        rid=id;peer=target;host=true;automatic=null;
+                        Caller.Text="Solicitud de "+target.Description;
+                        Set(Phase.Ringing,"Comprueba quién solicita acceso antes de aceptar.");
+                        Reject.Focus();Reject.BringIntoView();continue;
+                    }
                     var entries=DeviceStore.Load();
                     if(!Match(entries,active.Origin,target)){
                         Stop("La identidad de ese número cambió. Verifica el equipo por otro medio antes de olvidarlo.");return;
@@ -333,13 +421,14 @@ public partial class QuickPanel:UserControl
         finally{
             if(session==call){
                 var resume=call.Opened && BackgroundActive && owner is {CanQuick:true}?preference:null;
-                Stop("Llamada finalizada. Activa tu número para volver a recibir llamadas.");
+                Stop(temporary?"Asistencia finalizada. El código ya no sirve.":"Llamada finalizada. Activa tu número para volver a recibir llamadas.");
                 if(resume!=null)_=StartAsync(null,resume:resume);
             }
             Refresh();
         }
     }
     void Refresh(string? selected=null){
+        if(temporary)return;
         try{devices=DeviceStore.Load();}
         catch(Exception){devices=[];Feedback.Text="No se pudo leer el historial local.";}
         Filter(selected);
@@ -356,6 +445,7 @@ public partial class QuickPanel:UserControl
         UpdateTrust();
     }
     void UpdateTrust(){
+        if(temporary){TrustSummary.Visibility=TrustSettings.Visibility=Visibility.Collapsed;return;}
         bool available=phase==Phase.Available && client!=null;
         var selected=History.SelectedItem as RecentDevice;
         TrustSettings.Visibility=selected is {Favorite:true,Number.Length:12}?Visibility.Visible:Visibility.Collapsed;
@@ -372,7 +462,7 @@ public partial class QuickPanel:UserControl
         TrustSummary.Visibility=count>0?Visibility.Visible:Visibility.Collapsed;
     }
     void TrustClick(object sender,RoutedEventArgs e){
-        if(History.SelectedItem is not RecentDevice d)return;
+        if(temporary || History.SelectedItem is not RecentDevice d)return;
         bool allow=Trust.IsChecked==true;
         Trust.IsChecked=d.Permission!=null;
         try{

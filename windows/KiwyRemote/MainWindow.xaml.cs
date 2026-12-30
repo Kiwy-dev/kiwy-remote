@@ -14,8 +14,9 @@ namespace KiwyRemote;
 
 public partial class MainWindow : Window
 {
-    record Peer(string Id,string Name,string IP,string DNS,string OS,bool Online) {
+    internal record Peer(string Id,string Name,string IP,string DNS,string OS,bool Online) {
         public string Platform=>$"{OS}  ·  {IP}";
+        public bool PortalConfirmed {get;init;}
         public string Availability {get;init;}="Verificando Kiwy…";
         public string Description=>$"{Name}  ·  {IP}";
     }
@@ -301,6 +302,8 @@ public partial class MainWindow : Window
             var addressNow=AddressPolicy.Parse(Field(me,"DNSName").TrimEnd('.'));
             if(self!=identity || local!=null && local!=addressNow){
                 if(engine!=null)StopSharing();
+                scanning?.Cancel();
+                Quick.SetTailnet(null);
                 grants.Clear();
             }
             self=identity;

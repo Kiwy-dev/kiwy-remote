@@ -38,6 +38,10 @@ Desde Android 0.14 y Mac 0.5 elige **Entrar a Windows** para usar el cliente RDP
 
 ## Por código y equipos guardados
 
+**ID fijo y soporte temporal**. Cada equipo conserva su ID por servidor. Para recibir asistencia de alguien ajeno, abre **Inicio → Código temporal** en Mac o Windows, o **Crear ID temporal** en Android. En Android detén primero la recepción en segundo plano si está activa. El ID temporal se genera en memoria y sirve durante 10 minutos para iniciar una conexión. Verifica la solicitud antes de aceptar. Al terminar, el ID fijo permanece oculto hasta que decidas mostrarlo. La persona que te ayuda puede ver el ID temporal en sus recientes, pero ese número deja de funcionar al terminar la sesión.
+
+En la Mac puedes iniciar también una llamada desde el modo temporal. **Renovar** genera otro código temporal. **Mostrar ID** vuelve a mostrar el número habitual. Si el servidor marca **Código ocupado**, puedes usar un temporal para recibir asistencia mientras se libera el registro o usar **QR** para prescindir del servidor de códigos. **Ajustes → Restablecer conexión** reintenta con la misma identidad. Cambiar permanentemente el ID en **Servidor y privacidad** requiere volver a autorizar los accesos guardados.
+
 1. A partir de Mac 0.8.3, Windows 0.8.2 y Android 0.20.2, abre **Inicio**. En Android 0.20.1, abre **Por código**. Comprueba que el código del receptor esté activo. En Mac 0.8.5 se activa al abrir Inicio con el servicio predeterminado, salvo que lo hayas pausado. Ambos equipos deben usar el mismo [servicio de Kiwy](pairing/QUICK.md). La opción predeterminada es `https://kiwy-remote-quick.kiwystudio.workers.dev`. En Mac puedes cambiarla en **Ajustes → Servidor y privacidad**. Para conectarte sin servidor, selecciona **Usar QR**.
 2. Escribe una vez el número de 12 dígitos del otro equipo. Ahí verán la solicitud y podrán aceptarla o rechazarla. Confirma con la otra persona quién llama. El nombre lo elige cada usuario. Si no esperabas la llamada, recházala.
 3. Una vez conectado, guarda el equipo con un alias. Para volver a contactar, selecciónalo en guardados. El receptor debe estar disponible. Guardar un equipo por sí solo conserva la confirmación manual.
@@ -48,9 +52,16 @@ Desde Android 0.14 y Mac 0.5 elige **Entrar a Windows** para usar el cliente RDP
 
 Durante la sesión usa **Cambiar vista…** para mostrar una ventana o una pantalla. Una ventana es de solo imagen. El control se reanuda al volver a la pantalla autorizada si el permiso sigue vigente. Elegir otro monitor o **Retirar control** lo retira hasta la próxima sesión. **Quitar acceso y desconectar** revoca también el acceso futuro. En **Equipos → ⋯ → Acceso de confianza** puedes desactivar la autorización sin iniciar sesión.
 
-Para recibir llamadas con Kiwy minimizado, en Mac 0.8.4 o posterior abre **Ajustes → Recibir solicitudes en segundo plano**. En Windows 0.8.3 activa tu número y marca **Opciones de conexión → Recibir en segundo plano**. Déjalo abierto. En Android mantén **Recibir conexiones** en primer plano y el teléfono desbloqueado. Si la conexión se interrumpe, comprueba que el código siga activo.
+Para recibir llamadas con Kiwy minimizado, en Mac 0.8.4 o posterior abre **Ajustes → Recibir solicitudes en segundo plano**. En Windows 0.8.3 activa tu número y marca **Opciones de conexión → Recibir en segundo plano**. Déjalo abierto. Si la conexión se interrumpe, comprueba que el código siga activo.
 
-La solicitud pendiente vence al minuto. Una sesión verificada sigue abierta hasta que uno de los dos la termine o se pierda la conexión. Cierra la sesión antes de dejar el equipo sin supervisión. En cualquiera de los dos modos directos una red restrictiva puede impedir el enlace entre dispositivos.
+**Android 0.20.5** permite elegir cómo recibir llamadas en [☰ → Ajustes](android/README.md#recibir-llamadas-y-elegir-en-quién-confiar).
+
+- En **Equipos de confianza**, elige la Mac y activa **Aceptar llamadas automáticamente** y **Esperar a que desbloquee el teléfono**. Si bloqueas el teléfono con **Recibir conexiones** abierto y Android mantiene activa la app, Kiwy espera hasta 55 segundos para conectar al desbloquearlo.
+- **Recibir solicitudes en segundo plano** requiere notificaciones. Toca **Revisar** y desbloquea el teléfono para abrir Kiwy, o pulsa **Rechazar**. El servicio termina con **Detener** o cuando Android lo cierra. Tras reiniciar, vuelve a activarlo.
+
+Android pide permiso por separado para compartir la pantalla, controlar el teléfono y recibir archivos. Consulta la [guía para controlar Android desde una Mac](android/README.md#controlar-android-desde-una-mac).
+
+La solicitud vence al minuto. En Android 0.20.5 la espera al bloquear el teléfono o recibir en segundo plano dura hasta 55 segundos. Una sesión verificada sigue abierta hasta que uno de los dos la termine o se pierda la conexión. Cierra la sesión antes de dejar el equipo sin supervisión. En cualquiera de los dos modos directos una red restrictiva puede impedir el enlace entre dispositivos.
 
 ## Conexión directa sin VPS
 

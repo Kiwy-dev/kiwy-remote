@@ -64,13 +64,18 @@ internal sealed partial class QuickClient(Uri origin):IDisposable
     public string Origin=>origin.GetLeftPart(UriPartial.Authority);
     public string Number {get;private set;}="";
     public string LocalTag {get;private set;}="";
+    public bool Temporary {get;private set;}
+    public Task ConnectTemporary(){
+        Temporary=true;
+        return Connect(RandomNumberGenerator.GetHexString(64,lowercase:true),"Asistencia temporal");
+    }
     public async Task Connect(string key,string name){
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(12));
         if(origin.Scheme!="https" || !QuickProtocol.Hex(key,64))throw new InvalidDataException();
         var endpoint=new UriBuilder(origin){Scheme="wss",Port=origin.Port,Path="/v2/live"}.Uri;
         await socket.ConnectAsync(endpoint,http,timeout.Token);
-        await Send(new{t="hello",key,name=RecentDevice.Clean(name,48),platform="windows"});
+        await Send(new{t="hello",key,name=RecentDevice.Clean(name,48),platform="windows",recover="1"});
         var hello=await Receive(timeout.Token);
         if(QuickProtocol.Field(hello,"t")=="error")throw new FormatException(QuickProtocol.Error(QuickProtocol.Field(hello,"reason")));
         if(QuickProtocol.Field(hello,"t")!="hello")throw new InvalidDataException();
@@ -114,7 +119,8 @@ internal sealed partial class QuickClient(Uri origin):IDisposable
 internal sealed class QuickCall(QuickClient client,QuickPeer peer,string rid,bool host,string? permissionId=null)
 {
     public string Origin=>client.Origin;
-    public string? PermissionId=>host?permissionId:null;
+    public bool Temporary=>client.Temporary;
+    public string? PermissionId=>host && !Temporary?permissionId:null;
     public bool StillAuthorized(List<RecentDevice> entries)=>PermissionId==null ||
         (entries.Any(d=>d.Id==PermissionId && d.Origin==Origin && d.Number==Peer.Number) &&
          RecentDevices.Decide(entries,Origin,Peer,client.Number,client.LocalTag,true)==IncomingDecision.Accept);

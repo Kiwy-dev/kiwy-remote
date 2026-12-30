@@ -32,8 +32,20 @@ public partial class MainWindow {
     void ConnectPeer(object sender,RoutedEventArgs e){
         if(sender is Button {DataContext:Peer peer}){Address.Text=peer.DNS;Connect(sender,e);}
     }
+    internal void OpenTailnetPeer(object sender,RoutedEventArgs e){
+        if(!closing && DevicesTab.IsSelected && Quick.CanConnect && local!=null &&
+           sender is Button {DataContext:Peer {Online:true,PortalConfirmed:true} peer} && Nearby.Items.Contains(peer))
+            ConnectPeer(sender,e);
+    }
+    internal void OpenTailnetPermissions(object sender,RoutedEventArgs e){
+        bool Available()=>!closing && DevicesTab.IsSelected && Quick.CanConnect && local!=null && sender is Button {IsVisible:true};
+        if(!Available())return;
+        if(Quick.InUse && !Confirm("Al abrir los permisos de Tailscale dejarás de recibir llamadas por número. ¿Continuar?"))return;
+        if(Available())ShowShare(sender,e);
+    }
     void ShowOffline(){
         scanning?.Cancel();snapshot=[];Nearby.ItemsSource=null;
+        Quick.SetTailnet(null);
         NetworkBadge.Text="Sin conexión";
         NetworkHint.Text="Abre Tailscale en ambos equipos y activa la conexión.";
         NetworkTime.Text="Reintentando automáticamente…";
@@ -44,7 +56,7 @@ public partial class MainWindow {
             var url=new Uri(AddressPolicy.Parse(peer.DNS),"equipos");
             var page=await portal.GetStringAsync(url,token);
             if(page.Contains("Kiwy Remote</title>") && page.Contains("/equipos.js"))
-                return peer with{Availability="Kiwy disponible"};
+                return peer with{PortalConfirmed=true,Availability="Kiwy disponible"};
         }catch(Exception ex) when(ex is HttpRequestException or OperationCanceledException or FormatException){}
         return peer with{Availability="En VPN · Verifica el permiso en Kiwy"};
     }
@@ -60,7 +72,10 @@ public partial class MainWindow {
         scanning=scan;
         try{
             snapshot=computers;
-            if(changed)Nearby.ItemsSource=computers;
+            if(changed){
+                Nearby.ItemsSource=computers;
+                Quick.SetTailnet(null);
+            }
             NetworkHint.Text=computers.Length==0?"Abre Tailscale en la otra computadora para verla aquí.":"Para conectar, abre Kiwy en el otro equipo y autoriza esta PC.";
             NetworkTime.Text="Buscando equipos…";
             var results=new Peer[computers.Length];
@@ -68,11 +83,17 @@ public partial class MainWindow {
                 new ParallelOptions{MaxDegreeOfParallelism=6,CancellationToken=scan.Token},
                 async (index,token)=>results[index]=await Probe(computers[index],token));
             if(scan.IsCancellationRequested || closing)return;
-            var ordered=results.OrderByDescending(p=>p.Availability=="Kiwy disponible").ToArray();
+            var ordered=results.OrderByDescending(p=>p.PortalConfirmed).ToArray();
             if(!Nearby.Items.Cast<Peer>().SequenceEqual(ordered))Nearby.ItemsSource=ordered;
+            Quick.SetTailnet(ordered.Where(p=>p.Online && p.PortalConfirmed).ToArray());
             NetworkTime.Text=$"Actualización automática   ·   {DateTime.Now:HH:mm:ss}";
         }catch(OperationCanceledException){}
-        catch(Exception){if(!scan.IsCancellationRequested)NetworkTime.Text="No se pudo verificar Kiwy. Se volverá a intentar.";}
+        catch(Exception){
+            if(!scan.IsCancellationRequested){
+                Quick.SetTailnet(null);
+                NetworkTime.Text="No se pudo verificar Kiwy. Se volverá a intentar.";
+            }
+        }
         finally{if(scanning==scan)scanning=null;}
     }
 }

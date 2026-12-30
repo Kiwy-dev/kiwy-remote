@@ -77,7 +77,7 @@
             <TextBlock Text="Archivos cifrados" Style="{StaticResource Heading}"/>
             <TextBlock Name="FileHelp" Text="La otra persona debe aceptar cada envío y elegir dónde guardarlo."/>
             <Button Name="SendFile" Click="SendClick" Content="Elegir y enviar archivo" HorizontalAlignment="Left" Style="{StaticResource PrimaryAction}"/>
-            <StackPanel Name="Transfer" Visibility="Collapsed" Margin="0,8,0,0">
+            <StackPanel Name="Transfer" Visibility="Collapsed" Margin="0,8,0,0" Focusable="True" KeyboardNavigation.IsTabStop="False">
               <TextBlock Name="Filename" FontWeight="SemiBold"/>
               <ProgressBar Name="Progress" Maximum="100" Height="12" Margin="0,10" AutomationProperties.Name="Progreso de transferencia"/>
               <WrapPanel>

@@ -1,6 +1,6 @@
 # Kiwy Remote · Plan de independencia y auditoría
 
-**Corte del 29 de diciembre de 2026** · Rama local `refactor/kiwy-independencia-macos` · Base `674b41c` · Revisión funcional `ea01691`
+**Corte del 29 de diciembre de 2026** · Rama local `refactor/kiwy-independencia-macos` · Base `674b41c` · Revisión funcional `50e2970`
 
 ## Qué probar primero
 
@@ -29,7 +29,7 @@ Un QR manual de un solo uso carece de identidad reutilizable y conserva la decis
 | 0 · Inventario realizado | Comparar cada revisión con TailRemote 2.1.0 mediante `scripts/tailremote-inventory.py`. Distinguir bibliotecas de terceros, pruebas y lógica del producto. | Repetir la comparación con la misma base antes de retirar cada componente. |
 | 1 · Actualizaciones y ayuda realizadas en local | Aislar `KiwyReleaseFeed` del anfitrión, retirar el instalador heredado de Mac, ofrecer verificación local y separar la ayuda de Kiwy. | Compilar, comprobar compatibilidad HTTP, probar selección de versión y detectar descargas alteradas. Completar XCTest antes de publicar. |
 | 2 · Video implementado, pendiente de medir | Aplicar el perfil por dispositivo a `KiwyShareSource` y `ShareMedia`. Registrar en la prueba física los indicadores de `KiwyPairMedia` y `PairingViewer`. | Medir ambos sentidos con el F7 Ultra. Repetir con una versión anterior y durante una transferencia. |
-| 3 · Contrato de video separado, otros permisos pendientes | La política de video ya se comprueba en Swift y Java con los mismos casos. Extender la separación de `QuickSession`, `DirectSession`, `QuickLobby` y `DirectActivity` a los mensajes de acceso, archivos y revocación. | Reproducir ID fijo, temporal, caducidad, reconexión, equipo olvidado, NIP y revocación. Ninguna migración debe exigir volver a vincular equipos válidos. |
+| 3 · Video y permisos por ID separados en parte | Swift y Java comparten casos de video, aceptación, apertura, verificación e historial. Mac conserva bajas pendientes y Android revisa el desbloqueo. | Probar en la Mac y el F7 Ultra la reanudación por ID fijo, el ID temporal y la baja en vivo. Separar el rechazo de una nueva pantalla durante un envío de archivos sin interrumpir la transferencia. |
 | 4 · Sustituir el motor heredado por etapas | Usar `MediaTransportBackend` y `MediaTransportSession` como frontera. Probar un adaptador propio sobre WebRTC junto a `TailRTCBackend` en una compilación de prueba. | Comparar imagen, audio, entrada, portapapeles, transferencia, reconexión y uso de recursos. Conservar la implementación anterior seleccionable hasta superar esas pruebas. |
 | 5 · Hacer opcional el directorio de red privada | Separar el descubrimiento de `TailscalePortal` y `TSAccess` de la identidad, autorización y transporte. Evaluar un directorio Kiwy para los dispositivos que opten por aparecer. | El ID y QR funcionan sin Tailscale. Descubrir un dispositivo nunca lo autoriza. El ID sigue necesitando coordinación para encontrarse por Internet. |
 | 6 · Completar la sustitución | Migrar captura, entrada y visor web por módulos. En Windows, revisar `Updater.cpp`, `UpdaterApply.cpp` y `VirtualDisplayPackage.cpp` antes de retirar componentes. | Compilar Windows cuando se autorice. Verificar interoperabilidad y procedencia archivo por archivo antes de retirar atribuciones o plantear una licencia distinta. |
@@ -61,7 +61,8 @@ La ruta por ID o QR usa WebRTC en `KiwyPairMedia`, `KiwyShareSource`, `PairingVi
 | --- | ---: | ---: | ---: | ---: |
 | Base 674b41c | 469 | 214 | 55 | 200 |
 | Base de la revisión 532cf11 | 469 | 209 | 56 | 204 |
-| Revisión delegada | 473 | 209 | 56 | 208 |
+| Video ea01691 | 473 | 209 | 56 | 208 |
+| Sesiones y permisos 50e2970 | 477 | 209 | 56 | 212 |
 
 Las mayores coincidencias de interés son **22 de 22** archivos de `tailrtc/src`, **65 de 83** en `windows/host` y **35 de 61** en `macos/Sources`. También hay archivos de terceros compartidos. Se conservan la licencia AGPL y los avisos de terceros. La meta es controlar el producto y su operación manteniendo bibliotecas estándar de WebRTC, cifrado y códecs. Sigue pendiente la revisión de procedencia de cualquier componente que se quiera relicenciar.
 
@@ -80,10 +81,14 @@ El cambio `532cf11` incorporó los perfiles de alta frecuencia. La siguiente rev
 
 Los informes de los agentes y las pruebas independientes se detallan en la [auditoría del contrato de video](auditoria-video.md). El motor de la red privada sigue activo. El registro de transporte del anfitrión Mac aún usa `TailRTCBackend` por defecto. Esta etapa no modifica el motor de la red privada, la aplicación instalada, el servicio de conexión ni la publicación.
 
+### Sesiones y permisos
+
+En `50e2970`, Hydrogen y Opus 5.6 implementaron la política de sesiones por ID tras la auditoría inicial. La [auditoría de sesiones y permisos](auditoria-sesiones.md) explica los cambios que devolví para corregir, la comprobación de las 128 combinaciones y la prueba de reinicio. Los permisos del sistema siguen separados. Continúan pendientes la prueba física y las ofertas de pantalla simultáneas con una transferencia.
+
 ### Límites de la validación
 
-- macOS compiló en Debug y Release con dependencias locales. El script del visor registró 39 comprobaciones aprobadas y la prueba del lector de versiones. Se usaron dos pares WebRTC locales con video sintético. La prueba de identidad en Secure Enclave se omitió con la Mac bloqueada. En la primera etapa, en el ejecutable de prueba del anfitrión, la consulta HTTP de actualización devolvió 200 local y 403 remoto. Ambos intentos de instalación devolvieron 409. La ejecución completa de `swift test` quedó bloqueada por el entorno de Command Line Tools y varias entradas `@main` en las pruebas de respaldo sin XCTest.
-- Android se verificó compilando las fuentes Java con las dependencias de la app y ejecutando 16 programas de prueba. Falta una prueba física cruzada, incluido el cambio de orientación. La transmisión a 120 fps es un límite solicitado, sin garantía de rendimiento.
+- macOS compiló en Debug y Release con dependencias locales. El script del visor registró 42 comprobaciones aprobadas y la prueba del lector de versiones. Se usaron dos pares WebRTC locales con video sintético. La prueba de identidad en Secure Enclave se omitió con la Mac bloqueada. En la primera etapa, en el ejecutable de prueba del anfitrión, la consulta HTTP de actualización devolvió 200 local y 403 remoto. Ambos intentos de instalación devolvieron 409. La ejecución completa de `swift test` quedó bloqueada por el entorno de Command Line Tools y varias entradas `@main` en las pruebas de respaldo sin XCTest.
+- Android se verificó compilando las fuentes Java con las dependencias de la app y ejecutando 17 programas de prueba. Falta una prueba física cruzada, incluido el cambio de orientación. La transmisión a 120 fps es un límite solicitado, sin garantía de rendimiento.
 - En la primera etapa pasaron las 99 pruebas web y la comprobación en navegador. La revisión con Hydrogen mediante AGY CLI y con Opus 5.6 mediante Claude CLI cubrió fragmentos de código. Opus 5.6 no figuraba en el catálogo de AGY disponible.
 - No se generó un instalador nuevo ni se modificó la copia instalada, el servidor o una publicación. Windows quedó sin cambios ni compilación. El flujo de Windows puede ejecutarse si se integra el cambio web en `main`, por lo que ese commit permanece separado.
 

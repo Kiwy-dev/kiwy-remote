@@ -403,7 +403,6 @@ export function initOverlay({
     const session = getCurrent();
     const { ice, conn } = getConnStates();
     const statusParts = [
-      `url=${redactToken(location.href)}`,
       `hostPlatform=${host?.platform || 'unknown'}`,
       `ice=${session?.pc?.iceConnectionState || ice}`,
       `conn=${session?.pc?.connectionState || conn}`,
@@ -413,9 +412,9 @@ export function initOverlay({
     if (rtcStats) statusParts.push(rtcStats);
     const status = redactToken(statusParts.join(', '));
     if (isZh) {
-      return `参考 https://tailremote.com/SKILL.md 排查以下问题：\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
+      return `请帮助诊断 Kiwy Remote 的以下问题。\n平台: ${platform}\n版本: ${version}\n场景: ${ctx}\n错误: ${err}\n状态: ${status}`;
     }
-    return `Troubleshoot this issue using https://tailremote.com/SKILL.md:\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
+    return `Help diagnose this Kiwy Remote issue.\nPlatform: ${platform}\nVersion: ${version}\nContext: ${ctx}\nError: ${err}\nStatus: ${status}`;
   }
 
   showConnection = (title, failed = false, aiDiag = null) => {

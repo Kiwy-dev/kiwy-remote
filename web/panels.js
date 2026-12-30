@@ -583,8 +583,7 @@ export function installPanels({
     relayFixBtn.onclick = async () => {
       const path = formatNetworkPath(lastNetworkPath) || 'DERP';
       const detail = lastRttText ? ' (' + lastRttText + ')' : '';
-      const host = getHost().name || 'this host';
-      const prompt = t('panel.relayFixPrompt', { path, detail, host });
+      const prompt = t('panel.relayFixPrompt', { path, detail });
       try {
         await navigator.clipboard.writeText(prompt);
       } catch {

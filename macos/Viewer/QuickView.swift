@@ -21,6 +21,7 @@ struct QuickView:View {
     var body:some View {
         if !model.notice.isEmpty {Notice(message:model.notice)}
         if !history.error.isEmpty {Notice(message:history.error)}
+        if !history.aliasError.isEmpty {Notice(message:history.aliasError)}
         switch model.stage {
         case .idle,.listening:
             HStack {
@@ -215,7 +216,8 @@ private struct QuickReady:View {
             }
         }
         if !direct.notice.isEmpty {Notice(message:direct.notice)}
-        DirectReady(model:direct,files:files,permission:permission,showShare:$showShare,history:history,recordID:recordID)
+        DirectReady(model:direct,files:files,permission:permission,showShare:$showShare,history:history,recordID:recordID,
+                    setSaved:{item,value in model.setSaved(item,value)})
     }
 }
 
@@ -265,7 +267,7 @@ struct QuickContacts:View {
             alert.addButton(withTitle:"Cancelar");alert.addButton(withTitle:"Quitar")
             guard alert.runModal() == .alertSecondButtonReturn else{return}
         }
-        history.setSaved(entry.id,false)
+        model.setSaved(entry,false)
     }
     private func forget(_ entry:DirectContact?=nil){
         let alert=NSAlert()
@@ -273,7 +275,7 @@ struct QuickContacts:View {
         alert.informativeText=entry==nil ? "Se conservan los equipos guardados.":"Se eliminarán el historial, alias, identidad recordada y miniatura de esta Mac."
         alert.addButton(withTitle:"Cancelar");alert.addButton(withTitle:"Eliminar")
         guard alert.runModal() == .alertSecondButtonReturn else{return}
-        if let entry {history.forget(entry.id)} else {history.clearRecent()}
+        if let entry {model.forget(entry)} else {history.clearRecent()}
     }
     var body:some View {
         let rows=matches
@@ -292,6 +294,7 @@ struct QuickContacts:View {
             }.pickerStyle(.segmented).labelsHidden()
             if !model.notice.isEmpty {Notice(message:model.notice)}
             if !history.error.isEmpty {Notice(message:history.error)}
+            if !history.aliasError.isEmpty {Notice(message:history.aliasError)}
         } else {
             HStack {
                 SectionCaption("Recientes")

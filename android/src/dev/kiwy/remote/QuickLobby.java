@@ -26,13 +26,14 @@ final class QuickLobby implements QuickSocket.Listener {
     private final QuickPause paused=new QuickPause();
     private final Runnable pauseExpired=()->abort("Se interrumpió la conexión. Mantén Kiwy en pantalla y vuelve a intentarlo.");
     private final Runnable unlockExpired=()->dismissPending(true);
-    private final Runnable checkFocus=this::focused;
+    private final Runnable checkFocus=this::recheckFocus;
     // Only one activity can own or borrow the registered number at a time.
     private static boolean occupied;
     static boolean inUse(){return occupied;}
     private boolean ownsNumber,crossedDial;
     private QuickLockWait pending;
     private boolean optedIn,shown,retained,fromLock;
+    private int focusRetries;
     private State state=State.OFF;
     private String origin,name,number,rid,target;
     private QuickProfile peer;
@@ -130,7 +131,7 @@ final class QuickLobby implements QuickSocket.Listener {
         int trusted=0;
         for(QuickProfile p:store.list())if(store.enabled(p)){
             trusted++;
-            if(store.waitOnLock(p) && store.decision(p,number,localTag,true,true)==QuickTrust.Decision.ACCEPT)
+            if(!optedIn && store.waitOnLock(p) && store.decision(p,number,localTag,true,true)==QuickTrust.Decision.ACCEPT)
                 optedIn=true;
         }
         if(trusted>0)app.paragraph("Aceptación automática activa para "+trusted+(trusted==1?" equipo.":" equipos."));
@@ -181,31 +182,66 @@ final class QuickLobby implements QuickSocket.Listener {
     }
     // Only retain a socket that was already listening on the visible receive page.
     boolean keepOnLock(){
+        main.removeCallbacks(checkFocus);focusRetries=0;
         if(!shown || !optedIn || app.isFinishing() || !locked() ||
-           (state!=State.IDLE && state!=State.WAIT_UNLOCK))return false;
+           (state!=State.IDLE && state!=State.WAIT_UNLOCK)){retained=false;return false;}
         retained=true;
         main.removeCallbacks(pauseExpired);
         // A ring may have arrived between onPause and the keyguard becoming visible.
-        if(!paused.resume(SystemClock.elapsedRealtime()))return false;
-        return state==State.IDLE || state==State.WAIT_UNLOCK;
+        if(!paused.resume(SystemClock.elapsedRealtime())){retained=false;return false;}
+        boolean keep=state==State.IDLE || state==State.WAIT_UNLOCK;
+        if(!keep)retained=false;
+        return keep;
+    }
+    private boolean lockAutoAllowed(){
+        return automaticHost && store.waitOnLock(peer) && origin.equals(store.prefs.getString("approvedOrigin",null));
     }
     private boolean authorizedOnLock(){
-        return automaticHost && store.waitOnLock(peer) && origin.equals(store.prefs.getString("approvedOrigin",null)) &&
+        return lockAutoAllowed() &&
             store.decision(peer,number,localTag,true,true)==QuickTrust.Decision.ACCEPT;
     }
+    private void syncRetention(){
+        if(state!=State.IDLE || !retained)return;
+        boolean isLocked=locked();
+        boolean vis=app.active && app.hasWindowFocus() && !app.isFinishing() && !isLocked;
+        if(vis)shown=true;
+        if(!QuickSessionPolicy.keepIdleRetention(retained,vis,isLocked,app.isFinishing())){
+            retained=false;focusRetries=0;main.removeCallbacks(checkFocus);
+        }
+    }
     void focused(){
+        focusRetries=0;
+        recheckFocus();
+    }
+    private void recheckFocus(){
         main.removeCallbacks(checkFocus);
-        if(state==State.IDLE && visible()){shown=true;retained=false;return;}
+        if(state==State.IDLE){
+            boolean active=app.active,hasFocus=app.hasWindowFocus(),finishing=app.isFinishing(),isLocked=locked();
+            boolean vis=active && hasFocus && !finishing && !isLocked;
+            if(vis)shown=true;
+            retained=QuickSessionPolicy.keepIdleRetention(retained,vis,isLocked,finishing);
+            if(!retained){focusRetries=0;return;}
+            if(QuickSessionPolicy.retryIdleFocus(retained,active,hasFocus,finishing,isLocked,focusRetries)){
+                focusRetries++;
+                main.postDelayed(checkFocus,250);
+            }
+            return;
+        }
         if(state!=State.WAIT_UNLOCK)return;
         try{
-            boolean allowed=socket!=null && socket.isOpen() && !socket.ended && authorizedOnLock();
-            QuickLockWait.Result result=pending.check(SystemClock.elapsedRealtime(),rid,store.proofFor(peer),allowed,visible());
+            boolean allowed=socket!=null && socket.isOpen() && !socket.ended && !temporary &&
+                store!=null && peer!=null && number!=null && localTag!=null &&
+                QuickSessionPolicy.mayAuto(automaticHost,temporary,authorizedOnLock());
+            boolean active=app.active,hasFocus=app.hasWindowFocus(),finishing=app.isFinishing();
+            boolean vis=active && hasFocus && !finishing && !locked();
+            QuickLockWait.Result result=pending.check(SystemClock.elapsedRealtime(),rid,store.proofFor(peer),allowed,vis);
             if(result==QuickLockWait.Result.REJECT){dismissPending(true);return;}
-            if(result==QuickLockWait.Result.WAIT){
-                // Some devices deliver focus just before the keyguard disappears.
-                if(app.active && app.hasWindowFocus())main.postDelayed(checkFocus,250);
+            if(QuickSessionPolicy.retryUnlockFocus(result==QuickLockWait.Result.WAIT,active,hasFocus,finishing)){
+                // Some devices deliver focus just before the keyguard disappears; QuickLockWait bounds the wait.
+                main.postDelayed(checkFocus,250);
                 return;
             }
+            if(result==QuickLockWait.Result.WAIT)return;
             clearPending();retained=false;fromLock=true;
             acceptTrusted();
         }catch(IllegalStateException changed){abort("Se canceló la llamada al cambiar la autorización.");}
@@ -224,7 +260,7 @@ final class QuickLobby implements QuickSocket.Listener {
     }
     private void clearPending(){
         if(pending==null)return;
-        pending=null;
+        pending=null;focusRetries=0;
         main.removeCallbacks(unlockExpired);main.removeCallbacks(checkFocus);
         try{app.getSystemService(NotificationManager.class).cancel(738);}catch(SecurityException ignored){}
     }
@@ -243,15 +279,23 @@ final class QuickLobby implements QuickSocket.Listener {
         app.paragraph("Puedes cancelar la conexión. Compartir pantalla o archivos sigue requiriendo permiso.");
         waitFor(60000);send(json("t","accept","rid",rid));
     }
+    private boolean trusted(){
+        if(temporary || store==null || peer==null || number==null || localTag==null)return false;
+        return fromLock?authorizedOnLock():
+            store.decision(peer,number,localTag,automaticHost,true)==QuickTrust.Decision.ACCEPT;
+    }
     private boolean stillAuthorized(){
-        if(!autoAccepted)return true;
-        try{
-            if(visible() && (fromLock?authorizedOnLock():
-               store.decision(peer,number,localTag,true,true)==QuickTrust.Decision.ACCEPT))return true;
-        }catch(IllegalStateException unreadable){
-            abort("No se pudo verificar la identidad guardada.");return false;
+        return !autoAccepted || checkAutoTrust();
+    }
+    private boolean checkAutoTrust(){
+        if(!visible()){abort("Se canceló la aceptación automática.");return false;}
+        boolean trusted;
+        try{trusted=trusted();}
+        catch(IllegalStateException unreadable){abort("No se pudo verificar la identidad guardada.");return false;}
+        if(!QuickSessionPolicy.mayAuto(automaticHost,temporary,trusted)){
+            abort("Se canceló la aceptación automática.");return false;
         }
-        abort("Se canceló la aceptación automática.");return false;
+        return true;
     }
     private void rejectIdentity(){
         store.invalidate(peer);
@@ -312,6 +356,7 @@ final class QuickLobby implements QuickSocket.Listener {
         if(crossedDial && "error".equals(t) && "busy".equals(event.optString("reason"))){
             crossedDial=false;return;
         }
+        syncRetention();
         // While locked, handle just the lobby protocol. No SDP, link or data is opened.
         if(state==State.WAIT_UNLOCK || (state==State.IDLE && (retained || locked()))){
             receive(source,event,false);return;
@@ -324,6 +369,7 @@ final class QuickLobby implements QuickSocket.Listener {
     }
     private void receive(QuickSocket source,JSONObject event,boolean live){
         if(source!=socket || !listening() || app.isFinishing())return;
+        syncRetention();
         String t=event.optString("t"),request=event.optString("rid");
         try{
             if("error".equals(t)){
@@ -356,17 +402,20 @@ final class QuickLobby implements QuickSocket.Listener {
                 if(peer.id.equals(number) || !automaticHost && !peer.id.equals(target))throw new IllegalArgumentException();
                 rid=request;
                 QuickTrust.Decision choice=QuickTrust.Decision.ASK;
+                boolean trusted=false;
                 if(temporary){
                     if(!automaticHost || locked()){abort("Se canceló la solicitud temporal.");return;}
                     if(SystemClock.elapsedRealtime()>=temporaryUntil){expireTemporary.run();return;}
                 }else{
                     try{store.check(peer);}catch(IllegalStateException changed){rejectIdentity();return;}
                     choice=store.decision(peer,number,localTag,automaticHost,state==State.IDLE);
+                    trusted=choice==QuickTrust.Decision.ACCEPT;
                 }
                 if(choice==QuickTrust.Decision.REJECT){rejectIdentity();return;}
+                boolean mayAuto=QuickSessionPolicy.mayAuto(automaticHost,temporary,trusted);
                 if(!temporary && automaticHost && (retained || locked())){
                     state=State.WAIT_UNLOCK;
-                    if(!shown || !optedIn || choice!=QuickTrust.Decision.ACCEPT || !authorizedOnLock()){
+                    if(!shown || !optedIn || !mayAuto || !lockAutoAllowed()){
                         dismissPending(true);return;
                     }
                     pending=new QuickLockWait(SystemClock.elapsedRealtime(),rid,store.proofFor(peer));
@@ -374,7 +423,7 @@ final class QuickLobby implements QuickSocket.Listener {
                     notifyPending();focused();return;
                 }
                 // Ordinary pauses still require explicit confirmation.
-                if(live && choice==QuickTrust.Decision.ACCEPT && visible()){
+                if(live && mayAuto && visible()){
                     acceptTrusted();return;
                 }
                 state=automaticHost?State.RING:State.CALLING;
@@ -428,7 +477,13 @@ final class QuickLobby implements QuickSocket.Listener {
     void open(){
         if(!app.active){defer(this::open);return;}
         if(!stillAuthorized())return;
-        if(state!=State.NEGOTIATING || !offered || (automaticHost && !applied)){abort("Solicitud no autorizada.");return;}
+        // Only true after stillAuthorized() validated auto-trust in this transition.
+        boolean trusted=autoAccepted;
+        boolean exchanged=offered && (!automaticHost || applied);
+        boolean mayOpen=QuickSessionPolicy.mayOpen(automaticHost,temporary,trusted,autoAccepted,state==State.NEGOTIATING,exchanged);
+        if(!mayOpen || rid==null || peer==null || app.link==null || app.link.host!=automaticHost){
+            abort("Solicitud no autorizada.");return;
+        }
         state=State.OPEN;main.removeCallbacks(timedOut);
         QuickSocket old=socket;socket=null;
         if(old!=null){
@@ -439,10 +494,22 @@ final class QuickLobby implements QuickSocket.Listener {
     }
     boolean verified(){
         if(!stillAuthorized())return false;
-        if(temporary)return true;
-        peer.time=System.currentTimeMillis();
-        if(autoAccepted)store.remember(peer);
-        else store.verified(peer,number,localTag);
+        // Only true after stillAuthorized() validated auto-trust in this transition.
+        boolean trusted=autoAccepted;
+        boolean linkVerified=app.link!=null && app.link.ready() && app.link.host==automaticHost;
+        boolean openState=state==State.OPEN && peer!=null && rid!=null &&
+            (temporary || (store!=null && number!=null && localTag!=null));
+        boolean exchanged=offered && (!automaticHost || applied);
+        QuickSessionPolicy policy=QuickSessionPolicy.evaluate(
+            automaticHost,temporary,trusted,autoAccepted,state==State.NEGOTIATING,exchanged,linkVerified);
+        if(!openState || !policy.mayFinish){
+            abort("No se pudo verificar la conexión.");return false;
+        }
+        if(policy.mayRemember){
+            peer.time=System.currentTimeMillis();
+            if(autoAccepted)store.remember(peer);
+            else store.verified(peer,number,localTag);
+        }
         return true;
     }
     void save(){if(!temporary && state==State.OPEN && peer!=null)edit(peer);}
@@ -464,7 +531,7 @@ final class QuickLobby implements QuickSocket.Listener {
     // Make a verified outgoing destination easy to redial. This never
     // authorizes incoming calls from the Mac to the phone.
     void rememberDestination(){
-        if(macDestination()==null || peer.saved)return;
+        if(temporary || store==null || !visible() || macDestination()==null || peer.saved)return;
         peer.saved=true;
         store.remember(peer);
     }
@@ -480,6 +547,7 @@ final class QuickLobby implements QuickSocket.Listener {
         crossedDial=false;
         clearPending();
         optedIn=shown=retained=fromLock=false;
+        focusRetries=0;
         paused.clear();
         main.removeCallbacksAndMessages(null);
         if(socket!=null){

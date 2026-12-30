@@ -4,8 +4,8 @@ import java.net.URI;
 
 /** One screen and at most one optional data transport. No audio or microphone. */
 final class PairingPolicy {
-    static boolean autoView(boolean outgoingMacCall,boolean host,String platform,Object control,Object autoView){
-        return outgoingMacCall && !host && "macos".equals(platform)
+    static boolean autoView(boolean outgoingMacCall,boolean visible,boolean host,String platform,Object control,Object autoView){
+        return outgoingMacCall && visible && !host && "macos".equals(platform)
             && Boolean.TRUE.equals(control) && Boolean.TRUE.equals(autoView);
     }
 

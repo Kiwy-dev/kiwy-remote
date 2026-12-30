@@ -104,12 +104,15 @@ private struct QuickMessage:Decodable {
             background=true
             if stage == .idle {enable()}
         } else {
-            cancelRetry()
-            preferences?.removeObject(forKey:Self.backgroundKey)
-            preferences?.set(true,forKey:Self.pausedKey)
-            background=false
+            pauseReception()
             if stage == .listening {stop()}
         }
+    }
+    private func pauseReception(){
+        cancelRetry()
+        preferences?.removeObject(forKey:Self.backgroundKey)
+        preferences?.set(true,forKey:Self.pausedKey)
+        background=false
     }
     // Derive the public number without starting a network connection. Trust is
     // scoped to the current identity, even before its first successful hello.
@@ -281,18 +284,56 @@ private struct QuickMessage:Decodable {
     }
     @discardableResult func setTrust(_ item:DirectContact,enabled:Bool)->Bool {
         guard !enabled || canEnableTrust(item) else{return false}
-        let ok=history.setTrust(item.id,enabled:enabled,binding:item.binding)
-        if !enabled,recordID==item.id,item.controlDisplay != nil,stage == .live {
-            if ok {endSession()}
-            else {stop("No se pudo retirar el acceso. El código quedó en pausa.");setBackground(false)}
+        guard enabled else{
+            return retire(item){history.setTrust(item.id,enabled:false,binding:item.binding)}
         }
+        let ok=history.setTrust(item.id,enabled:true,binding:item.binding)
         if !ok {notice="No se pudo guardar el cambio de confianza en esta Mac."}
         return ok
     }
-    private func permitsAutomatic(_ peer:QuickPeer)->Bool {
-        guard !temporary,callee,let localTag,QuickIdentity.number(localTag)==number else{return false}
+    @discardableResult func setSaved(_ item:DirectContact,_ value:Bool)->Bool {
+        if value {return history.setSaved(item.id,true)}
+        return retire(item){history.setSaved(item.id,false)}
+    }
+    @discardableResult func forget(_ item:DirectContact)->Bool {
+        retire(item){history.forget(item.id)}
+    }
+    // Every way of removing a device ends what its grant allowed right now.
+    // Sessions with other devices, manual ones and temporary codes continue.
+    private func retire(_ item:DirectContact,_ save:()->Bool)->Bool {
+        let current=history.entries.first(where:{$0.id==item.id}) ?? item
+        let related = !temporary && peer != nil && current.number==peer?.id && current.origin==activeOrigin
+        let granted=current.trusted
+        let ends=related && (callee ? granted || automatic : stage == .live && granted && current.controlDisplay != nil)
+        let saved=save()
+        if related {pendingControl=nil}
+        // The disk may still hold the old grant. Stay paused, even after a relaunch.
+        if !saved && granted {pauseReception()}
+        let problem=granted ? "El acceso se retiró, pero no se pudo guardar el cambio. La recepción quedó en pausa. Comprueba el disco antes de reactivarla." :
+            "No se pudo guardar el cambio en esta Mac."
+        if ends {finishRevoked(saved ? "":problem)}
+        else if !saved {
+            if granted,!temporary,stage == .listening || (stage == .connecting && requestedID==nil) {stop(problem)}
+            else {notice=problem}
+        }
+        return saved
+    }
+    private func finishRevoked(_ message:String){
+        if !open,let rid,socket != nil {
+            send(["t":"cancel","rid":rid])
+            if wantsListener {reset(message.isEmpty ? "Se retiró el acceso. Solicitud cancelada.":message)}
+            else {stop(message)}
+        } else {endSession(message)}
+    }
+    private func trusts(_ peer:QuickPeer)->Bool {
+        guard let localTag,QuickIdentity.number(localTag)==number else{return false}
         return history.isTrusted(origin:activeOrigin,localTag:localTag,peer:peer)
     }
+    private func rule(for peer:QuickPeer)->QuickSessionPolicy {
+        QuickSessionPolicy(incoming:callee,temporary:temporary,trusted:trusts(peer),automatic:automatic,
+                           negotiating:stage == .negotiating,exchanged:exchanged,verified:direct.verifies)
+    }
+    private func permitsAutomatic(_ peer:QuickPeer)->Bool {rule(for:peer).mayAuto}
     private let permissionNotice="Desbloquea esta Mac y comprueba los permisos de Grabación de pantalla y Accesibilidad. La pantalla sigue privada."
     func allowControl(for expected:QuickPeer){
         guard !temporary,callee,stage == .ring || stage == .live,let rid,peer==expected,let localTag,
@@ -336,7 +377,8 @@ private struct QuickMessage:Decodable {
         reset("Solicitud rechazada.")
     }
     func cancel(){
-        if let rid,!open {send(["t":"cancel","rid":rid]);reset("Solicitud cancelada.")}
+        if let rid,!open,socket != nil {send(["t":"cancel","rid":rid]);reset("Solicitud cancelada.")}
+        else if callee {endSession()}
         else {stop()}
     }
     private func receive(_ msg:QuickMessage) {
@@ -399,7 +441,7 @@ private struct QuickMessage:Decodable {
                   let code=msg.code else{return}
             progress="Abriendo el canal cifrado…";limit(50)
             exchanged=true;direct.input=code;direct.apply()
-            if direct.phase == .exchange {stop("La respuesta no pertenece a esta invitación.")}
+            if direct.phase == .exchange {endSession("La respuesta no pertenece a esta invitación.")}
         case "end":
             guard !open,let rid,msg.rid==rid else{return}
             // The other peer can finish signaling before DTLS opens locally.
@@ -430,15 +472,18 @@ private struct QuickMessage:Decodable {
             else {exchanged=true;progress="Abriendo el canal cifrado…";limit(50)}
             send(["t":callee ? "offer":"answer","rid":rid,"code":direct.code])
         case "open":
-            guard stage == .negotiating,sent,!open else{return}
+            guard stage == .negotiating,sent,!open,direct.creating==callee else{return}
+            guard rule(for:peer).mayOpen else{finishRevoked("La conexión ya no está autorizada.");return}
             open=true;progress="Verificando la conexión…";limit(15)
             send(["t":"done","rid":rid],complete:true)
             direct.confirm()
         case "verified":
             guard open,stage == .negotiating else{return}
+            // Check the grant again before entering the session or touching history.
+            let outcome=rule(for:peer)
+            guard outcome.mayFinish else{finishRevoked("Se retiró la confianza. Conexión finalizada.");return}
             timeout?.cancel();stage = .live
-            if automatic && !permitsAutomatic(peer) {stop("Se retiró la confianza. Conexión finalizada.");return}
-            if !temporary {
+            if outcome.mayRemember {
                 recordID=history.record(origin:activeOrigin,peer:peer,localTag:localTag)
                 if !callee,let recordID { direct.restoreVideo(from:history,id:recordID) }
                 startAuthorizedControl()
@@ -455,10 +500,9 @@ private struct QuickMessage:Decodable {
             guard !Task.isCancelled,let self,self.stage != .live else{return}
             if self.stage == .connecting {
                 self.transportLost("El servidor tardó demasiado en activar el código.")
-            } else if self.stage == .negotiating && self.exchanged {
-                self.stop(DirectCode.Issue.noRoute.localizedDescription)
             } else {
-                self.stop("No se recibió respuesta a tiempo. Comprueba que Kiwy esté abierto en ambos equipos y vuelve a intentarlo.")
+                self.endSession(self.stage == .negotiating && self.exchanged ? DirectCode.Issue.noRoute.localizedDescription :
+                    "No se recibió respuesta a tiempo. Comprueba que Kiwy esté abierto en ambos equipos y vuelve a intentarlo.")
             }
         }
     }
@@ -471,15 +515,17 @@ private struct QuickMessage:Decodable {
         retryTask?.cancel();retryTask=nil
         retrying=false;failures=0;codeOccupied=false
     }
-    private func transportLost(_ message:String,duplicate:Bool=false){
+    // A request that reached the fixed ID and failed before going live.
+    private var failedIncoming:Bool {callee && !temporary && stage != .live}
+    private func transportLost(_ message:String,duplicate:Bool=false,explain:Bool=false){
         let count=failures,host=activeOrigin,tag=previewTag
-        let eligible=wantsListener && (stage == .connecting || stage == .listening)
+        let eligible=wantsListener && (stage == .connecting || stage == .listening || failedIncoming)
         stop(message)
         codeOccupied=duplicate
         guard eligible,let tag,let delay=Self.retryDelay(count,duplicate:duplicate) else{return}
         failures=count+1;retrying=true
         notice=duplicate ? "Comprobando si quedó una conexión anterior. Kiwy reintentará en \(delay) s." :
-            "Se perdió la conexión. Kiwy reintentará en \(delay) s."
+            (explain ? message+" Kiwy volverá a recibir solicitudes en \(delay) s." : "Se perdió la conexión. Kiwy reintentará en \(delay) s.")
         retryTask=Task { [weak self] in
             try? await Task.sleep(nanoseconds:delay*1_000_000_000)
             guard !Task.isCancelled,let self,self.retrying,self.stage == .idle,
@@ -538,9 +584,14 @@ private struct QuickMessage:Decodable {
     }
     // Restore only the listener. A new call must revalidate any saved grant.
     func endSession(_ message:String=""){
-        let resume=stage == .live && (background || (foregroundVisible && foregroundEnabled))
+        if failedIncoming,!message.isEmpty {transportLost(message,explain:true);return}
+        let resume=wantsListener && (stage == .live || failedIncoming)
         stop(message)
-        if resume {enable()}
+        guard resume else{return}
+        // While locked, retrying stays set and checkListener resumes later.
+        retrying=true
+        restoreListener()
+        if !message.isEmpty {notice=notice.isEmpty ? message:message+" "+notice}
     }
     func stop(_ message:String=""){
         if temporary {dial=""}

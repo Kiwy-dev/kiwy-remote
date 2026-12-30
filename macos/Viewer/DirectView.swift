@@ -266,6 +266,8 @@ struct DirectReady:View {
     @Binding var showShare:Bool
     @ObservedObject var history:DirectHistory
     let recordID:UUID?
+    // By code, removing a saved device must also end its automatic access.
+    var setSaved:((DirectContact,Bool)->Void)?=nil
     private func savePreview(_ id:UUID){
         guard model.verifies,model.screen == .watching else{return}
         let alert=NSAlert()
@@ -303,7 +305,9 @@ struct DirectReady:View {
         VStack(alignment:.leading,spacing:15) {
             if let item=history.entries.first(where:{$0.id==recordID}),item.controlDisplay==nil {
                 HStack {
-                    Button {history.setSaved(item.id,!item.saved)} label:{
+                    Button {
+                        if let setSaved {setSaved(item,!item.saved)} else {history.setSaved(item.id,!item.saved)}
+                    } label:{
                         Label(item.saved ? "Guardado":(item.number==nil ? "Guardar en historial":"Guardar equipo"),systemImage:item.saved ? "star.fill":"star")
                     }
                     if item.saved,model.screen == .watching {Button("Guardar miniatura…"){savePreview(item.id)}}

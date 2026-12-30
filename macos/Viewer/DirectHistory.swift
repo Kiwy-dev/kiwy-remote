@@ -64,25 +64,94 @@ struct DirectContact:Identifiable,Codable {
     }
 }
 
+/// What a rejected write was taking away. Operations only accumulate, so a
+/// milder one can never replace a stricter one.
+private struct Revocation:OptionSet {
+    let rawValue:Int
+    static let trust=Revocation(rawValue:1)
+    static let unsave=Revocation(rawValue:2)
+    static let identity=Revocation(rawValue:4)
+    static let forget=Revocation(rawValue:8)
+
+    static func between(_ old:DirectContact,_ new:DirectContact?)->Revocation {
+        guard let new else{return .forget}
+        var lost:Revocation=[]
+        if (old.automatic==true && new.automatic != true) || (old.controlDisplay != nil && new.controlDisplay==nil) {lost.insert(.trust)}
+        if old.saved && !new.saved {lost.insert(.unsave)}
+        if old.binding != nil && new.binding==nil {lost.insert(.identity)}
+        return lost
+    }
+    func apply(to contact:DirectContact)->DirectContact? {
+        if contains(.forget) {return nil}
+        var row=contact
+        // Every operation, including one from a newer version, ends the grant.
+        if !isEmpty {row.automatic=nil;row.controlDisplay=nil}
+        if contains(.unsave) {row.saved=false;row.preview=nil;row.pinned=nil}
+        if contains(.identity) {row.binding=nil}
+        return row
+    }
+}
+
 @MainActor final class DirectHistory:ObservableObject {
-    static let shared=DirectHistory()
+    static let shared=DirectHistory(revocationDefaults:.standard)
+    static let revocationsKey="KiwyPendingRevocations"
     @Published private(set) var entries:[DirectContact]=[]
+    // Storage problems only. An invalid alias must not look like a disk failure.
     @Published private(set) var error=""
+    @Published private(set) var aliasError=""
     private let url:URL?
+    // Never replace a file that couldn't be read. It may hold pinned identities.
+    private var unreadable=false
+    // A revocation applies in memory at once, even while the disk is behind.
+    // Preferences keep only row ids and operations until the history is saved.
+    private let revocationDefaults:UserDefaults?
+    private var pending:[UUID:Revocation]=[:]
     init(url:URL?=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first?
-        .appendingPathComponent("Kiwy Remote",isDirectory:true).appendingPathComponent("DirectHistory.json")) {
-        self.url=url
-        guard let url,FileManager.default.fileExists(atPath:url.path) else{return}
+        .appendingPathComponent("Kiwy Remote",isDirectory:true).appendingPathComponent("DirectHistory.json"),
+         revocationDefaults:UserDefaults?=nil) {
+        self.url=url;self.revocationDefaults=revocationDefaults
+        for (key,value) in revocationDefaults?.dictionary(forKey:Self.revocationsKey) ?? [:] {
+            if let id=UUID(uuidString:key),let raw=value as? Int {pending[id]=Revocation(rawValue:raw)}
+        }
+        guard let url else{return}
         do {
+            var info=stat()
+            if lstat(url.path,&info) != 0 {
+                // Only a missing file is a new history. Anything else is inaccessible.
+                guard errno==ENOENT else{throw CocoaError(.fileReadUnknown)}
+                return
+            }
             let data=try Data(contentsOf:url,options:.mappedIfSafe)
             guard data.count<=32*1024*1024 else{throw CocoaError(.fileReadTooLarge)}
-            entries=try JSONDecoder().decode([DirectContact].self,from:data)
-        } catch {self.error="No se pudo abrir el historial de esta Mac."}
+            let rows=try JSONDecoder().decode([DirectContact].self,from:data)
+            if pending.isEmpty {entries=rows}
+            else {
+                // Never publish the old grants, even if this retry fails too.
+                entries=rows.compactMap{(pending[$0.id] ?? []).apply(to:$0)}
+                update(entries,revoking:true)
+            }
+        } catch {unreadable=true;self.error="No se pudo abrir el historial de esta Mac. No se modificará y el acceso automático está desactivado."}
     }
     func contact(_ origin:String,_ number:String)->DirectContact? {
         entries.first{$0.origin==origin && $0.number==number}
     }
-    private func update(_ rows:[DirectContact]) {
+    private func remember(_ rows:[DirectContact]) {
+        let kept=Dictionary(rows.map{($0.id,$0)},uniquingKeysWith:{first,_ in first})
+        for old in entries {
+            let lost=Revocation.between(old,kept[old.id])
+            if !lost.isEmpty {pending[old.id,default:[]].formUnion(lost)}
+        }
+        guard !pending.isEmpty,let revocationDefaults else{return}
+        var stored:[String:Int]=[:]
+        for (id,lost) in pending {stored[id.uuidString]=lost.rawValue}
+        revocationDefaults.set(stored,forKey:Self.revocationsKey)
+        // The app may close right after this.
+        revocationDefaults.synchronize()
+    }
+    /// A failed write discards the change unless it removes access. That removal
+    /// survives a relaunch and goes into the next successful write.
+    @discardableResult private func update(_ rows:[DirectContact],revoking:Bool=false)->Bool {
+        guard !unreadable else{return false}
         if let url {
             do {
                 let parent=url.deletingLastPathComponent()
@@ -95,9 +164,18 @@ struct DirectContact:Identifiable,Codable {
                 try handle.write(contentsOf:data)
                 try handle.close()
                 guard rename(temp.path,url.path)==0 else{throw CocoaError(.fileWriteUnknown)}
-            } catch {self.error="No se pudo guardar el historial local.";return}
+            } catch {
+                self.error="No se pudo guardar el historial local."
+                if revoking {remember(rows);entries=rows}
+                return false
+            }
         }
         error="";entries=rows
+        if !pending.isEmpty {
+            pending=[:]
+            revocationDefaults?.removeObject(forKey:Self.revocationsKey)
+        }
+        return true
     }
     @discardableResult func record(origin:String?=nil,peer:QuickPeer?=nil,localTag:String?=nil)->UUID {
         let number=peer?.id
@@ -115,13 +193,14 @@ struct DirectContact:Identifiable,Codable {
             recent+=1
             return recent<=50
         }
-        update(rows)
+        update(rows,revoking:old?.automatic==true && item.automatic != true)
         return item.id
     }
-    private func change(_ id:UUID,_ edit:(inout DirectContact)->Void){
+    @discardableResult private func change(_ id:UUID,revoking:Bool=false,_ edit:(inout DirectContact)->Void)->Bool {
         var rows=entries
-        guard let index=rows.firstIndex(where:{$0.id==id}) else{return}
-        edit(&rows[index]);update(rows)
+        guard let index=rows.firstIndex(where:{$0.id==id}) else{return false}
+        edit(&rows[index])
+        return update(rows,revoking:revoking)
     }
     func setVideoProfile(_ id:UUID, _ value:PairVideo) {
         change(id) { if $0.binding != nil { $0.videoProfile = value == .automatic ? nil:value.wire } }
@@ -129,11 +208,11 @@ struct DirectContact:Identifiable,Codable {
     func pin(_ id:UUID,_ value:Bool){
         change(id){if $0.saved {$0.pinned=value ? true:nil}}
     }
-    func setSaved(_ id:UUID,_ value:Bool){
-        change(id){$0.saved=value;if !value {$0.preview=nil;$0.automatic=nil;$0.controlDisplay=nil;$0.pinned=nil}}
+    @discardableResult func setSaved(_ id:UUID,_ value:Bool)->Bool {
+        change(id,revoking:!value){$0.saved=value;if !value {$0.preview=nil;$0.automatic=nil;$0.controlDisplay=nil;$0.pinned=nil}}
     }
     func isTrusted(origin:String,localTag:String,peer:QuickPeer)->Bool {
-        guard error.isEmpty,let current=QuickBinding(origin:origin,localTag:localTag,peer:peer),
+        guard !unreadable,let current=QuickBinding(origin:origin,localTag:localTag,peer:peer),
               let entry=contact(current.origin,current.remoteNumber) else{return false}
         return entry.trusted && entry.binding==current
     }
@@ -142,16 +221,16 @@ struct DirectContact:Identifiable,Codable {
         if enabled {
             guard item.canTrust,let binding,item.binding==binding else{return false}
         }
-        change(id){$0.automatic=enabled ? true:nil;$0.controlDisplay=nil}
-        return error.isEmpty && entries.first(where:{$0.id==id})?.trusted==enabled
+        let stored=change(id,revoking:!enabled){$0.automatic=enabled ? true:nil;$0.controlDisplay=nil}
+        return stored && entries.first(where:{$0.id==id})?.trusted==enabled
     }
     func authorizeControl(_ id:UUID,binding:QuickBinding,display:String)->Bool {
-        guard error.isEmpty,!display.isEmpty,var item=entries.first(where:{$0.id==id}),
+        guard !unreadable,!display.isEmpty,var item=entries.first(where:{$0.id==id}),
               item.binding==binding else{return false}
         item.saved=true
         guard item.canTrust else{return false}
-        change(id){$0.saved=true;$0.automatic=true;$0.controlDisplay=display}
-        return error.isEmpty && entries.first(where:{$0.id==id})?.controlDisplay==display
+        let stored=change(id){$0.saved=true;$0.automatic=true;$0.controlDisplay=display}
+        return stored && entries.first(where:{$0.id==id})?.controlDisplay==display
     }
     func invalidateLocalIdentity(origin:String,keeping tag:String?=nil) {
         var rows=entries,changed=false
@@ -159,19 +238,21 @@ struct DirectContact:Identifiable,Codable {
             guard let known=rows[index].binding,known.localTag != tag else{continue}
             rows[index].binding=nil;rows[index].automatic=nil;rows[index].controlDisplay=nil;changed=true
         }
-        if changed {update(rows)}
+        // Activation also retries a revocation the disk rejected earlier.
+        if changed || !pending.isEmpty {update(rows,revoking:true)}
     }
-    func renameAlias(_ id:UUID,_ value:String) {
+    @discardableResult func renameAlias(_ id:UUID,_ value:String)->Bool {
         let clean=value.trimmingCharacters(in:.whitespacesAndNewlines)
         guard clean.count<=48,clean.range(of:#"[\p{Cc}\p{Cf}]"#,options:.regularExpression)==nil else{
-            self.error="Usa un alias de hasta 48 caracteres en una línea.";return
+            aliasError="Usa un alias de hasta 48 caracteres en una línea.";return false
         }
-        change(id){$0.alias=clean}
+        aliasError=""
+        return change(id){$0.alias=clean}
     }
     func preview(_ id:UUID,_ data:Data?){
         guard (data?.count ?? 0)<=96*1024 else{return}
         change(id){if $0.saved {$0.preview=data}}
     }
-    func forget(_ id:UUID){update(entries.filter{$0.id != id})}
+    @discardableResult func forget(_ id:UUID)->Bool {update(entries.filter{$0.id != id},revoking:true)}
     func clearRecent(){update(entries.filter(\.saved))}
 }

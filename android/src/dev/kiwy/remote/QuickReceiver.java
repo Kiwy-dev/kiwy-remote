@@ -172,7 +172,7 @@ public final class QuickReceiver extends Service implements QuickSocket.Listener
             QuickTrust.Decision decision=store.decision(peer,number,source.expectedTag,true,true);
             if(decision==QuickTrust.Decision.REJECT){store.invalidate(peer);decline(rid);return;}
             boolean locked=QuickLobby.locked(this);
-            boolean automatic=decision==QuickTrust.Decision.ACCEPT && (!locked || store.waitOnLock(peer));
+            boolean automatic=QuickSessionPolicy.mayAuto(true,false,decision==QuickTrust.Decision.ACCEPT) && (!locked || store.waitOnLock(peer));
             pending=new Request(event,peer,automatic,locked);
             main.postDelayed(expire,QuickLockWait.LIMIT_MS);
             alert(pending);
@@ -210,7 +210,8 @@ public final class QuickReceiver extends Service implements QuickSocket.Listener
         if(token!=null){
             if(dial!=null || request==null || !request.token.equals(token))return false;
             if(SystemClock.elapsedRealtime()-request.time>=QuickLockWait.LIMIT_MS){r.reject();return false;}
-            if(request.automatic && (r.store.decision(request.peer,r.number,r.socket.expectedTag,true,true)!=QuickTrust.Decision.ACCEPT ||
+            if(request.automatic && (!QuickSessionPolicy.mayAuto(true,false,
+                r.store.decision(request.peer,r.number,r.socket.expectedTag,true,true)==QuickTrust.Decision.ACCEPT) ||
                 request.locked && !r.store.waitOnLock(request.peer))){r.reject();return false;}
         }else if(request!=null || dial==null)return false;
         r.borrowed=true;

@@ -166,12 +166,229 @@ import WebRTC
         precondition(!DirectHistory(url:store).isTrusted(origin:host,localTag:local,peer:peer))
         print("PASS · aceptación opcional con ambas identidades, servidor, historial anterior, revocación y olvido")
     }
+    private struct FixedCredential:QuickCredential {
+        let value:String
+        func loadOrCreate(origin:String)throws->String {value}
+        func rotate(origin:String,expectedTag:String)throws->String {throw QuickDeviceCredential.Issue.unavailable}
+        func forget(origin:String)throws{}
+    }
+    // A read-only folder makes the real write fail. Nothing here uses the network.
+    @MainActor private static func revocationChecks(_ parent:URL)throws {
+        let fm=FileManager.default
+        let folder=parent.appendingPathComponent("revocation",isDirectory:true)
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        func writable(_ value:Bool)throws {
+            try fm.setAttributes([.posixPermissions:value ? 0o700:0o500],ofItemAtPath:folder.path)
+        }
+        defer{try? writable(true)}
+        let host=QuickIdentity.defaultOrigin,otherHost="https://second.example"
+        let secret=String(repeating:"1",count:64),local=QuickIdentity.tag(secret)
+        func device(_ seed:String)->QuickPeer {
+            let tag=QuickIdentity.tag(seed)
+            return QuickPeer(id:QuickIdentity.number(tag)!,name:seed,platform:"windows",tag:tag)
+        }
+        let peer=device("revoked device"),other=device("other device")
+        let binding=QuickBinding(origin:host,localTag:local,peer:peer)!
+        let otherBinding=QuickBinding(origin:otherHost,localTag:local,peer:other)!
+        func trustedBook(_ url:URL)->(DirectHistory,UUID) {
+            let book=DirectHistory(url:url)
+            let second=book.record(origin:otherHost,peer:other,localTag:local)
+            book.setSaved(second,true)
+            precondition(book.setTrust(second,enabled:true,binding:otherBinding))
+            let id=book.record(origin:host,peer:peer,localTag:local)
+            precondition(book.authorizeControl(id,binding:binding,display:"display-1"))
+            return (book,id)
+        }
+        let actions:[(name:String,run:@MainActor(DirectHistory,UUID)->Void)]=[
+            ("trust",{book,id in precondition(!book.setTrust(id,enabled:false,binding:nil))}),
+            ("saved",{book,id in precondition(!book.setSaved(id,false))}),
+            ("forget",{book,id in precondition(!book.forget(id))}),
+            ("identity",{book,_ in book.invalidateLocalIdentity(origin:host)})
+        ]
+        for action in actions {
+            let url=folder.appendingPathComponent(action.name+".json")
+            let (book,id)=trustedBook(url)
+            try writable(false)
+            action.run(book,id)
+            precondition(!book.error.isEmpty && !book.isTrusted(origin:host,localTag:local,peer:peer))
+            precondition(book.isTrusted(origin:otherHost,localTag:local,peer:other))
+            // A failed write never creates a grant.
+            precondition(!book.setTrust(id,enabled:true,binding:binding))
+            precondition(!book.authorizeControl(id,binding:binding,display:"display-1"))
+            precondition(!book.isTrusted(origin:host,localTag:local,peer:peer))
+            try writable(true)
+            // An unrelated successful write must not bring the old grant back.
+            book.record(origin:otherHost,peer:other,localTag:local)
+            precondition(book.error.isEmpty && !book.isTrusted(origin:host,localTag:local,peer:peer))
+            let reopened=DirectHistory(url:url)
+            precondition(!reopened.isTrusted(origin:host,localTag:local,peer:peer))
+            precondition(reopened.contact(host,peer.id)?.controlDisplay==nil)
+            precondition(reopened.isTrusted(origin:otherHost,localTag:local,peer:other))
+        }
+        let (named,namedID)=trustedBook(folder.appendingPathComponent("alias.json"))
+        precondition(!named.renameAlias(namedID,"two\nlines") && !named.aliasError.isEmpty && named.error.isEmpty)
+        precondition(named.isTrusted(origin:host,localTag:local,peer:peer))
+        precondition(named.renameAlias(namedID,"Estudio") && named.aliasError.isEmpty)
+
+        let damaged=folder.appendingPathComponent("damaged.json"),garbage=Data("not a history".utf8)
+        try garbage.write(to:damaged)
+        let closed=DirectHistory(url:damaged)
+        let row=closed.record(origin:host,peer:peer,localTag:local)
+        precondition(!closed.setSaved(row,true) && !closed.setTrust(row,enabled:true,binding:binding))
+        precondition(!closed.authorizeControl(row,binding:binding,display:"display-1"))
+        precondition(!closed.error.isEmpty && !closed.isTrusted(origin:host,localTag:local,peer:peer))
+        let kept=try Data(contentsOf:damaged)
+        precondition(kept==garbage)
+
+        let prefsName="test.kiwy.revocation."+UUID().uuidString
+        let defaults=UserDefaults(suiteName:prefsName)!
+        defer{defaults.removePersistentDomain(forName:prefsName)}
+        for forgetting in [false,true] {
+            let (book,id)=trustedBook(folder.appendingPathComponent("session-\(forgetting).json"))
+            let session=QuickSession(history:book,credential:FixedCredential(value:secret),preferences:defaults)
+            session.origin=host;session.prepareNumber()
+            precondition(session.foregroundEnabled && book.isTrusted(origin:host,localTag:local,peer:peer))
+            let item=book.entries.first(where:{$0.id==id})!
+            // Removing it normally keeps reception as the user left it.
+            if !forgetting {
+                precondition(session.setSaved(item,false) && session.foregroundEnabled)
+            } else {
+                try writable(false)
+                precondition(!session.forget(item) && !session.foregroundEnabled && !session.notice.isEmpty)
+                try writable(true)
+            }
+            precondition(session.stage == .idle && !book.isTrusted(origin:host,localTag:local,peer:peer))
+            precondition(book.isTrusted(origin:otherHost,localTag:local,peer:other))
+        }
+        print("PASS · revocación efectiva aunque falle el disco, alias inválido e historial dañado sin sobrescribir")
+    }
+    // Closing the app right after a rejected write must not restore a grant.
+    // A plain file in place of the folder makes writes fail even for root.
+    @MainActor private static func restartChecks(_ parent:URL)throws {
+        let fm=FileManager.default
+        let folder=parent.appendingPathComponent("restart",isDirectory:true)
+        let away=parent.appendingPathComponent("restart-away",isDirectory:true)
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        func block()throws {
+            try fm.moveItem(atPath:folder.path,toPath:away.path)
+            precondition(fm.createFile(atPath:folder.path,contents:Data()))
+        }
+        func unblock()throws {
+            try fm.removeItem(atPath:folder.path)
+            try fm.moveItem(atPath:away.path,toPath:folder.path)
+        }
+        let prefsName="test.kiwy.restart."+UUID().uuidString
+        let defaults=UserDefaults(suiteName:prefsName)!
+        defer{defaults.removePersistentDomain(forName:prefsName)}
+        func waiting()->[String:Any]? {defaults.dictionary(forKey:DirectHistory.revocationsKey)}
+
+        let host=QuickIdentity.defaultOrigin,otherHost="https://second.example"
+        let local=QuickIdentity.tag(String(repeating:"1",count:64))
+        func device(_ seed:String)->QuickPeer {
+            let tag=QuickIdentity.tag(seed)
+            return QuickPeer(id:QuickIdentity.number(tag)!,name:seed,platform:"windows",tag:tag)
+        }
+        let peer=device("revoked device"),other=device("other device")
+        let binding=QuickBinding(origin:host,localTag:local,peer:peer)!
+        let otherBinding=QuickBinding(origin:otherHost,localTag:local,peer:other)!
+        func open(_ url:URL)->DirectHistory {DirectHistory(url:url,revocationDefaults:defaults)}
+        func trusted(_ book:DirectHistory)->Bool {book.isTrusted(origin:host,localTag:local,peer:peer)}
+        func otherKept(_ book:DirectHistory)->Bool {
+            book.isTrusted(origin:otherHost,localTag:local,peer:other) &&
+            book.contact(otherHost,other.id)?.controlDisplay=="display-2"
+        }
+        func trustedBook(_ url:URL)->(DirectHistory,UUID) {
+            let book=open(url)
+            let second=book.record(origin:otherHost,peer:other,localTag:local)
+            precondition(book.authorizeControl(second,binding:otherBinding,display:"display-2"))
+            let id=book.record(origin:host,peer:peer,localTag:local)
+            precondition(book.authorizeControl(id,binding:binding,display:"display-1"))
+            precondition(waiting()==nil)
+            return (book,id)
+        }
+        let actions:[(name:String,run:@MainActor(DirectHistory,UUID)->Void,expected:@MainActor(DirectContact?)->Bool)]=[
+            ("trust",{book,id in precondition(!book.setTrust(id,enabled:false,binding:nil))},
+             {row in row?.saved==true && row?.binding != nil}),
+            ("saved",{book,id in precondition(!book.setSaved(id,false))},
+             {row in row?.saved==false}),
+            ("forget",{book,id in precondition(!book.forget(id))},
+             {row in row==nil}),
+            ("identity",{book,_ in book.invalidateLocalIdentity(origin:host)},
+             {row in row?.saved==true && row?.binding==nil})
+        ]
+        for action in actions {
+            let url=folder.appendingPathComponent(action.name+".json")
+            let (book,id)=trustedBook(url)
+            try block()
+            action.run(book,id)
+            precondition(!book.error.isEmpty && !trusted(book) && otherKept(book))
+            // Only the row id and a number identifying the operation.
+            let stored=waiting()
+            precondition(stored?.count==1 && stored?[id.uuidString] is Int)
+            precondition(!book.authorizeControl(id,binding:binding,display:"display-1") && !trusted(book))
+            precondition(waiting()?.count==1)
+            try unblock()
+            // The disk still holds the old grant and nothing else was written.
+            precondition(trusted(DirectHistory(url:url)))
+            let reopened=open(url)
+            precondition(reopened.error.isEmpty && !trusted(reopened) && otherKept(reopened))
+            let row=reopened.contact(host,peer.id)
+            precondition(action.expected(row) && row?.automatic != true && row?.controlDisplay==nil)
+            // The retry reached the disk before the reminder was cleared.
+            let disk=DirectHistory(url:url)
+            precondition(waiting()==nil && !trusted(disk) && otherKept(disk))
+            precondition(action.expected(disk.contact(host,peer.id)))
+            // A new explicit grant is not undone by the old revocation.
+            let again=reopened.record(origin:host,peer:peer,localTag:local)
+            precondition(reopened.authorizeControl(again,binding:binding,display:"display-1"))
+            let granted=open(url)
+            precondition(trusted(granted) && otherKept(granted) && waiting()==nil)
+        }
+
+        // Operations accumulate, and an unreadable history never discards them.
+        let url=folder.appendingPathComponent("combined.json")
+        let (book,id)=trustedBook(url)
+        try block()
+        precondition(!book.setSaved(id,false))
+        book.invalidateLocalIdentity(origin:host)
+        precondition(!book.setTrust(id,enabled:false,binding:nil))
+        let inaccessible=open(url)
+        inaccessible.record(origin:host,peer:peer,localTag:local)
+        precondition(!inaccessible.error.isEmpty && inaccessible.entries.isEmpty && waiting()?.count==1)
+        try unblock()
+        // Regaining the folder must not let that instance replace the history.
+        inaccessible.record(origin:host,peer:peer,localTag:local)
+        let original=try Data(contentsOf:url),garbage=Data("not a history".utf8)
+        precondition(trusted(DirectHistory(url:url)) && waiting()?.count==1)
+        try garbage.write(to:url)
+        let damaged=open(url)
+        damaged.record(origin:host,peer:peer,localTag:local)
+        let untouched=try Data(contentsOf:url)
+        precondition(!damaged.error.isEmpty && untouched==garbage && waiting()?.count==1)
+        try original.write(to:url)
+        let recovered=open(url),row=recovered.contact(host,peer.id)
+        precondition(!trusted(recovered) && otherKept(recovered) && waiting()==nil)
+        precondition(row?.saved==false && row?.binding==nil && row?.controlDisplay==nil)
+
+        // Forgetting stays the strictest result after a milder pending change.
+        let last=folder.appendingPathComponent("strictest.json")
+        let (strict,strictID)=trustedBook(last)
+        try block()
+        precondition(!strict.setTrust(strictID,enabled:false,binding:nil) && !strict.forget(strictID))
+        precondition(!strict.setTrust(strictID,enabled:false,binding:nil))
+        try unblock()
+        let relaunched=open(last)
+        precondition(relaunched.contact(host,peer.id)==nil && otherKept(relaunched) && waiting()==nil)
+        print("PASS · una baja sin guardar sobrevive al reinicio, sin afectar a otros equipos ni a permisos nuevos")
+    }
     @MainActor static func main()async throws {
         let folder=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         defer{try? FileManager.default.removeItem(at:folder)}
         try deviceCredentialChecks(folder)
         try trustChecks(folder)
+        try revocationChecks(folder)
+        try restartChecks(folder)
         let bytes=Data((0..<932119).map{UInt8(truncatingIfNeeded:$0)})
         let source=folder.appendingPathComponent("original.bin")
         try bytes.write(to:source)

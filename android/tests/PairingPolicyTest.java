@@ -4,14 +4,15 @@ import java.util.Arrays;
 
 final class PairingPolicyTest {
     public static void main(String[] args){
-        assert PairingPolicy.autoView(true,false,"macos",true,true);
-        assert !PairingPolicy.autoView(false,false,"macos",true,true);
-        assert !PairingPolicy.autoView(true,true,"macos",true,true);
-        assert !PairingPolicy.autoView(true,false,"android",true,true);
-        assert !PairingPolicy.autoView(true,false,"windows",true,true);
-        assert !PairingPolicy.autoView(true,false,"macos",false,true);
-        assert !PairingPolicy.autoView(true,false,"macos",true,"true");
-        assert !PairingPolicy.autoView(true,false,"macos",true,null);
+        assert PairingPolicy.autoView(true,true,false,"macos",true,true);
+        assert !PairingPolicy.autoView(false,true,false,"macos",true,true);
+        assert !PairingPolicy.autoView(true,false,false,"macos",true,true);
+        assert !PairingPolicy.autoView(true,true,true,"macos",true,true);
+        assert !PairingPolicy.autoView(true,true,false,"android",true,true);
+        assert !PairingPolicy.autoView(true,true,false,"windows",true,true);
+        assert !PairingPolicy.autoView(true,true,false,"macos",false,true);
+        assert !PairingPolicy.autoView(true,true,false,"macos",true,"true");
+        assert !PairingPolicy.autoView(true,true,false,"macos",true,null);
         PairingPolicy.FileGate gate=new PairingPolicy.FileGate();
         assert !gate.reply("000001");
         assert !gate.request(false,true,false);

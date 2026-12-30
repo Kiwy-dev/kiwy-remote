@@ -242,6 +242,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         action("No coinciden · Cancelar",false,()->end("Verificación cancelada."));
     }
     @Override public void verified(){
+        if(!available())return;
         if(quick!=null){if(!quick.verified())return;}
         else getSharedPreferences("quick",0).edit().putLong("manual",System.currentTimeMillis()).apply();
         ready(quick==null?"Identidad confirmada por ambos equipos.":"Llamada aceptada. Conexión cifrada.");
@@ -477,7 +478,8 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             }
             videoPolicy.onHostLimit(link.videoPolicy().peerLimit(msg.opt("maxFPS")));
             mediaRequested=true;peerPlatform=msg.optString("platform");
-            if(PairingPolicy.autoView(active && quick!=null && quick.macDestination()!=null,link.host,
+            boolean visible=active && hasWindowFocus() && !isFinishing() && !isDestroyed() && !QuickLobby.locked(this);
+            if(PairingPolicy.autoView(quick!=null && quick.macDestination()!=null,visible,link.host,
                     peerPlatform,msg.opt("control"),msg.opt("autoView"))){
                 quick.rememberDestination();
                 view(msg.optString("sdp"),true);return;

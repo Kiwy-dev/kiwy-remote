@@ -1,8 +1,10 @@
 # Kiwy Remote · Plan de independencia y auditoría
 
-**Corte del 29 de diciembre de 2026** · Rama local `refactor/kiwy-independencia-macos` · Base `674b41c` · Revisión funcional `9af42db`
+**Corte del 29 de diciembre de 2026** · Rama local `refactor/kiwy-independencia-macos` · Base `674b41c` · Revisión funcional `d9347bb`
 
 ## Qué probar primero
+
+La [auditoría del motor y la latencia](auditoria-motor.md) separa los resultados del canal directo, la red privada y el emulador Android. En la rama local, comparar primero **Automático** con **720p a 60 fps** en Mac y Android. Si ya fijaste 24 o 30 fps para ese equipo, el límite se respeta. Los cambios siguen sin publicarse.
 
 Con ambas versiones nuevas, inicia un archivo y comparte la pantalla cuando ya avance la copia. Prueba también el orden inverso. Detén el video y verifica que el archivo termine, luego cancela otro archivo y comprueba que el visor siga abierto. En Android como anfitrión usa **Volver a archivos**. Consulta la [auditoría de pantalla y archivos](auditoria-concurrencia.md) para ver los resultados y la comparación con TailRemote.
 
@@ -20,7 +22,7 @@ En una conexión por ID o QR directo, el equipo que ve la pantalla elige los lí
 
 En Mac se consulta el monitor elegido y el que contiene el visor. Para una ventana compartida que puede moverse entre monitores se toma el límite más bajo de los conectados. El [intervalo de captura de ScreenCaptureKit](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/minimumframeinterval) establece un máximo. En Android se consulta [la frecuencia del panel](https://developer.android.com/reference/android/view/Display#getRefreshRate()) y desde Android 12 se consideran las [frecuencias alternativas sin interrupción](https://developer.android.com/reference/android/view/Display.Mode#getAlternativeRefreshRates()). Android decide qué frecuencia usa. Las versiones que permiten ajustar el video pero carecen de la extensión de alta frecuencia conservan un tope de 60 fps. En un equipo sin negociación de video, los controles permanecen ocultos.
 
-La resolución es un máximo. Kiwy conserva las proporciones, admite orientación vertical y evita agrandar la fuente. **Automático** en resolución mantiene los límites previos de cada anfitrión. En frecuencia usa hasta 24 fps desde Mac y 30 desde Android. WebRTC puede entregar menos cuadros según la carga y la red. La pantalla física conserva sus Hz y resolución. El nuevo control cubre el canal directo que usan los ID y el intercambio de QR, sin modificar RDP, el visor de red privada ni la asistencia independiente con servidor.
+La resolución es un máximo. Kiwy conserva las proporciones, admite orientación vertical y evita agrandar la fuente. **Automático** en resolución mantiene los límites previos de cada anfitrión. En frecuencia usa hasta 60 fps desde Mac y Android. Antes los máximos automáticos eran 24 y 30 fps, respectivamente. WebRTC puede entregar menos cuadros según la carga y la red. La pantalla física conserva sus Hz y resolución. El nuevo control cubre el canal directo que usan los ID y el intercambio de QR, sin modificar RDP, el visor de red privada ni la asistencia independiente con servidor.
 
 Un QR manual de un solo uso carece de identidad reutilizable y conserva la decisión durante la sesión. El ajuste no concede confianza, acceso ni control. El anfitrión conserva la elección de ventana o monitor.
 
@@ -30,10 +32,10 @@ Un QR manual de un solo uso carece de identidad reutilizable y conserva la decis
 | --- | --- | --- |
 | 0 · Inventario realizado | Comparar cada revisión con TailRemote 2.1.0 mediante `scripts/tailremote-inventory.py`. Distinguir bibliotecas de terceros, pruebas y lógica del producto. | Repetir la comparación con la misma base antes de retirar cada componente. |
 | 1 · Actualizaciones y ayuda realizadas en local | Aislar `KiwyReleaseFeed` del anfitrión, retirar el instalador heredado de Mac, ofrecer verificación local y separar la ayuda de Kiwy. | Compilar, comprobar compatibilidad HTTP, probar selección de versión y detectar descargas alteradas. Completar XCTest antes de publicar. |
-| 2 · Video implementado, pendiente de medir | Aplicar el perfil por dispositivo a `KiwyShareSource` y `ShareMedia`. Registrar en la prueba física los indicadores de `KiwyPairMedia` y `PairingViewer`. | Medir ambos sentidos con el F7 Ultra. Repetir con una versión anterior y durante una transferencia. |
+| 2 · Video medido en laboratorio | Aplicar el perfil por dispositivo a `KiwyShareSource` y `ShareMedia`. Registrar en la prueba física los indicadores de `KiwyPairMedia` y `PairingViewer`. | Medir ambos sentidos con el F7 Ultra. Repetir con una versión anterior y durante una transferencia. |
 | 3 · Video y permisos por ID separados en parte | Swift y Java comparten casos de video, aceptación, apertura, verificación e historial. Mac conserva bajas pendientes y Android revisa el desbloqueo. | Probar en la Mac y el F7 Ultra la reanudación por ID fijo, el ID temporal y la baja en vivo. Separar el rechazo de una nueva pantalla durante un envío de archivos sin interrumpir la transferencia. |
 | 3.1 · Pantalla y archivos en paralelo | Negociación independiente y cierre por pantalla en Mac y Android. Se conservaron las reglas del NIP, el control y la aceptación local. | Validado con dos extremos nativos y un emulador. Falta probar la versión del teléfono en el F7 Ultra y el cambio de red. |
-| 4 · Sustituir el motor heredado por etapas | Usar `MediaTransportBackend` y `MediaTransportSession` como frontera. Probar un adaptador propio sobre WebRTC junto a `TailRTCBackend` en una compilación de prueba. | Comparar imagen, audio, entrada, portapapeles, transferencia, reconexión y uso de recursos. Conservar la implementación anterior seleccionable hasta superar esas pruebas. |
+| 4 · Motor Kiwy en laboratorio | Adaptador propio de WebRTC y H.264 en Mac. Comparación con TailRTC en la misma máquina. Ajustes de latencia en Mac, Android y el código de asistencia de Windows. | Repetir con equipos físicos, pérdida y cambios de red. Probar audio, fotogramas clave, reconexión y consumo antes de sustituir TailRTC. |
 | 5 · Hacer opcional el directorio de red privada | Separar el descubrimiento de `TailscalePortal` y `TSAccess` de la identidad, autorización y transporte. Evaluar un directorio Kiwy para los dispositivos que opten por aparecer. | El ID y QR funcionan sin Tailscale. Descubrir un dispositivo nunca lo autoriza. El ID sigue necesitando coordinación para encontrarse por Internet. |
 | 6 · Completar la sustitución | Migrar captura, entrada y visor web por módulos. En Windows, revisar `Updater.cpp`, `UpdaterApply.cpp` y `VirtualDisplayPackage.cpp` antes de retirar componentes. | Compilar Windows cuando se autorice. Verificar interoperabilidad y procedencia archivo por archivo antes de retirar atribuciones o plantear una licencia distinta. |
 
@@ -67,8 +69,9 @@ La ruta por ID o QR usa WebRTC en `KiwyPairMedia`, `KiwyShareSource`, `PairingVi
 | Video ea01691 | 473 | 209 | 56 | 208 |
 | Sesiones y permisos 50e2970 | 477 | 209 | 56 | 212 |
 | Pantalla y archivos 9af42db | 479 | 209 | 56 | 214 |
+| Motor d9347bb | 482 | 208 | 57 | 217 |
 
-Las mayores coincidencias de interés son **22 de 22** archivos de `tailrtc/src`, **65 de 83** en `windows/host` y **35 de 61** en `macos/Sources`. También hay archivos de terceros compartidos. Se conservan la licencia AGPL y los avisos de terceros. La meta es controlar el producto y su operación manteniendo bibliotecas estándar de WebRTC, cifrado y códecs. Sigue pendiente la revisión de procedencia de cualquier componente que se quiera relicenciar.
+Las mayores coincidencias de interés son **22 de 22** archivos de `tailrtc/src`, **65 de 83** en `windows/host` y **35 de 63** en `macos/Sources`. También hay archivos de terceros compartidos. Se conservan la licencia AGPL y los avisos de terceros. La meta es controlar el producto y su operación manteniendo bibliotecas estándar de WebRTC, cifrado y códecs. Sigue pendiente la revisión de procedencia de cualquier componente que se quiera relicenciar.
 
 | Hallazgo | Acción y evidencia |
 | --- | --- |
@@ -93,11 +96,15 @@ En `50e2970`, Hydrogen y Opus 5.6 implementaron la política de sesiones por ID 
 
 En `9af42db`, la conexión directa permite detener la pantalla sin perder una transferencia autorizada. Para la ruta de red privada, las pruebas locales con el motor compartido dieron 59.9 fps en Kiwy y 60.0 fps en TailRemote. Los resultados por ID y QR se midieron por separado. La [auditoría de concurrencia](auditoria-concurrencia.md) detalla la metodología y las limitaciones.
 
-### Límites de la validación
+### Motor de video
+
+`ae16fff` reduce la espera en Mac y Android. `2f394d1` ajusta la asistencia web de Windows y `d9347bb` deja KiwyRTC aislado del producto. La prueba directa de dos extremos locales pasó de 21.9 a 9.6 ms por cuadro. Para red privada se conserva TailRTC en la app. Consultar [mediciones y limitaciones](auditoria-motor.md).
+
+### Límites de la validación anterior al motor
 
 - macOS compiló en Debug y Release con dependencias locales. El script del visor registró 47 comprobaciones aprobadas y la prueba del lector de versiones. Se usaron dos pares WebRTC locales con video sintético. La prueba de identidad en Secure Enclave pasó en la ejecución final con la Mac desbloqueada. En la primera etapa, en el ejecutable de prueba del anfitrión, la consulta HTTP de actualización devolvió 200 local y 403 remoto. Ambos intentos de instalación devolvieron 409. La ejecución completa de `swift test` quedó bloqueada por el entorno de Command Line Tools y varias entradas `@main` en las pruebas de respaldo sin XCTest.
 - Android se verificó compilando las fuentes Java con las dependencias de la app y ejecutando 18 programas de prueba. Falta una prueba física cruzada, incluido el cambio de orientación. La transmisión a 120 fps es un límite solicitado, sin garantía de rendimiento.
 - En la primera etapa pasaron las 99 pruebas web y la comprobación en navegador. La revisión con Hydrogen mediante AGY CLI y con Opus 5.6 mediante Claude CLI cubrió fragmentos de código. Opus 5.6 no figuraba en el catálogo de AGY disponible.
-- No se generó un instalador nuevo ni se modificó la copia instalada, el servidor o una publicación. Windows quedó sin cambios ni compilación. El flujo de Windows puede ejecutarse si se integra el cambio web en `main`, por lo que ese commit permanece separado.
+- No se generó un instalador nuevo ni se modificó la copia instalada, el servidor o una publicación. En esa fase Windows quedó sin cambios ni compilación. En la fase 4 cambió el JavaScript y se mantuvo Windows sin compilar. El flujo de Windows puede ejecutarse si se integra el cambio web en `main`, por lo que ese commit permanece separado.
 
 Para repetir el inventario desde la raíz, ejecutar `python3 scripts/tailremote-inventory.py /ruta/al/repositorio-con-tailremote --ref HEAD`. Para la comparación inicial usar `--ref 674b41c`. El script sólo lee instantáneas de Git y escribe CSV en la salida estándar.

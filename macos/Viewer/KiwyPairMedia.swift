@@ -2,6 +2,46 @@ import AppKit
 import Network
 import WebRTC
 
+/// Bounds for the transmitted image. Never change the physical display or select a source.
+struct PairVideo: Equatable, Sendable {
+    static let resolutions = [0, 480, 720, 1080]
+    static let rates = [0, 15, 24, 30, 60]
+    static let automatic = PairVideo(lines: 0, rate: 0)
+    let lines: Int
+    let rate: Int
+    private init(lines: Int, rate: Int) { self.lines = lines; self.rate = rate }
+    var wire: String { "\(lines)@\(rate)" }
+    init?(_ raw: String?) {
+        guard let raw, raw.utf8.count <= 7 else { return nil }
+        let parts = raw.split(separator:"@", omittingEmptySubsequences:false)
+        guard parts.count == 2, let lines = Int(parts[0]), let rate = Int(parts[1]),
+              Self.resolutions.contains(lines), Self.rates.contains(rate),
+              raw == "\(lines)@\(rate)" else { return nil }
+        self.init(lines:lines,rate:rate)
+    }
+    var macFPS: Int32 { Int32(rate == 0 ? 24 : rate) }
+    func fit(_ width:Int, _ height:Int) -> (width:Int,height:Int) {
+        let longSide = lines == 480 ? 854 : lines == 720 ? 1280 : 1920
+        let shortSide = lines == 0 ? 1080 : lines
+        let scale=min(1.0,Double(longSide)/Double(max(width,height)),Double(shortSide)/Double(min(width,height)))
+        return (max(2,Int(Double(width)*scale)/2*2), max(2,Int(Double(height)*scale)/2*2))
+    }
+
+    // Only numerical inbound counters. Never include candidate addresses or track IDs.
+    static func summary(fps: NSNumber?, rtt: NSNumber?, jitter: NSNumber?, dropped: NSNumber?) -> String? {
+        var lines = [String]()
+        func add(_ value: NSNumber?, _ label: String, _ unit: String, scale: Double = 1) {
+            guard let n = value?.doubleValue, (n * scale).isFinite, n >= 0 else { return }
+            lines.append(label + String(format: "%.0f", n * scale) + unit)
+        }
+        add(fps, "", " fps")
+        add(rtt, "Ida y vuelta ", " ms", scale: 1000)
+        add(jitter, "Variación ", " ms", scale: 1000)
+        add(dropped, "Descartados ", "")
+        return lines.isEmpty ? nil : lines.joined(separator: " · ")
+    }
+}
+
 struct KiwyICE: Codable {
     let url: String
     let username, credential: String?
@@ -309,6 +349,10 @@ final class KiwyPairMedia {
         attach(channel)
         if authorized {controlChanged?(true)}
     }
+    func applyVideo(_ profile:PairVideo) async throws {
+        guard sending,peer != nil,!changingSource,source.target != nil else {throw CancellationError()}
+        try await source.applyVideo(profile)
+    }
     func switchTarget(_ target:KiwyShareSource.Target) async throws {
         guard sending,peer != nil,watchdog != nil,!changingSource,let current=source.target else{throw CancellationError()}
         guard current != target else{return}
@@ -466,14 +510,10 @@ final class KiwyPairMedia {
         let video=stats.values.first { $0.type=="inbound-rtp" && ($0.values["kind"] as? String)=="video" }
         let transport=stats.values.first { $0.type=="transport" && $0.values["selectedCandidatePairId"] != nil }
         let pair=(transport?.values["selectedCandidatePairId"] as? String).flatMap{stats[$0]}
-        var labels=[String]()
-        if let fps=video?.values["framesPerSecond"] as? NSNumber {
-            labels.append("Video · "+fps.stringValue+" fps")
-        }
-        if let seconds=pair?.values["currentRoundTripTime"] as? NSNumber {
-            labels.append("Red (ida y vuelta) · "+String(format:"%.0f",seconds.doubleValue*1000)+" ms")
-        }
-        return labels.isEmpty ? nil:labels.joined(separator:"   ")
+        return PairVideo.summary(fps:video?.values["framesPerSecond"] as? NSNumber,
+                                 rtt:pair?.values["currentRoundTripTime"] as? NSNumber,
+                                 jitter:video?.values["jitter"] as? NSNumber,
+                                 dropped:video?.values["framesDropped"] as? NSNumber)
     }
 
     private func watch(_ stamp:Int) {

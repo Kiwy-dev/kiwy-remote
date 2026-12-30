@@ -6,7 +6,7 @@ import java.util.Locale;
 /** A number identifies a device only within a particular trusted service. */
 final class QuickProfile {
     final String id,tag,name,platform;
-    String alias="";
+    String alias="",videoProfile="";
     long time;
     boolean saved;
     QuickProfile(String id,String tag,String name,String platform){

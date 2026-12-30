@@ -446,6 +446,16 @@ final class QuickLobby implements QuickSocket.Listener {
         return true;
     }
     void save(){if(!temporary && state==State.OPEN && peer!=null)edit(peer);}
+    VideoProfile videoProfile(){
+        return !temporary && state==State.OPEN && peer!=null?VideoProfile.parse(peer.videoProfile):null;
+    }
+    void rememberVideo(VideoProfile value){
+        if(temporary || state!=State.OPEN || peer==null)return;
+        QuickProfile stored=store.find(peer.id);
+        if(stored==null || !stored.tag.equals(peer.tag))return;
+        peer.videoProfile=stored.videoProfile=value.wire();
+        store.remember(stored);
+    }
     boolean saved(){return !temporary && state==State.OPEN && peer!=null && peer.saved;}
     String macDestination(){
         if(state!=State.OPEN || automaticHost || peer==null || !"macos".equals(peer.platform) || !peer.id.equals(target))return null;

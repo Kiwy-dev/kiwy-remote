@@ -34,7 +34,8 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     private boolean closed,localSet,imported,opened,mine,theirs,verified,exported;
     private long expires;
     private int retries;
-    private boolean v2,fileGate,macPeer,batch;
+    private boolean v2,fileGate,macPeer,batch,videoSettings;
+    boolean videoSettings(){return ready() && videoSettings;}
     boolean streaming(){return v2;}
     boolean macFileGate(){return ready() && !host && fileGate && macPeer;}
     boolean macBatch(){return macFileGate() && v2 && batch;}
@@ -139,7 +140,7 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
         if(closed || !opened || mine)return;
         if(DirectCode.now()>=expires){expiry.run();return;}
         mine=true;
-        if(write(json("t","ok","v",2,"fileGate",1,"batch",1,"platform","android")))checkVerified();
+        if(write(json("t","ok","v",2,"fileGate",1,"batch",1,"videoV",1,"platform","android")))checkVerified();
     }
     private void checkVerified(){
         if(verified || !opened || !mine || !theirs || closed)return;
@@ -174,6 +175,7 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
                     v2=Integer.valueOf(2).equals(object.opt("v"));
                     fileGate=Integer.valueOf(1).equals(object.opt("fileGate"));
                     batch=Integer.valueOf(1).equals(object.opt("batch"));
+                    videoSettings=Integer.valueOf(1).equals(object.opt("videoV"));
                     macPeer="macos".equals(object.opt("platform"));
                     theirs=true;checkVerified();
                 }

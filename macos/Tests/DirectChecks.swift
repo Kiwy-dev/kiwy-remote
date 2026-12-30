@@ -270,6 +270,13 @@ import WebRTC
         try await wait("verified"){a.verifies && b.verifies}
         precondition(reopened.entries.count==1 && reopened.entries[0].number==nil && a.expiry==nil && b.expiry==nil)
         precondition(a.files.streaming && b.files.streaming)
+        let displayPrefs=folder.appendingPathComponent("quality.json")
+        let devices=DirectHistory(url:displayPrefs)
+        let settingsID=devices.record(origin:"https://example.test",peer:peer,localTag:QuickIdentity.tag("test viewer"))
+        devices.setVideoProfile(settingsID,PairVideo("480@15")!)
+        let savedDevice=DirectHistory(url:displayPrefs)
+        b.restoreVideo(from:savedDevice,id:settingsID)
+        precondition(b.quality.wire=="480@15" && !b.canSetQuality && !savedDevice.entries[0].trusted)
         print("PASS · QR, vencimiento, vinculación de respuesta, rechazo de canales extra y confirmación mutua")
         a.files.choose(source)
         try await wait("file offered"){b.files.incoming != nil}
@@ -306,6 +313,25 @@ import WebRTC
         b.viewScreen()
         try await wait("control"){a.control && b.control}
         try await wait("sharing"){a.screen == .sharing && b.screen == .watching}
+        precondition(b.canSetQuality && !a.canSetQuality)
+        try await wait("restored video preference"){a.quality.wire=="480@15" && b.quality.wire=="480@15" && b.pendingQuality==nil}
+        KiwyShareSource.holdingVideo=true
+        b.setQuality(PairVideo("1080@60")!)
+        try await wait("delayed reconfiguration"){KiwyShareSource.changingVideo}
+        b.expireQualityRequest()
+        let profile=PairVideo("720@30")!
+        b.setQuality(profile)
+        try await Task.sleep(nanoseconds:150_000_000)
+        KiwyShareSource.holdingVideo=false
+        try await wait("video quality"){a.quality==profile && b.quality==profile && b.pendingQuality==nil}
+        precondition(a.control && b.control)
+        let updated=DirectHistory(url:displayPrefs)
+        precondition(updated.entries.first?.videoProfile=="720@30" && !updated.entries[0].trusted && !updated.entries[0].saved)
+        b.setQuality(.automatic)
+        try await wait("auto video"){a.quality == .automatic && b.quality == .automatic}
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile==nil)
+        print("PASS · restauración y persistencia de resolución y fps por equipo sin otorgar confianza")
+        print("PASS · calidad desde el visor, confirmación del anfitrión y vuelta a automático sin perder control")
         precondition(a.allowFiles && b.allowFiles)
         var notices:[String?]=[]
         let noticeObserver=a.files.noticeTokens.sink{notices.append($0)}

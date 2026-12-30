@@ -62,6 +62,24 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
         }
     }
     View view(){return stage;}
+    void metrics(Consumer<String> callback){
+        if(closed || pc==null)return;
+        pc.getStats(report->{
+            java.util.Map<String,RTCStats> stats=report.getStatsMap();
+            java.util.Map<String,Object> video=java.util.Collections.emptyMap();
+            Object rtt=null;
+            for(RTCStats stat:stats.values()){
+                java.util.Map<String,Object> fields=stat.getMembers();
+                if("inbound-rtp".equals(stat.getType()) && "video".equals(fields.get("kind")))video=fields;
+                if("transport".equals(stat.getType()) && fields.get("selectedCandidatePairId") instanceof String){
+                    RTCStats pair=stats.get(fields.get("selectedCandidatePairId"));
+                    if(pair!=null)rtt=pair.getMembers().get("currentRoundTripTime");
+                }
+            }
+            String text=VideoProfile.metrics(video,rtt);
+            ui(()->callback.accept(text));
+        });
+    }
     boolean thumbnail(Consumer<android.graphics.Bitmap> receive){
         if(closed || !rendered || !gate.connected || video==null)return false;
         // One frame from the authorized remote texture only, never the screen or the camera.

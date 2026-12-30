@@ -12,6 +12,8 @@ final class KiwyShareSource {
     }
 
     private var generation = 0
+    private var profile = PairVideo.automatic
+    private var dimensions = (width:0,height:0)
     private(set) var target: Target?
     var selectedDisplay: CGDirectDisplayID? {
         guard case let .display(id) = target else {return nil}
@@ -176,14 +178,7 @@ final class KiwyShareSource {
                 config.preservesAspectRatio=true
             }
         }
-        let scale=min(1.0,1920.0/Double(max(width,height)),1080.0/Double(min(width,height)))
-        config.width=max(2,Int(Double(width)*scale)/2*2)
-        config.height=max(2,Int(Double(height)*scale)/2*2)
-        config.minimumFrameInterval=CMTime(value:1,timescale:24)
-        config.queueDepth=4
-        config.showsCursor=true
-        config.capturesAudio=false
-        config.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        configure(config,profile,width,height)
         let frames=ShareFrames(source:source) { [weak self] in
             Task { @MainActor in
                 guard let self,self.generation==ticket else{return}
@@ -199,12 +194,38 @@ final class KiwyShareSource {
             try await stream.startCapture()
             try Task.checkCancellation()
             guard ticket==generation else {throw CancellationError()}
+            dimensions=(width,height)
             target=choice
             video.isEnabled=true
         } catch {
             if generation != ticket {try? await stream.stopCapture()}
             throw error
         }
+    }
+
+    private func configure(_ config:SCStreamConfiguration, _ value:PairVideo, _ width:Int, _ height:Int) {
+        let size=value.fit(width,height)
+        config.width=size.width
+        config.height=size.height
+        config.minimumFrameInterval=CMTime(value:1,timescale:value.macFPS)
+        config.queueDepth=4
+        config.showsCursor=true
+        config.capturesAudio=false
+        config.pixelFormat=kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+    }
+    func applyVideo(_ value:PairVideo) async throws {
+        guard let stream=active,let target else {throw CancellationError()}
+        guard value != profile else {return}
+        let ticket=generation
+        let config=SCStreamConfiguration()
+        if #available(macOS 14.0,*),case .window=target {
+            config.ignoreShadowsSingleWindow=true
+            config.preservesAspectRatio=true
+        }
+        configure(config,value,dimensions.width,dimensions.height)
+        try await stream.updateConfiguration(config)
+        guard ticket==generation,stream===active,!Task.isCancelled else {throw CancellationError()}
+        profile=value
     }
 
     private func detach() -> SCStream? {
@@ -221,6 +242,7 @@ final class KiwyShareSource {
         generation+=1
         if let chooser,NSApp.modalWindow === chooser.window {NSApp.abortModal()}
         detach()?.stopCapture(completionHandler:{ _ in })
+        profile = .automatic
         video=nil;source=nil;onEnded=nil
     }
     deinit {

@@ -22,7 +22,13 @@ final class ViewerPanel extends FrameLayout {
     private final FrameLayout handle;
     private final LinearLayout panel,items;
     private final ScrollView scroll;
-    private final TextView badge;
+    private final TextView badge,metrics;
+    private Button resolution,rate;
+    private java.util.function.Consumer<VideoProfile> requestVideo;
+    private VideoProfile profile=VideoProfile.AUTO;
+    private boolean applying;
+    private int sample;
+    private final Runnable nextSample=this::sampleVideo;
     private final View shade;
     private final Button close;
     private GestureGuide.Panel guide;
@@ -41,6 +47,8 @@ final class ViewerPanel extends FrameLayout {
         setBackgroundColor(0xff101114);
         addView(viewer.view(),-1,-1);
 
+        metrics=label("",13,theme.muted,false);
+        metrics.setVisibility(GONE);
         badge=label("",14,theme.ink,false);
         badge.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
         badge.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -132,9 +140,61 @@ final class ViewerPanel extends FrameLayout {
         Button b=button(title,null,()->command(()->viewer.key(item.code,item.mods)));
         b.setTextSize(14);b.setTextColor(theme.accent);b.setContentDescription(title.replace('\n',' '));return b;
     }
+    void enableVideo(java.util.function.Consumer<VideoProfile> callback){requestVideo=callback;}
+    void showProfile(VideoProfile value,boolean pending){
+        profile=value;applying=pending;
+        if(resolution==null)return;
+        resolution.setEnabled(!pending);rate.setEnabled(!pending);
+        resolution.setText("Resolución · "+(value.lines==0?"Auto":value.lines+"p"));
+        rate.setText("Fluidez · "+(value.rate==0?"Auto":value.rate+" fps"));
+    }
+    private void choices(boolean size){
+        if(requestVideo==null || applying)return;
+        removeCallbacks(hide);
+        PopupMenu menu=new PopupMenu(app,size?resolution:rate);
+        int[] values=size?VideoProfile.LINES:VideoProfile.RATES;
+        for(int i=0;i<values.length;i++){
+            int n=values[i];
+            String text=n==0?"Automático":n+(size?"p":" fps");
+            menu.getMenu().add(1,i+1,i,text).setCheckable(true).setChecked(n==(size?profile.lines:profile.rate));
+        }
+        menu.getMenu().setGroupCheckable(1,true,true);
+        menu.setOnMenuItemClickListener(item->{
+            if(!isAttachedToWindow() || !expanded() || applying)return false;
+            int n=values[item.getItemId()-1];
+            VideoProfile next=VideoProfile.parse((size?n:profile.lines)+"@"+(size?profile.rate:n));
+            if(next!=null)requestVideo.accept(next);
+            return true;
+        });
+        menu.setOnDismissListener(m->{if(expanded())schedule();});
+        menu.show();
+    }
+    private void sampleVideo(){
+        removeCallbacks(nextSample);
+        if(!isShown() || getWindowVisibility()!=VISIBLE || !expanded())return;
+        final int token=++sample;
+        viewer.metrics(text->{
+            if(token!=sample || !isShown() || !expanded())return;
+            metrics.setText(text);metrics.setVisibility(text.isEmpty()?GONE:VISIBLE);
+            postDelayed(nextSample,2000);
+        });
+    }
+    @Override public void onVisibilityAggregated(boolean visible){
+        super.onVisibilityAggregated(visible);
+        if(panel==null)return;
+        if(visible && expanded())sampleVideo();
+        else {sample++;removeCallbacks(nextSample);}
+    }
     private void render(){
         items.removeAllViews();guide=null;
         boolean phone="android".equals(platform);
+        if(requestVideo!=null){
+            resolution=button("Resolución",null,()->choices(true));
+            rate=button("Fluidez",null,()->choices(false));
+            showProfile(profile,applying);
+            add(resolution);add(rate);
+        }
+        add(metrics);
         if(granted){
             LinearLayout first=row();
             if(!phone)weight(first,button(viewer.stage.keyboard?"Ocultar teclado":"Teclado","keyboard",
@@ -186,10 +246,11 @@ final class ViewerPanel extends FrameLayout {
         handle.setVisibility(GONE);shade.setVisibility(VISIBLE);
         panel.setVisibility(VISIBLE);panel.setTranslationX(-dp(90));panel.setAlpha(.3f);
         panel.animate().alpha(1f).translationX(0).setDuration(155).start();
-        scroll.scrollTo(0,0);close.requestFocus();schedule();
+        scroll.scrollTo(0,0);close.requestFocus();schedule();sampleVideo();
     }
     void collapse(){
         if(!expanded())return;
+        sample++;removeCallbacks(nextSample);metrics.setVisibility(GONE);
         removeCallbacks(hide);panel.animate().cancel();
         panel.setVisibility(GONE);shade.setVisibility(GONE);handle.setVisibility(VISIBLE);
         viewer.stage.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -210,6 +271,7 @@ final class ViewerPanel extends FrameLayout {
         return used;
     }
     @Override protected void onDetachedFromWindow(){
+        sample++;removeCallbacks(nextSample);
         removeCallbacks(hide);badge.removeCallbacks(dismissBadge);viewer.stage.changed=null;
         super.onDetachedFromWindow();
     }

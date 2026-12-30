@@ -440,6 +440,7 @@ private struct QuickMessage:Decodable {
             if automatic && !permitsAutomatic(peer) {stop("Se retiró la confianza. Conexión finalizada.");return}
             if !temporary {
                 recordID=history.record(origin:activeOrigin,peer:peer,localTag:localTag)
+                if !callee,let recordID { direct.restoreVideo(from:history,id:recordID) }
                 startAuthorizedControl()
             }
             event?("verified")

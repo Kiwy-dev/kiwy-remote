@@ -32,6 +32,9 @@ final class ShareSession {
         directOffer=offer;directEnd=end;
         change("Conexión directa verificada. Elige qué quieres compartir.");
     }
+    boolean directVideo(VideoProfile value){
+        return this==current && isDirect() && directOffer!=null && received && media!=null && media.applyVideo(value);
+    }
     void directAnswer(String sdp){
         if(this!=current || directOffer==null || received || media==null)return;
         received=true;media.answer(sdp);

@@ -41,6 +41,29 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     LinearLayout body(){return content;}
     void receiving(){exit.setVisibility(View.GONE);}
     private ViewerPanel panel;
+    private VideoProfile profile=VideoProfile.AUTO,pendingVideo;
+    private int videoSerial;
+    private final Runnable videoTimeout=()->{
+        if(panel==null || pendingVideo==null)return;
+        // Unlock the menu but accept a late reply until the next request supersedes it.
+        panel.showProfile(profile,false);
+        panel.status("El equipo no confirmó la calidad. Puedes volver a intentarlo.");
+    };
+    private void requestVideo(VideoProfile next){
+        if(viewer==null || panel==null || !available() || !link.videoSettings())return;
+        panel.removeCallbacks(videoTimeout);
+        if(!link.send(json("t","videoConfig","n",++videoSerial,"profile",next.wire())))return;
+        pendingVideo=next;panel.showProfile(next,true);panel.postDelayed(videoTimeout,8000);
+    }
+    private void finishVideo(boolean applied){
+        if(panel==null || pendingVideo==null)return;
+        panel.removeCallbacks(videoTimeout);
+        if(applied){
+            profile=pendingVideo;
+            if(quick!=null)quick.rememberVideo(profile);
+        }else panel.status("No se confirmó la calidad. Vuelve a intentarlo.");
+        pendingVideo=null;panel.showProfile(profile,false);
+    }
     private DirectTransfer selected;
     private Intent pendingPicker;
     private int pickerRequest;
@@ -393,6 +416,19 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     @Override public void incoming(JSONObject msg){
         if(!available())return;
         String type=msg.optString("t");
+        if(type.equals("videoConfig")){
+            Object serial=msg.opt("n");
+            if(!link.host || !link.videoSettings() || !(serial instanceof Integer) || (Integer)serial<=0)return;
+            VideoProfile value=VideoProfile.parse(msg.optString("profile"));
+            boolean applied=sharing!=null && value!=null && sharing.directVideo(value);
+            link.send(json("t","videoResult","n",serial,"applied",applied));
+            return;
+        }
+        if(type.equals("videoResult")){
+            if(!link.host && link.videoSettings() && Integer.valueOf(videoSerial).equals(msg.opt("n")))
+                finishVideo(Boolean.TRUE.equals(msg.opt("applied")));
+            return;
+        }
         if(type.equals("offer")){
             if(link.host || busy() || !(msg.opt("control") instanceof Boolean) || !DirectCode.video(msg.optString("sdp"))){
                 end("No se puede aceptar esta pantalla. Termina la transferencia antes de compartir.");return;
@@ -445,9 +481,14 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             enabled->{if(panel!=null)panel.controls(enabled);},control,"android".equals(peerPlatform));
         panel=new ViewerPanel(this,viewer,peerPlatform,()->end("Conexión cerrada."),
             quick!=null && !quick.temporary?this::saveThumbnail:null,quick!=null && quick.saved(),this::sendFromViewer);
+        if(link.videoSettings())panel.enableVideo(this::requestVideo);
         root.addView(panel,new LinearLayout.LayoutParams(-1,0,1));showVideo(true);
         viewer.receiveDirect(sdp,link.ice(),answer->{
-            if(!available() || !link.send(json("t","answer","sdp",answer)))end("No se pudo responder a la invitación.");
+            if(!available() || !link.send(json("t","answer","sdp",answer))){
+                end("No se pudo responder a la invitación.");return;
+            }
+            VideoProfile saved=quick==null?null:quick.videoProfile();
+            if(saved!=null && !saved.wire().equals(VideoProfile.AUTO.wire()))requestVideo(saved);
         });
     }
     private void showVideo(boolean show){
@@ -495,6 +536,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         releaseFile();
         if(sharing!=null)sharing.stop(reason);
         if(viewer!=null){
+            panel.removeCallbacks(videoTimeout);pendingVideo=null;profile=VideoProfile.AUTO;
             viewer.close();root.removeView(panel);viewer=null;panel=null;
             ViewerPanel.immersive(root,false);
         }

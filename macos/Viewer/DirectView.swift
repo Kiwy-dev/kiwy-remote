@@ -224,6 +224,41 @@ private struct DirectCanvas:NSViewRepresentable {
     func updateNSView(_ view:NSView,context:Context){}
 }
 
+private struct VideoSettingsMenu:View {
+    @ObservedObject var model:DirectSession
+    var body:some View {
+        let value=model.pendingQuality ?? model.quality
+        let size=value.lines==0 ? "Auto":"\(value.lines)p"
+        let rate=value.rate==0 ? "Auto":"\(value.rate) fps"
+        HStack(spacing:8) {
+            Menu {
+                Section("Resolución máxima") {
+                    ForEach(PairVideo.resolutions,id:\.self) { lines in
+                        Button {
+                            if let next=PairVideo("\(lines)@\(value.rate)") {model.setQuality(next)}
+                        } label: {
+                            Label(lines==0 ? "Automática":"\(lines)p",systemImage:lines==value.lines ? "checkmark":"rectangle")
+                        }
+                    }
+                }
+                Section("Fotogramas por segundo") {
+                    ForEach(PairVideo.rates,id:\.self) { fps in
+                        Button {
+                            if let next=PairVideo("\(value.lines)@\(fps)") {model.setQuality(next)}
+                        } label: {
+                            Label(fps==0 ? "Automático":"\(fps) fps",systemImage:fps==value.rate ? "checkmark":"speedometer")
+                        }
+                    }
+                }
+            } label: {Label("Calidad · \(size) · \(rate)",systemImage:"slider.horizontal.3")}
+            .fixedSize().disabled(model.pendingQuality != nil)
+            .help("Ajusta el video recibido sin cambiar la pantalla física.")
+            if model.pendingQuality != nil {ProgressView().controlSize(.small)}
+            if !model.qualityError.isEmpty {Guidance(text:model.qualityError)}
+        }
+    }
+}
+
 struct DirectReady:View {
     @ObservedObject var model:DirectSession
     @ObservedObject var files:DirectFiles
@@ -376,6 +411,7 @@ struct DirectReady:View {
             }.card()
         case .watching:
             VStack(alignment:.leading,spacing:9) {
+                if model.canSetQuality {VideoSettingsMenu(model:model)}
                 if model.platform=="android" {
                     HStack {
                         AndroidGestureGuide(media:model.media,control:model.control)

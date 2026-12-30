@@ -77,6 +77,7 @@ final class QuickStore {
         try{
             JSONObject o=new JSONObject(entry);
             QuickProfile p=new QuickProfile(id,o.getString("tag"),o.getString("name"),o.getString("platform"));
+            p.videoProfile=o.optString("videoProfile");
             p.alias=o.optString("alias");p.saved=o.optBoolean("saved");p.time=o.optLong("time");
             return p;
         }catch(Exception unreadable){throw new IllegalStateException("No se pudo verificar la identidad guardada.");}
@@ -85,7 +86,7 @@ final class QuickStore {
         QuickProfile old=find(peer.id);
         if(old==null)return;
         if(!peer.tag.equals(old.tag))throw new IllegalStateException("Cambió la identidad del número. Verifica con su dueño antes de olvidar el registro anterior.");
-        peer.alias=old.alias;peer.saved=old.saved;
+        peer.alias=old.alias;peer.saved=old.saved;peer.videoProfile=old.videoProfile;
     }
     // Older history entries lack both records, so existing installations always ask.
     void verified(QuickProfile peer,String localId,String localTag){
@@ -131,7 +132,7 @@ final class QuickStore {
     }
     void remember(QuickProfile peer){
         prefs.edit().putString(prefix+peer.id,json("tag",peer.tag,"platform",peer.platform,"name",peer.name,
-            "alias",peer.alias,"saved",peer.saved,"time",peer.time).toString()).apply();
+            "alias",peer.alias,"saved",peer.saved,"time",peer.time,"videoProfile",peer.videoProfile).toString()).apply();
     }
     List<QuickProfile> list(){
         List<QuickProfile> result=new ArrayList<>();

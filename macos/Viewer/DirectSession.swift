@@ -28,6 +28,15 @@ enum DirectRole:String,Identifiable {
     @Published private(set) var platform=""
     let media=KiwyPairMedia()
     let files:DirectFiles
+    @Published private(set) var quality = PairVideo.automatic
+    @Published private(set) var pendingQuality:PairVideo?
+    @Published private(set) var qualityError=""
+    private var qualityJob:Task<Void,Never>?
+    private var qualitySerial=0
+    private var lastRequest:PairVideo?
+    private var queuedVideo:DirectPacket?
+    private var rememberVideo:((PairVideo)->Void)?
+    var canSetQuality:Bool {verifies && !creating && screen == .watching && link?.videoSettings==true}
     private var pendingSDP:String?
     private var link:DirectLink?
     private let supportsStreaming:Bool
@@ -104,9 +113,68 @@ enum DirectRole:String,Identifiable {
         guard phase == .compare,!confirmed,let link else{return}
         confirmed=true;link.confirm()
     }
+    func restoreVideo(from history:DirectHistory,id:UUID) {
+        guard !creating,verifies,let row=history.entries.first(where:{$0.id==id}),let binding=row.binding else{return}
+        quality=PairVideo(row.videoProfile) ?? .automatic
+        rememberVideo={ [weak history] value in
+            guard let history,history.entries.contains(where:{$0.id==id && $0.binding==binding}) else{return}
+            history.setVideoProfile(id,value)
+        }
+    }
+    func setQuality(_ value:PairVideo) {
+        guard canSetQuality,pendingQuality==nil,let link else{return}
+        qualityError=""
+        qualitySerial+=1
+        let serial=qualitySerial
+        guard link.send(DirectPacket(t:"videoConfig",n:serial,profile:value.wire)) else{return}
+        pendingQuality=value;lastRequest=value
+        qualityJob=Task { [weak self] in
+            try? await Task.sleep(nanoseconds:8_000_000_000)
+            guard !Task.isCancelled, let self, self.qualitySerial==serial else{return}
+            self.expireQualityRequest()
+        }
+    }
+    func expireQualityRequest() {
+        guard pendingQuality != nil else{return}
+        pendingQuality=nil
+        qualityError="El otro equipo no confirmó la calidad. Vuelve a intentarlo."
+    }
+    private func configureVideo(_ packet:DirectPacket, link:DirectLink) {
+        guard creating,link.videoSettings,let n=packet.n,n>0,n<=Int(Int32.max) else{return}
+        guard screen == .sharing || screen == .joining,!switching,
+              let value=PairVideo(packet.profile) else {
+            link.send(DirectPacket(t:"videoResult",n:n,applied:false));return
+        }
+        // ScreenCaptureKit may still be applying an earlier request after the viewer times out.
+        // Coalesce retries into a single pending value. Never update one stream concurrently.
+        if qualityJob != nil {
+            queuedVideo=DirectPacket(t:"videoConfig",n:n,profile:value.wire)
+            return
+        }
+        qualityJob=Task { [weak self] in
+            guard let self,self.link===link else{return}
+            let applied:Bool
+            do {try await self.media.applyVideo(value);applied=true} catch {applied=false}
+            guard self.link===link,!Task.isCancelled else{return}
+            self.qualityJob=nil
+            if applied {self.quality=value}
+            guard link.send(DirectPacket(t:"videoResult",n:n,applied:applied)) else{return}
+            if let next=self.queuedVideo {
+                self.queuedVideo=nil
+                self.configureVideo(next,link:link)
+            }
+        }
+    }
     private func handle(_ packet:DirectPacket){
         guard verifies,let link else{return}
         switch packet.t {
+        case "videoConfig":configureVideo(packet,link:link)
+        case "videoResult":
+            // A timeout unlocks the controls. Only the latest request may still be acknowledged.
+            guard canSetQuality,let value=lastRequest,packet.n==qualitySerial else{return}
+            qualityJob?.cancel();qualityJob=nil;pendingQuality=nil;lastRequest=nil
+            if packet.applied==true {quality=value;qualityError="";rememberVideo?(value)}
+            else {qualityError="El equipo no pudo aplicar la calidad. Vuelve a intentarlo."}
         case "offer":
             guard !creating,screen == .idle,let sdp=packet.sdp,let requested=packet.control,
                   (try? KiwyPairMedia.validate(sdp,allowControl:requested)) != nil,
@@ -208,6 +276,9 @@ enum DirectRole:String,Identifiable {
                 let reply=try await self.media.answer(sdp:sdp,ice:link.ice,touchOnly:self.platform=="android")
                 guard self.link===link,link.send(DirectPacket(t:"answer",sdp:reply)) else{return}
                 self.screen = .watching;self.mediaTimeout?.cancel();self.event?("watching")
+                let saved=self.quality
+                self.quality = .automatic
+                if saved != .automatic {self.setQuality(saved)}
             } catch {if self.link===link {self.stop("No se pudo presentar la pantalla.")}}
         }
     }
@@ -217,6 +288,8 @@ enum DirectRole:String,Identifiable {
     }
     func stop(_ reason:String=""){
         let old=link;link=nil;recordID=nil
+        qualityJob?.cancel();qualityJob=nil;pendingQuality=nil;quality = .automatic
+        qualityError="";rememberVideo=nil;lastRequest=nil;queuedVideo=nil;qualitySerial=0
         negotiation?.cancel();negotiation=nil
         mediaTimeout?.cancel();mediaTimeout=nil
         mediaTask?.cancel();mediaTask=nil

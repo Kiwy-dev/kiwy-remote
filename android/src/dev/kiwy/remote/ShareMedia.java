@@ -26,6 +26,8 @@ final class ShareMedia implements PeerConnection.Observer,DataChannel.Observer {
     private DataChannel channel;
     private boolean local,offered,closing,granted;
     private int width,height,retries,previousWidth,previousHeight,frameChecks;
+    private int captureWidth,captureHeight;
+    private VideoProfile profile=VideoProfile.AUTO;
     ShareMedia(ShareSession owner){this.owner=owner;}
     private void ui(Runnable run){main.post(()->{if(!closing && ShareSession.current==owner)run.run();});}
     private void fail(){ui(()->owner.stop("La asistencia terminó. Vuelve a vincular los equipos."));}
@@ -84,14 +86,26 @@ final class ShareMedia implements PeerConnection.Observer,DataChannel.Observer {
         },new MediaConstraints());
     }
     private void resize(int w,int h,boolean first){
-        float scale=Math.min(1f,1600f/Math.max(w,h));
-        int x=Math.max(2,(int)(w*scale)/2*2),y=Math.max(2,(int)(h*scale)/2*2);
-        if(!first && previousWidth==x && previousHeight==y)return;
+        captureWidth=w;captureHeight=h;
+        try{configure(profile,first);}catch(RuntimeException e){fail();}
+    }
+    boolean applyVideo(VideoProfile value){
+        if(closing || source==null || capturer==null || value==null)return false;
+        if(profile.wire().equals(value.wire()))return true;
+        try{configure(value,false);profile=value;return true;}
+        catch(RuntimeException e){
+            try{configure(profile,false);}catch(RuntimeException failed){fail();}
+            return false;
+        }
+    }
+    private void configure(VideoProfile value,boolean first){
+        int[] dimensions=value.fit(captureWidth,captureHeight);
+        int x=dimensions[0],y=dimensions[1];
+        // ScreenCapturerAndroid ignores the fps argument. Apply the cap before encoding too.
+        source.adaptOutputFormat(x,y,value.fps());
+        if(first)capturer.startCapture(x,y,value.fps());
+        else if(previousWidth!=x || previousHeight!=y)capturer.changeCaptureFormat(x,y,value.fps());
         previousWidth=x;previousHeight=y;
-        try{
-            if(first)capturer.startCapture(x,y,24);
-            else capturer.changeCaptureFormat(x,y,24);
-        }catch(RuntimeException e){fail();}
     }
     private abstract class SDP implements SdpObserver {
         public void onSetSuccess(){}

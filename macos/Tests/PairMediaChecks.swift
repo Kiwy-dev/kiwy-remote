@@ -3,6 +3,21 @@ import WebRTC
 
 @main enum PairMediaChecks {
     @MainActor static func main() async throws {
+        precondition(PairVideo.automatic.macFPS==24 && PairVideo("720@30")?.macFPS==30)
+        for lines in PairVideo.resolutions {
+            for rate in PairVideo.rates {
+                let profile=PairVideo("\(lines)@\(rate)")!
+                let wide=profile.fit(2560,1440),tall=profile.fit(1440,2560)
+                precondition(wide.width==tall.height && tall.width==wide.height)
+                precondition(wide.height==(lines==0 ? 1080:lines) && profile.fit(640,360).width==640)
+            }
+        }
+        for bad in ["720@90","-1@15","720@024","1@2@3","1081@0","480.0@0","0@","@30"] {precondition(PairVideo(bad)==nil)}
+        let sample = PairVideo.summary(fps:24,rtt:0.053,jitter:0.006,dropped:3)
+        precondition(sample=="24 fps · Ida y vuelta 53 ms · Variación 6 ms · Descartados 3")
+        precondition(PairVideo.summary(fps:nil,rtt:-1,jitter:NSNumber(value:Double.nan),dropped:nil)==nil)
+        precondition(PairVideo.summary(fps:0,rtt:nil,jitter:nil,dropped:0)=="0 fps · Descartados 0")
+        print("PASS · límites de captura y métricas parciales de recepción de video")
         let local="a=candidate:1 1 udp 1 192.0.2.1 61245 typ host\r\n"
         let mapped="a=candidate:2 1 UDP 1 198.51.100.1 61246 typ srflx raddr 192.0.2.1 rport 61245\r\n"
         let relay="a=candidate:3 1 udp 1 192.0.2.3 61247 typ relay\r\n"

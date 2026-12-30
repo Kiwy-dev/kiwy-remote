@@ -1,0 +1,45 @@
+package dev.kiwy.remote;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/** Limits for the transmitted picture only. Values outside these presets are never applied. */
+final class VideoProfile {
+    static final int[] LINES={0,480,720,1080};
+    static final int[] RATES={0,15,24,30,60};
+    static final VideoProfile AUTO=new VideoProfile(0,0);
+    final int lines,rate;
+    private VideoProfile(int lines,int rate){this.lines=lines;this.rate=rate;}
+    static VideoProfile parse(String value){
+        if(value==null || value.length()>7)return null;
+        for(int l:LINES)for(int r:RATES)if((l+"@"+r).equals(value))return new VideoProfile(l,r);
+        return null;
+    }
+    String wire(){return lines+"@"+rate;}
+    int fps(){return rate==0?30:rate;}
+    String label(){return (lines==0?"Auto":lines+"p")+" · "+(rate==0?"Auto":rate+" fps");}
+
+    int[] fit(int width,int height){
+        if(width<2 || height<2)throw new IllegalArgumentException();
+        int limit=lines==480?854:lines==720?1280:lines==1080?1920:1600;
+        double scale=Math.min(1d,(double)limit/Math.max(width,height));
+        if(lines!=0)scale=Math.min(scale,(double)lines/Math.min(width,height));
+        return new int[]{Math.max(2,(int)(width*scale)/2*2),Math.max(2,(int)(height*scale)/2*2)};
+    }
+
+    // No IDs, network addresses or arbitrary strings from WebRTC enter the panel.
+    static String metrics(Map<String,Object> video,Object rtt){
+        List<String> parts=new ArrayList<>();
+        metric(parts,video.get("framesPerSecond"),""," fps",1);
+        metric(parts,rtt,"Ida y vuelta "," ms",1000);
+        metric(parts,video.get("jitter"),"Variación "," ms",1000);
+        metric(parts,video.get("framesDropped"),"Descartados ","",1);
+        return String.join(" · ",parts);
+    }
+    private static void metric(List<String> parts,Object field,String start,String end,int scale){
+        if(!(field instanceof Number))return;
+        double value=((Number)field).doubleValue()*scale;
+        if(Double.isFinite(value) && value>=0)parts.add(start+Math.round(value)+end);
+    }
+}

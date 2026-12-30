@@ -42,6 +42,15 @@ struct AlertMessage:LocalizedError {let errorDescription:String?;init(_ reason:S
      }
      return video
  }
+ static var holdingVideo=false
+ static var changingVideo=false
+ func applyVideo(_ value:PairVideo) async throws {
+     guard target != nil else {throw CancellationError()}
+     precondition(!Self.changingVideo)
+     Self.changingVideo=true
+     defer {Self.changingVideo=false}
+     while Self.holdingVideo {try await Task.sleep(nanoseconds:10_000_000)}
+ }
  func switchTarget(_ target:Target) async throws {
      guard frames != nil,self.target != nil else{throw CancellationError()}
      self.target=nil

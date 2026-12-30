@@ -38,6 +38,7 @@ struct DirectContact:Identifiable,Codable {
     // Only an explicit host grant can attach a display to a trusted contact.
     var controlDisplay:String?
     var pinned:Bool?
+    var videoProfile:String?
     var canTrust:Bool {
         guard saved,lastSeen != nil,let binding else{return false}
         return origin==binding.origin && QuickIdentity.origin(binding.origin)==binding.origin &&
@@ -105,6 +106,7 @@ struct DirectContact:Identifiable,Codable {
         var binding:QuickBinding?
         if let origin,let localTag,let peer {binding=QuickBinding(origin:origin,localTag:localTag,peer:peer)}
         if item.binding != binding || !item.trusted {item.automatic=nil;item.controlDisplay=nil}
+        if item.tag != peer?.tag {item.videoProfile=nil}
         item.binding=binding
         item.lastSeen=Date();item.tag=peer?.tag;item.label=peer?.name;item.platform=peer?.platform
         var recent=0
@@ -120,6 +122,9 @@ struct DirectContact:Identifiable,Codable {
         var rows=entries
         guard let index=rows.firstIndex(where:{$0.id==id}) else{return}
         edit(&rows[index]);update(rows)
+    }
+    func setVideoProfile(_ id:UUID, _ value:PairVideo) {
+        change(id) { if $0.binding != nil { $0.videoProfile = value == .automatic ? nil:value.wire } }
     }
     func pin(_ id:UUID,_ value:Bool){
         change(id){if $0.saved {$0.pinned=value ? true:nil}}

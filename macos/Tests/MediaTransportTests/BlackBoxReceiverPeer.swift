@@ -52,7 +52,14 @@ final class BlackBoxReceiverPeer: NSObject, RTCPeerConnectionDelegate, RTCDataCh
         )
         let opts = RTCPeerConnectionFactoryOptions()
         opts.ignoreLoopbackNetworkAdapter = false
+        #if KIWY_RTC_LAB
+        opts.ignoreWiFiNetworkAdapter = true
+        opts.ignoreVPNNetworkAdapter = true
+        opts.ignoreCellularNetworkAdapter = true
+        opts.ignoreEthernetNetworkAdapter = true
+        #else
         opts.ignoreVPNNetworkAdapter = false
+        #endif
         factory.setOptions(opts)
         return factory
     }()
@@ -162,6 +169,38 @@ final class BlackBoxReceiverPeer: NSObject, RTCPeerConnectionDelegate, RTCDataCh
     func waitForDecodedFrames(atLeast target: Int, timeoutSeconds: Double = 5.0) async -> Bool {
         await waitUntil(timeoutSeconds: timeoutSeconds) { videoCollector.snapshot().count >= target }
     }
+
+    #if KIWY_RTC_LAB
+    func timingMs() async -> [String:Double] {
+        let stats = await peer.statistics().statistics
+        guard let video = stats.values.first(where:{
+            $0.type=="inbound-rtp" && $0.values["kind"] as? String == "video"
+        })?.values else {return [:]}
+        var result=[String:Double]()
+        for (key, divisor) in [("jitterBufferDelay","jitterBufferEmittedCount"),
+                               ("totalDecodeTime","framesDecoded"),("totalProcessingDelay","framesDecoded")] {
+            if let seconds=(video[key] as? NSNumber)?.doubleValue,
+               let frames=(video[divisor] as? NSNumber)?.doubleValue, frames>0 {
+                result[key] = 1000*seconds/frames
+            }
+        }
+        return result
+    }
+
+    func usesLoopbackPair() async -> Bool {
+        let stats = await peer.statistics().statistics
+        let transports = stats.values.filter { $0.type == "transport" }
+        return !transports.isEmpty && transports.allSatisfy { transport in
+            guard let id = transport.values["selectedCandidatePairId"] as? String,
+                  let pair = stats[id] else { return false }
+            return ["localCandidateId","remoteCandidateId"].allSatisfy { key in
+                guard let id = pair.values[key] as? String, let entry = stats[id] else { return false }
+                let ip = (entry.values["address"] ?? entry.values["ip"]) as? String
+                return ip == "127.0.0.1" && entry.values["protocol"] as? String == "udp"
+            }
+        }
+    }
+    #endif
 
     func readInboundStats() async -> ReceiverInboundStats {
         let report = await peer.statistics()

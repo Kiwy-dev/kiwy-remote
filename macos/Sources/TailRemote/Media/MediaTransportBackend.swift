@@ -3,6 +3,9 @@ import Foundation
 
 enum MediaTransportBackendKind: String, Sendable {
     case tailrtc = "tailrtc"
+    #if KIWY_RTC_LAB && !TAILREMOTE_RELEASE_APP
+    case kiwyrtc = "kiwyrtc"
+    #endif
 }
 
 struct MediaTransportOfferOptions {
@@ -113,11 +116,17 @@ enum MediaTransportRegistry {
     typealias BackendFactory = (_ useSystemAudioCapture: Bool) -> any MediaTransportBackend
 
     private static let lock = NSLock()
-    private static var factories: [MediaTransportBackendKind: BackendFactory] = [
-        .tailrtc: { useSystemAudioCapture in
-            TailRTCBackend(useSystemAudioCapture: useSystemAudioCapture)
-        }
-    ]
+    private static var factories: [MediaTransportBackendKind: BackendFactory] = {
+        var factories: [MediaTransportBackendKind: BackendFactory] = [
+            .tailrtc: { useSystemAudioCapture in
+                TailRTCBackend(useSystemAudioCapture: useSystemAudioCapture)
+            }
+        ]
+        #if KIWY_RTC_LAB && !TAILREMOTE_RELEASE_APP
+        factories[.kiwyrtc] = { _ in KiwyRTCBackend() }
+        #endif
+        return factories
+    }()
 
     static func register(_ kind: MediaTransportBackendKind, factory: @escaping BackendFactory) {
         lock.withLock {

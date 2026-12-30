@@ -1,14 +1,15 @@
+import CryptoKit
 import Foundation
 
 @main enum MacReleaseChecks {
     static func main() async throws {
         func item(_ tag:String, digest:String? = "sha256:" + String(repeating:"ab", count:32),
-                  asset:String = MacRelease.asset, draft:Bool=false, state:String="uploaded",
+                  asset:String = MacRelease.asset, size:Int=1, draft:Bool=false, state:String="uploaded",
                   origin:String="https://github.com/Kiwy-dev/kiwy-remote") -> [String:Any] {
             ["tag_name":tag, "draft":draft, "prerelease":true, "html_url":origin+"/releases/tag/"+tag,
-             "assets":[["name":asset, "state":state, "digest":digest as Any]]]
+             "assets":[["name":asset, "size":size, "state":state, "digest":digest as Any]]]
         }
-        let invalid = [item("v9.9.9"), item("macos-v1.0.0",draft:true), item("macos-v2.0.0",digest:nil),
+        let invalid = [item("macos-v1.1.0",size:0), item("v9.9.9"), item("macos-v1.0.0",draft:true), item("macos-v2.0.0",digest:nil),
                        item("macos-v3.0.0",digest:"sha256:00"), item("macos-v4.0.0",asset:"other.dmg"),
                        item("macos-v5.0.0",state:"open"), item("macos-v6.0.0",origin:"https://example.com"),
                        item("macos-v7.0.0/other"), item("macos-v8.0.0",digest:"sha256:"+String(repeating:"x",count:64))]
@@ -85,6 +86,35 @@ import Foundation
             _ = try await cancelled.value
             preconditionFailure("Cancelled check must stop")
         } catch is CancellationError {}
+        try await checkDownloads(item: { digest, size in
+            item("macos-v0.8.6", digest: digest, size: size)
+        })
         print("Kiwy macOS release fixtures passed")
+    }
+
+    private static func checkDownloads(item: (String, Int) -> [String:Any]) async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("download.dmg")
+        var bytes = Data(repeating: 88, count: 1_048_579)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02X", $0) }.joined()
+        let json = try JSONSerialization.data(withJSONObject: [item("sha256:" + digest, bytes.count)])
+        let release = try MacRelease.parse(json).latest!
+        try bytes.write(to: url)
+        let matches = try await release.matchesDownload(at: url)
+        precondition(matches)
+        let link = dir.appendingPathComponent("link.dmg")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: url)
+        let acceptsLink = try await release.matchesDownload(at: link)
+        precondition(!acceptsLink)
+        bytes[bytes.count - 1] ^= 1
+        try bytes.write(to: url)
+        let changed = try await release.matchesDownload(at: url)
+        precondition(!changed)
+        try bytes.dropLast().write(to: url)
+        let short = try await release.matchesDownload(at: url)
+        precondition(!short)
+        print("PASS · comprobación local del DMG por bloques, archivo incompleto, alterado y enlace")
     }
 }

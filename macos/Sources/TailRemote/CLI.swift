@@ -74,7 +74,7 @@ enum TailRemoteCLI {
           kiwy-remote stop                    Stop the running Kiwy Remote host
           kiwy-remote status                  Show host status, URL, displays, and online peers
           kiwy-remote url                     Print this device's HTTPS remote desktop URL
-          kiwy-remote update                  Show manual update instructions
+          kiwy-remote update                  Manual updates only (prints instructions and exits 1)
           kiwy-remote display add --width W --height H [--hidpi]
                                              Create a virtual display
           kiwy-remote display remove          Remove the virtual display
@@ -169,8 +169,7 @@ enum TailRemoteCLI {
 
     private static func runUpdate() -> Int32 {
         // The CLI never requests installation, even when connected to an older host.
-        out("En la Mac, abre Kiwy Remote → Buscar actualizaciones…")
-        return 0
+        return fail("La instalación es manual. En la Mac, abre Kiwy Remote → Buscar actualizaciones…")
     }
 
     private static func discoverPeerLines() -> (lines: [String], error: String?) {

@@ -15,7 +15,7 @@ private struct UpdateCard: View {
                 Spacer()
                 if updates.checking { ProgressView().controlSize(.small).accessibilityLabel("Consultando GitHub") }
                 Button("Buscar actualizaciones") { updates.check() }
-                    .disabled(updates.checking)
+                    .disabled(updates.checking || updates.verifying)
                     .accessibilityHint("Consulta las publicaciones de Kiwy Remote para Mac en GitHub.")
             }
             Guidance(text:updates.status)
@@ -24,6 +24,9 @@ private struct UpdateCard: View {
                     Label("Ver versión "+release.version+" en GitHub",systemImage:"arrow.up.right.square")
                 }.buttonStyle(KiwyAction())
                     .accessibilityHint("Abre la publicación en tu navegador. La instalación es manual.")
+                Button("Comprobar DMG descargado…") { updates.verifyDownload() }
+                    .disabled(updates.verifying)
+                    .accessibilityHint("Compara el archivo que elijas con la huella publicada en GitHub.")
                 DisclosureGroup("SHA-256 del DMG publicado") {
                     Text(release.sha256).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
                         .fixedSize(horizontal:false,vertical:true)

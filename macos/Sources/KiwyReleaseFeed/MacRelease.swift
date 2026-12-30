@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Only public Kiwy macOS releases. Never consume API-provided download URLs.
@@ -15,11 +16,35 @@ public struct MacRelease: Equatable, Sendable {
     public let preview: Bool
     public let sha256: String
     public let page: URL
+    private let byteCount: Int64
+
+    /// Compares local bytes with GitHub's published digest without mounting or uploading the image.
+    public func matchesDownload(at url: URL) async throws -> Bool {
+        guard url.isFileURL, url.pathExtension.lowercased() == "dmg" else { return false }
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true else { return false }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard try handle.seekToEnd() == UInt64(byteCount) else { return false }
+        try handle.seek(toOffset: 0)
+        var hash = SHA256()
+        var remaining = byteCount
+        while remaining > 0 {
+            try Task.checkCancellation()
+            guard let data = try handle.read(upToCount: Int(min(remaining, 1_048_576))),
+                  !data.isEmpty else { return false }
+            hash.update(data: data)
+            remaining -= Int64(data.count)
+        }
+        guard try handle.read(upToCount: 1)?.isEmpty != false else { return false }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined() == sha256.lowercased()
+    }
 
     private struct Release: Decodable {
         struct Asset: Decodable {
             let name: String
             let digest: String?
+            let size: Int64?
             let state: String
         }
         let tag_name: String
@@ -46,11 +71,12 @@ public struct MacRelease: Equatable, Sendable {
             let page = "https://github.com/\(repository)/releases/tag/\(prefix)\(version)"
             guard let components = parseVersion(version), release.html_url == page, let url = URL(string: page),
                   let dmg = release.assets.first(where: { $0.name == asset && $0.state == "uploaded" }),
+                  let size = dmg.size, size > 0,
                   let digest = dmg.digest, digest.hasPrefix("sha256:"), digest.utf8.count == 71,
                   digest.dropFirst(7).allSatisfy({$0.isASCII && $0.isHexDigit}) else { continue }
             if let latest, !latest.components.lexicographicallyPrecedes(components) { continue }
             latest = MacRelease(version: version, components: components, preview: release.prerelease,
-                                sha256: String(digest.dropFirst(7)), page: url)
+                                sha256: String(digest.dropFirst(7)), page: url, byteCount: size)
         }
         return (latest, releases.count)
     }

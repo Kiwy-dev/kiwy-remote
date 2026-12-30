@@ -24,9 +24,11 @@ final class ViewerPanel extends FrameLayout {
     private final ScrollView scroll;
     private final TextView badge,metrics;
     private Button resolution,rate;
-    private java.util.function.Consumer<VideoProfile> requestVideo;
+    private java.util.function.BiConsumer<VideoProfile,Boolean> requestVideo;
     private VideoProfile profile=VideoProfile.AUTO;
     private boolean applying;
+    private int fpsLimit=60;
+    void setFPSLimit(int value){fpsLimit=value;}
     private int sample;
     private final Runnable nextSample=this::sampleVideo;
     private final View shade;
@@ -140,7 +142,10 @@ final class ViewerPanel extends FrameLayout {
         Button b=button(title,null,()->command(()->viewer.key(item.code,item.mods)));
         b.setTextSize(14);b.setTextColor(theme.accent);b.setContentDescription(title.replace('\n',' '));return b;
     }
-    void enableVideo(java.util.function.Consumer<VideoProfile> callback){requestVideo=callback;}
+    void enableVideo(java.util.function.BiConsumer<VideoProfile,Boolean> callback){
+        requestVideo=callback;
+        if(expanded())render();
+    }
     void showProfile(VideoProfile value,boolean pending){
         profile=value;applying=pending;
         if(resolution==null)return;
@@ -153,17 +158,21 @@ final class ViewerPanel extends FrameLayout {
         removeCallbacks(hide);
         PopupMenu menu=new PopupMenu(app,size?resolution:rate);
         int[] values=size?VideoProfile.LINES:VideoProfile.RATES;
+        if(!size)menu.getMenu().add(0,0,0,"Hasta "+fpsLimit+" fps en esta sesión").setEnabled(false);
         for(int i=0;i<values.length;i++){
             int n=values[i];
+            if(!size && n>fpsLimit)continue;
             String text=n==0?"Automático":n+(size?"p":" fps");
             menu.getMenu().add(1,i+1,i,text).setCheckable(true).setChecked(n==(size?profile.lines:profile.rate));
         }
         menu.getMenu().setGroupCheckable(1,true,true);
         menu.setOnMenuItemClickListener(item->{
             if(!isAttachedToWindow() || !expanded() || applying)return false;
+            if(item.getItemId()<=0)return false;
             int n=values[item.getItemId()-1];
+            if(!size && n>fpsLimit)return false;
             VideoProfile next=VideoProfile.parse((size?n:profile.lines)+"@"+(size?profile.rate:n));
-            if(next!=null)requestVideo.accept(next);
+            if(next!=null)requestVideo.accept(next,size);
             return true;
         });
         menu.setOnDismissListener(m->{if(expanded())schedule();});

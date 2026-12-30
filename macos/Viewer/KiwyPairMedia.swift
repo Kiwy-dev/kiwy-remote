@@ -5,19 +5,39 @@ import WebRTC
 /// Bounds for the transmitted image. Never change the physical display or select a source.
 struct PairVideo: Equatable, Sendable {
     static let resolutions = [0, 480, 720, 1080]
-    static let rates = [0, 15, 24, 30, 60]
+    static let rates = [0, 15, 24, 30, 60, 90, 120]
     static let automatic = PairVideo(lines: 0, rate: 0)
     let lines: Int
     let rate: Int
     private init(lines: Int, rate: Int) { self.lines = lines; self.rate = rate }
     var wire: String { "\(lines)@\(rate)" }
     init?(_ raw: String?) {
-        guard let raw, raw.utf8.count <= 7 else { return nil }
+        guard let raw, raw.utf8.count <= 8 else { return nil }
         let parts = raw.split(separator:"@", omittingEmptySubsequences:false)
         guard parts.count == 2, let lines = Int(parts[0]), let rate = Int(parts[1]),
               Self.resolutions.contains(lines), Self.rates.contains(rate),
               raw == "\(lines)@\(rate)" else { return nil }
         self.init(lines:lines,rate:rate)
+    }
+    // Allow fractional display timings such as 59.94 and 119.88 Hz.
+    static func displayLimit(_ hz:Double) -> Int {
+        guard hz.isFinite,hz>0 else{return 60}
+        return rates.last { $0>0 && Double($0)<=hz+0.2 } ?? 15
+    }
+    static func peerLimit(_ advertised:Int?, extended:Bool) -> Int {
+        guard extended,let advertised,(15...120).contains(advertised) else{return 60}
+        return displayLimit(Double(advertised))
+    }
+    func limited(to ceiling:Int) -> PairVideo {
+        PairVideo(lines:lines,rate:Self.rates.last { $0<=min(rate,ceiling) } ?? 0)
+    }
+    @MainActor static func screenLimit(_ screen:NSScreen?) -> Int {
+        guard let screen else{return 60}
+        let key=NSDeviceDescriptionKey("NSScreenNumber")
+        let id=(screen.deviceDescription[key] as? NSNumber)?.uint32Value
+        let hz=id.flatMap { CGDisplayCopyDisplayMode($0)?.refreshRate } ?? 0
+        let maximum=Double(screen.maximumFramesPerSecond)
+        return displayLimit(hz>0 ? (maximum>0 ? min(hz,maximum) : hz) : maximum)
     }
     var macFPS: Int32 { Int32(rate == 0 ? 24 : rate) }
     func fit(_ width:Int, _ height:Int) -> (width:Int,height:Int) {
@@ -151,6 +171,13 @@ final class KiwyPairMedia {
     private var observer:PairObserver?
     private var peer:RTCPeerConnection?
     private var surface:PairRemoteSurface?
+    var displayLimit:Int {
+        sending ? source.displayLimit : PairVideo.screenLimit(view.window?.screen ?? NSScreen.main)
+    }
+    var displayChanged:((Int)->Void)?
+    var renderLimit=60 {
+        didSet {surface?.tuneRendering(renderLimit)}
+    }
     private var pendingControl=false
     // An SDP answer must mirror the original offer even after local withdrawal.
     // Negotiating SCTP never grants permission on its own.
@@ -223,6 +250,7 @@ final class KiwyPairMedia {
         let desktop=PairRemoteSurface(track,frame:view.bounds,touchOnly:touchOnly)
         view.addSubview(desktop)
         surface=desktop
+        desktop.tuneRendering(renderLimit)
         if authorized {desktop.setChannel(channel)}
     }
     private func attach(_ channel:RTCDataChannel) {
@@ -519,6 +547,7 @@ final class KiwyPairMedia {
     private func watch(_ stamp:Int) {
         watchdog?.cancel()
         watchdog=Task { [weak self] in
+            var lastLimit=self?.displayLimit
             var disconnected=0
             var established=false
             while !Task.isCancelled {
@@ -526,6 +555,10 @@ final class KiwyPairMedia {
                 guard !Task.isCancelled,let self,self.ticket==stamp,let peer=self.peer else{return}
                 if self.sending && self.authorized && !self.changingSource && !self.source.deliveringFrames {self.revokeControl()}
                 self.surface?.updatePicture()
+                if let changed=self.displayChanged {
+                    let limit=self.displayLimit
+                    if limit != lastLimit {lastLimit=limit;changed(limit)}
+                }
                 switch peer.iceConnectionState {
                 case .connected,.completed: established=true;disconnected=0
                 default: disconnected+=1
@@ -549,6 +582,7 @@ final class KiwyPairMedia {
         revokeControl()
         source.stop()
         surface?.close();surface=nil
+        renderLimit=60
         peer?.close();peer=nil
         observer=nil
     }

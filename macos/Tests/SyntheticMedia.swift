@@ -17,6 +17,7 @@ struct AlertMessage:LocalizedError {let errorDescription:String?;init(_ reason:S
  }
  static var whenChoosing:(()->Void)?
  static var whenSwitching:(()->Void)?
+ static var probe120=false
  private var frames:Task<Void,Never>?
  func start(factory: RTCPeerConnectionFactory, control:Bool=false, target:Target?=nil, onEnded:@escaping()->Void) async throws -> RTCVideoTrack {
      Self.whenChoosing?()
@@ -33,15 +34,41 @@ struct AlertMessage:LocalizedError {let errorDescription:String?;init(_ reason:S
          CVPixelBufferLockBaseAddress(pixel,[])
          if let address=CVPixelBufferGetBaseAddress(pixel){memset(address,0,CVPixelBufferGetDataSize(pixel))}
          CVPixelBufferUnlockBaseAddress(pixel,[])
+         var next=ContinuousClock.now
+         var index=0
          while !Task.isCancelled {
+             var picture=pixel
+             if Self.probe120 {
+                 // Keep frames immutable while the encoder owns them. No screen access.
+                 var generated:CVPixelBuffer?
+                 guard CVPixelBufferCreate(nil,320,180,kCVPixelFormatType_32BGRA,nil,&generated)==kCVReturnSuccess,
+                       let generated else{return}
+                 CVPixelBufferLockBaseAddress(generated,[])
+                 if let base=CVPixelBufferGetBaseAddress(generated) {
+                     memset(base,0,CVPixelBufferGetDataSize(generated))
+                     memset(base,255,((index%80)+1)*256)
+                 }
+                 CVPixelBufferUnlockBaseAddress(generated,[])
+                 picture=generated
+                 index+=1
+             }
              let stamp=Int64(ProcessInfo.processInfo.systemUptime*1e9)
-             let frame=RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:pixel),rotation:._0,timeStampNs:stamp)
+             let frame=RTCVideoFrame(buffer:RTCCVPixelBuffer(pixelBuffer:picture),rotation:._0,timeStampNs:stamp)
              source.capturer(capturer,didCapture:frame)
-             try? await Task.sleep(nanoseconds:100_000_000)
+             if Self.probe120 {
+                 next=next.advanced(by:.nanoseconds(8_333_333))
+                 if next < .now {next = .now}
+                 try? await Task.sleep(until:next,tolerance:.microseconds(100),clock:.continuous)
+             } else {
+                 next = .now
+                 try? await Task.sleep(nanoseconds:100_000_000)
+             }
          }
      }
      return video
  }
+ static var testDisplayLimit=120
+ var displayLimit:Int {Self.testDisplayLimit}
  static var holdingVideo=false
  static var rejectedVideo:PairVideo?
  static var changingVideo=false

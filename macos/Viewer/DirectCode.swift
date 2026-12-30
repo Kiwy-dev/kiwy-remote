@@ -122,6 +122,8 @@ struct DirectPacket:Codable {
     var items:[DirectBatchItem]?=nil
     var ids:[String]?=nil
     var videoV:Int?=nil
+    var fpsV:Int?=nil
+    var maxFPS:Int?=nil
     var profile:String?=nil
     var applied:Bool?=nil
 }

@@ -235,14 +235,14 @@ private struct VideoSettingsMenu:View {
                 Section("Resolución máxima") {
                     ForEach(PairVideo.resolutions,id:\.self) { lines in
                         Button {
-                            if let next=PairVideo("\(lines)@\(value.rate)") {model.setQuality(next)}
+                            model.setResolution(lines)
                         } label: {
                             Label(lines==0 ? "Automática":"\(lines)p",systemImage:lines==value.lines ? "checkmark":"rectangle")
                         }
                     }
                 }
-                Section("Fotogramas por segundo") {
-                    ForEach(PairVideo.rates,id:\.self) { fps in
+                Section("Fluidez · hasta \(model.fpsLimit) fps") {
+                    ForEach(PairVideo.rates.filter { $0<=model.fpsLimit },id:\.self) { fps in
                         Button {
                             if let next=PairVideo("\(value.lines)@\(fps)") {model.setQuality(next)}
                         } label: {

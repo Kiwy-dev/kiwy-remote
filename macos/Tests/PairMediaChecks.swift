@@ -1,4 +1,5 @@
 import AppKit
+import MetalKit
 import WebRTC
 
 @main enum PairMediaChecks {
@@ -12,7 +13,18 @@ import WebRTC
                 precondition(wide.height==(lines==0 ? 1080:lines) && profile.fit(640,360).width==640)
             }
         }
-        for bad in ["720@90","-1@15","720@024","1@2@3","1081@0","480.0@0","0@","@30"] {precondition(PairVideo(bad)==nil)}
+        for bad in ["720@121","1080@0120","720@144","-1@15","720@024","1@2@3","1081@0","480.0@0","0@","@30"] {precondition(PairVideo(bad)==nil)}
+        let cases = try String(contentsOfFile:"../tests/direct/video-profiles.txt",encoding:.utf8)
+        for line in cases.split(separator:"\n") where !line.hasPrefix("#") {
+            let fields=line.split(separator:" ").map(String.init)
+            let host=PairVideo.peerLimit(Int(fields[2]),extended:fields[1]=="1")
+            let limit=min(host,PairVideo.displayLimit(Double(fields[0])!))
+            let requested=PairVideo(fields[3])!
+            precondition(requested.limited(to:limit).wire==fields[4] && requested.wire==fields[3],String(line))
+        }
+        precondition(PairVideo.displayLimit(.nan)==60 && PairVideo.displayLimit(.infinity)==60)
+        precondition(PairVideo.peerLimit(nil,extended:true)==60)
+        print("PASS · contrato común de video con Android hasta 120 fps y compatibilidad a 60 fps")
         let sample = PairVideo.summary(fps:24,rtt:0.053,jitter:0.006,dropped:3)
         precondition(sample=="24 fps · Ida y vuelta 53 ms · Variación 6 ms · Descartados 3")
         precondition(PairVideo.summary(fps:nil,rtt:-1,jitter:NSNumber(value:Double.nan),dropped:nil)==nil)
@@ -74,6 +86,27 @@ import WebRTC
             try await Task.sleep(nanoseconds:100_000_000)
         }
         precondition(client.view.subviews.count==1)
+        let renderer=client.view.subviews[0].subviews.compactMap { $0 as? RTCMTLNSVideoView }.first
+        if let metal=renderer?.subviews.compactMap({ $0 as? MTKView }).first {
+            precondition(metal.preferredFramesPerSecond==60)
+            client.renderLimit=120
+            precondition(metal.preferredFramesPerSecond==120)
+            client.renderLimit=60
+            precondition(metal.preferredFramesPerSecond==60)
+            print("PASS · ajuste del objetivo de dibujo en el visor Metal de WebRTC")
+        } else {
+            print("SKIP · visor Metal no disponible en este entorno")
+        }
+        if ProcessInfo.processInfo.environment["KIWY_VIDEO_PROBE"]=="1" {
+            // Local throughput diagnostic, never an assertion about display hardware.
+            KiwyShareSource.probe120=true
+            try await Task.sleep(nanoseconds:2_000_000_000)
+            for _ in 0..<8 {
+                try await Task.sleep(nanoseconds:1_000_000_000)
+                print("WebRTC 320×180 · "+(await client.viewerMetrics() ?? "sin datos"))
+            }
+            KiwyShareSource.probe120=false
+        }
         _=await client.viewerMetrics()
         client.stop()
         let endedMetrics=await client.viewerMetrics()

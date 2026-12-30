@@ -1,4 +1,5 @@
 import AppKit
+import MetalKit
 import WebRTC
 
 /// The application wires only PlatformInputSession.handleDirect and releaseHeld.
@@ -184,6 +185,13 @@ final class PairRemoteSurface:NSView {
         let video=Self.fit(controls.size,inside:area)
         renderer.frame=video;controls.frame=video
         action.frame=NSRect(x:0,y:0,width:bounds.width,height:30)
+    }
+    // The bundled WebRTC renderer creates a 30 fps Metal view. Only tune
+    // the drawing loop, leaving the physical display mode untouched.
+    func tuneRendering(_ limit:Int) {
+        for case let view as MTKView in renderer.subviews where view.preferredFramesPerSecond != limit {
+            view.preferredFramesPerSecond=limit
+        }
     }
     func updatePicture(now:TimeInterval=ProcessInfo.processInfo.systemUptime) {
         let ready=controls.size.width>0 && controls.size.height>0 && sink.recent(now)

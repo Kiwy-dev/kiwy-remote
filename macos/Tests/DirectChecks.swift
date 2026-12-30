@@ -315,6 +315,35 @@ import WebRTC
         try await wait("sharing"){a.screen == .sharing && b.screen == .watching}
         precondition(b.canSetQuality && !a.canSetQuality)
         try await wait("restored video preference"){a.quality.wire=="480@15" && b.quality.wire=="480@15" && b.pendingQuality==nil}
+        b.displayLimitChanged(120)
+        precondition(b.fpsLimit==120)
+        b.setQuality(PairVideo("1080@120")!)
+        try await wait("confirmed 120"){a.quality.wire=="1080@120" && b.quality==a.quality && b.pendingQuality==nil}
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="1080@120")
+        KiwyShareSource.testDisplayLimit=90
+        try await wait("source now 90"){a.quality.wire=="1080@90" && b.quality==a.quality && b.fpsLimit==90}
+        b.displayLimitChanged(60)
+        try await wait("viewer now 60"){a.quality.wire=="1080@60" && b.quality==a.quality}
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="1080@120")
+        b.setResolution(720)
+        try await wait("limited size change"){a.quality.wire=="720@60" && b.quality==a.quality}
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="720@120")
+        KiwyShareSource.testDisplayLimit=120
+        b.displayLimitChanged(120)
+        try await wait("restored 120"){a.quality.wire=="720@120" && b.quality==a.quality && b.fpsLimit==120}
+        precondition(a.control && b.control)
+        b.setQuality(PairVideo("480@15")!)
+        try await wait("restore original"){a.quality.wire=="480@15" && b.quality==a.quality}
+        KiwyShareSource.holdingVideo=true
+        b.setQuality(PairVideo("720@120")!)
+        try await wait("pending high rate"){KiwyShareSource.changingVideo}
+        b.displayLimitChanged(60)
+        b.expireQualityRequest()
+        try await wait("supersede late result"){a.queuedVideo?.profile=="480@15"}
+        KiwyShareSource.holdingVideo=false
+        try await wait("current after late result"){!KiwyShareSource.changingVideo && a.quality.wire=="480@15" && b.pendingQuality==nil}
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="480@15")
+        print("PASS · 120 → 90 → 60 → 120, resolución, confirmación tardía y restauración por equipo")
         KiwyShareSource.holdingVideo=true
         b.setQuality(PairVideo("1080@60")!)
         try await wait("delayed reconfiguration"){KiwyShareSource.changingVideo}

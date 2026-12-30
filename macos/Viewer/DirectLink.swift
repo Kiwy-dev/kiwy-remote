@@ -65,6 +65,7 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     private(set) var fileGate=false
     private(set) var batches=false
     private(set) var videoSettings=false
+    private(set) var extendedFPS=false
     private(set) var verified=false
     private(set) var opened=false
     private(set) var check=""
@@ -174,6 +175,7 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
                     fileGate=packet.fileGate==1
                     batches=streaming && packet.batch==1
                     videoSettings=packet.videoV==1
+                    extendedFPS=videoSettings && packet.fpsV==1
                     receivedOK=true;verify();return
                 }
                 guard verified else{throw Issue.channel}
@@ -183,7 +185,7 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     }
     func confirm() {
         guard opened,!sentOK,!closed else{return}
-        if transmit(DirectPacket(t:"ok",platform:"macos",v:supportsStreaming ? 2:nil,fileGate:1,batch:1,videoV:1)) {sentOK=true;verify()}
+        if transmit(DirectPacket(t:"ok",platform:"macos",v:supportsStreaming ? 2:nil,fileGate:1,batch:1,videoV:1,fpsV:1)) {sentOK=true;verify()}
     }
     private func verify() {
         guard opened,sentOK,receivedOK,!verified,!closed else{return}

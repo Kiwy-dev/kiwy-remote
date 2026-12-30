@@ -7,16 +7,40 @@ import java.util.Map;
 /** Limits for the transmitted picture only. Values outside these presets are never applied. */
 final class VideoProfile {
     static final int[] LINES={0,480,720,1080};
-    static final int[] RATES={0,15,24,30,60};
+    static final int[] RATES={0,15,24,30,60,90,120};
     static final VideoProfile AUTO=new VideoProfile(0,0);
     final int lines,rate;
     private VideoProfile(int lines,int rate){this.lines=lines;this.rate=rate;}
     static VideoProfile parse(String value){
-        if(value==null || value.length()>7)return null;
+        if(value==null || value.length()>8)return null;
         for(int l:LINES)for(int r:RATES)if((l+"@"+r).equals(value))return new VideoProfile(l,r);
         return null;
     }
     String wire(){return lines+"@"+rate;}
+    static int displayLimit(double hz,float... alternatives){
+        if(alternatives!=null)for(float other:alternatives)if(Float.isFinite(other) && other>hz)hz=other;
+        if(!Double.isFinite(hz) || hz<=0)return 60;
+        // Permit fractional timings such as 59.94 and 119.88 Hz.
+        int limit=15;
+        for(int r:RATES)if(r>0 && r<=hz+0.2)limit=r;
+        return limit;
+    }
+    static int peerLimit(Object advertised,boolean extended){
+        if(extended && advertised instanceof Integer){
+            int limit=(Integer)advertised;
+            if(limit>=15 && limit<=120)return displayLimit(limit);
+        }
+        return 60;
+    }
+    VideoProfile limited(int ceiling){
+        int effective=0;
+        for(int r:RATES)if(r<=Math.min(rate,ceiling))effective=r;
+        return new VideoProfile(lines,effective);
+    }
+    // Re-selecting the same size is still a size edit, even if the current rate is temporarily lower.
+    VideoProfile edited(VideoProfile next,boolean size,VideoProfile active,int limit){
+        return size && limited(limit).wire().equals(active.wire())?new VideoProfile(next.lines,rate):next;
+    }
     int fps(){return rate==0?30:rate;}
     String label(){return (lines==0?"Auto":lines+"p")+" · "+(rate==0?"Auto":rate+" fps");}
 

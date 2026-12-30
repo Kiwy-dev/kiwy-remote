@@ -19,6 +19,16 @@ final class KiwyShareSource {
         guard case let .display(id) = target else {return nil}
         return id
     }
+    var displayLimit:Int {
+        let screens=NSScreen.screens
+        if let id=selectedDisplay {
+            return PairVideo.screenLimit(screens.first {
+                ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value==id
+            })
+        }
+        // An independent window can span or move between displays during capture.
+        return screens.map {PairVideo.screenLimit($0)}.min() ?? 60
+    }
     var deliveringFrames:Bool {output?.live == true}
     private var active: SCStream?
     private var video: RTCVideoTrack?

@@ -31,9 +31,9 @@ final class VideoProfileTest {
         assert VideoProfile.displayLimit(60,90f,119.88f)==120;
         assert VideoProfile.displayLimit(60,Float.NaN,Float.POSITIVE_INFINITY)==60;
         VideoProfile saved=VideoProfile.parse("1080@120"),active=saved.limited(60);
-        assert saved.edited(active,true,active,60).wire().equals("1080@120");
-        assert saved.edited(VideoProfile.parse("720@60"),true,active,60).wire().equals("720@120");
-        assert saved.edited(active,false,active,60).wire().equals("1080@60");
+        assert saved.withLines(active).wire().equals("1080@120");
+        assert saved.withLines(VideoProfile.parse("720@60")).wire().equals("720@120");
+        assert VideoProfile.parse("1080@0").withLines(VideoProfile.parse("720@60")).wire().equals("720@0");
         Map<String,Object> video=new HashMap<>();
         video.put("jitter",Double.NaN);video.put("ip","never shown");
         assert VideoProfile.metrics(video,-1).isEmpty();

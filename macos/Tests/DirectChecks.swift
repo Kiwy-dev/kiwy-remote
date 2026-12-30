@@ -332,22 +332,39 @@ import WebRTC
         b.displayLimitChanged(120)
         try await wait("restored 120"){a.quality.wire=="720@120" && b.quality==a.quality && b.fpsLimit==120}
         precondition(a.control && b.control)
+        b.setQuality(PairVideo("1080@120")!)
+        try await wait("full profile"){a.quality.wire=="1080@120" && b.quality==a.quality && b.pendingQuality==nil}
+        b.displayLimitChanged(60)
+        try await wait("temporary 60"){a.quality.wire=="1080@60" && b.quality==a.quality && b.pendingQuality==nil}
+        KiwyShareSource.rejectedVideo=PairVideo("1080@120")
+        b.displayLimitChanged(120)
+        try await wait("refused restoration"){b.pendingQuality==nil && !b.qualityError.isEmpty}
+        KiwyShareSource.rejectedVideo=nil
+        precondition(b.quality.wire=="1080@60" && DirectHistory(url:displayPrefs).entries.first?.videoProfile=="1080@120")
+        b.setResolution(720)
+        precondition(b.pendingQuality?.wire=="720@60")
+        try await wait("size after refusal"){a.quality.wire=="720@60" && b.quality==a.quality && b.pendingQuality==nil}
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="720@120")
+        print("PASS · una restauración rechazada no borra la tasa preferida al cambiar el tamaño")
         b.setQuality(PairVideo("480@15")!)
-        try await wait("restore original"){a.quality.wire=="480@15" && b.quality==a.quality}
+        try await wait("restore original"){a.quality.wire=="480@15" && b.quality==a.quality && b.pendingQuality==nil}
         KiwyShareSource.holdingVideo=true
         b.setQuality(PairVideo("720@120")!)
         try await wait("pending high rate"){KiwyShareSource.changingVideo}
         b.displayLimitChanged(60)
         b.expireQualityRequest()
-        try await wait("supersede late result"){a.queuedVideo?.profile=="480@15"}
-        KiwyShareSource.holdingVideo=false
-        try await wait("current after late result"){!KiwyShareSource.changingVideo && a.quality.wire=="480@15" && b.pendingQuality==nil}
+        precondition(b.pendingQuality?.wire=="720@60")
+        try await wait("adapted manual retry"){a.queuedVideo?.profile=="720@60"}
         precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="480@15")
+        KiwyShareSource.holdingVideo=false
+        try await wait("current after late result"){!KiwyShareSource.changingVideo && a.quality.wire=="720@60" && b.quality==a.quality && b.pendingQuality==nil}
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="720@120")
         print("PASS · 120 → 90 → 60 → 120, resolución, confirmación tardía y restauración por equipo")
         KiwyShareSource.holdingVideo=true
         b.setQuality(PairVideo("1080@60")!)
         try await wait("delayed reconfiguration"){KiwyShareSource.changingVideo}
         b.expireQualityRequest()
+        precondition(b.pendingQuality==nil && !b.qualityError.isEmpty)
         let profile=PairVideo("720@30")!
         b.setQuality(PairVideo("480@24")!)
         try await wait("first retry queued"){a.queuedVideo?.profile=="480@24"}
@@ -358,7 +375,7 @@ import WebRTC
         KiwyShareSource.holdingVideo=false
         try await wait("rejected last request"){b.pendingQuality==nil && !b.qualityError.isEmpty}
         precondition(a.quality.wire=="1080@60" && b.quality==a.quality)
-        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="480@15")
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="720@120")
         KiwyShareSource.rejectedVideo=nil
         b.setQuality(profile)
         try await wait("video quality"){a.quality==profile && b.quality==profile && b.pendingQuality==nil}
@@ -418,10 +435,41 @@ import WebRTC
         precondition(!a.control && a.requested && b.control)
         a.switchTarget(.display(77))
         try await wait("back to main"){!a.switching && a.sharedTarget == .display(77) && a.control}
+        // SyntheticMedia aborts if a view change ever overlaps a quality change.
+        KiwyShareSource.holdingVideo=true
+        b.setQuality(PairVideo("1080@30")!)
+        try await wait("quality before view change"){KiwyShareSource.changingVideo}
+        a.switchTarget(.window(54))
+        precondition(a.switching && !a.control && a.requested)
+        b.expireQualityRequest()
+        b.setQuality(PairVideo("480@24")!)
+        try await wait("queued during view change"){a.queuedVideo?.profile=="480@24"}
+        b.expireQualityRequest()
+        b.setQuality(PairVideo("720@24")!)
+        try await wait("latest during view change"){a.queuedVideo?.profile=="720@24"}
+        precondition(a.switching && a.sharedTarget == .display(77))
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile==nil)
+        KiwyShareSource.holdingVideo=false
+        try await wait("view then latest quality"){
+            !a.switching && a.sharedTarget == .window(54) && a.quality.wire=="720@24" && b.quality==a.quality && b.pendingQuality==nil
+        }
+        precondition(!a.control && a.queuedVideo==nil && b.qualityError.isEmpty)
+        precondition(DirectHistory(url:displayPrefs).entries.first?.videoProfile=="720@24")
+        a.switchTarget(.display(77))
+        try await wait("control after serialized change"){!a.switching && a.sharedTarget == .display(77) && a.control}
+        print("PASS · cambio de vista y calidad en serie, con la última solicitud y sin control en la ventana")
         a.revoke()
         try await wait("revoked"){!a.control && !b.control && a.allowFiles && b.allowFiles}
         precondition(b.screen == .watching)
+        KiwyShareSource.holdingVideo=true
+        b.setQuality(PairVideo("480@30")!)
+        try await wait("quality before stop"){KiwyShareSource.changingVideo}
+        a.switchTarget(.window(54))
+        precondition(a.switching)
         a.stop()
+        precondition(a.phase == .entry && a.screen == .idle && !a.switching)
+        try await wait("cancelled capture change"){!KiwyShareSource.changingVideo}
+        KiwyShareSource.holdingVideo=false
         try await wait("release"){b.phase == .entry && b.screen == .idle}
         precondition(!a.verifies && !b.verifies && b.media.view.subviews.isEmpty)
         print("PASS · pantalla por segundo canal, retirada de control y cierre al perder el enlace")

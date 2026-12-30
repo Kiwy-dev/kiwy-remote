@@ -34,9 +34,14 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     private boolean closed,localSet,imported,opened,mine,theirs,verified,exported;
     private long expires;
     private int retries;
-    private boolean v2,fileGate,macPeer,batch,videoSettings,extendedFPS;
-    boolean extendedFPS(){return videoSettings() && extendedFPS;}
-    boolean videoSettings(){return ready() && videoSettings;}
+    private boolean v2,fileGate,macPeer,batch;
+    private Object videoV,fpsV;
+    DirectVideoPolicy.Capabilities videoPolicy(){
+        return DirectVideoPolicy.capabilities(ready(),host,videoV,fpsV);
+    }
+    boolean extendedFPS(){return videoPolicy().extended;}
+    boolean videoSettings(){return videoPolicy().videoSettings();}
+    boolean canRequestVideo(){return videoPolicy().canRequest;}
     boolean streaming(){return v2;}
     boolean macFileGate(){return ready() && !host && fileGate && macPeer;}
     boolean macBatch(){return macFileGate() && v2 && batch;}
@@ -176,8 +181,8 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
                     v2=Integer.valueOf(2).equals(object.opt("v"));
                     fileGate=Integer.valueOf(1).equals(object.opt("fileGate"));
                     batch=Integer.valueOf(1).equals(object.opt("batch"));
-                    videoSettings=Integer.valueOf(1).equals(object.opt("videoV"));
-                    extendedFPS=Integer.valueOf(1).equals(object.opt("fpsV"));
+                    videoV=object.opt("videoV");
+                    fpsV=object.opt("fpsV");
                     macPeer="macos".equals(object.opt("platform"));
                     theirs=true;checkVerified();
                 }

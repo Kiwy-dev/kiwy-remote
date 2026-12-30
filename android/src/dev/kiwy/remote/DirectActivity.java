@@ -42,10 +42,19 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     LinearLayout body(){return content;}
     void receiving(){exit.setVisibility(View.GONE);}
     private ViewerPanel panel;
-    private VideoProfile profile=VideoProfile.AUTO,pendingVideo;
-    private int videoSerial,hostLimit=60,viewerLimit=60;
-    private VideoProfile preferredVideo=VideoProfile.AUTO,pendingPreference;
-    private boolean limitsChangedDuringRequest,waitingForVideo;
+    private final DirectVideoPolicy videoPolicy=new DirectVideoPolicy(new DirectVideoPolicy.Delegate(){
+        public boolean canRequest(){return viewer!=null && panel!=null && available() && link.canRequestVideo();}
+        public boolean sendConfig(int serial,VideoProfile next){
+            return link.send(json("t","videoConfig","n",serial,"profile",next.wire()));
+        }
+        public void scheduleTimeout(){if(panel!=null)panel.postDelayed(videoTimeout,8000);}
+        public void cancelTimeout(){if(panel!=null)panel.removeCallbacks(videoTimeout);}
+        public void setFPSLimit(int limit){if(panel!=null)panel.setFPSLimit(limit);}
+        public void showProfile(VideoProfile shown,boolean applying){if(panel!=null)panel.showProfile(shown,applying);}
+        public void status(String message){if(panel!=null)panel.status(message);}
+        public void rememberPreference(VideoProfile preferred){if(quick!=null)quick.rememberVideo(preferred);}
+    });
+    private final Runnable videoTimeout=videoPolicy::onTimeout;
     private DisplayManager displays;
     private final Runnable refreshLimit=this::displayChanged;
     private final DisplayManager.DisplayListener displayListener=new DisplayManager.DisplayListener(){
@@ -74,57 +83,16 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(!available() || displays==null)return;
         int limit=displayLimit();
         if(link.host){
-            if(link.extendedFPS() && sharing!=null && hostLimit!=limit){
-                hostLimit=limit;
-                VideoProfile reduced=profile.limited(limit);
-                if(profile.rate>limit && sharing.directVideo(reduced))profile=reduced;
+            DirectVideoPolicy.Capabilities caps=link.videoPolicy();
+            if(caps.canApply && caps.extended && sharing!=null && videoPolicy.onHostLimit(limit)){
+                VideoProfile activeProfile=videoPolicy.activeProfile();
+                VideoProfile reduced=activeProfile.limited(limit);
+                if(activeProfile.rate>limit && sharing.directVideo(reduced))videoPolicy.setActiveProfile(reduced);
                 link.send(json("t","videoLimits","maxFPS",limit));
             }
-        }else if(viewer!=null && viewerLimit!=limit){
-            viewerLimit=limit;
-            adaptVideo();
+        }else if(viewer!=null && videoPolicy.onViewerLimit(limit)){
+            videoPolicy.adapt();
         }
-    }
-    private int fpsLimit(){return Math.min(viewerLimit,hostLimit);}
-    private void adaptVideo(){
-        if(panel==null || !available() || !link.videoSettings())return;
-        panel.setFPSLimit(fpsLimit());
-        if(waitingForVideo){limitsChangedDuringRequest=true;return;}
-        if(pendingVideo!=null || !preferredVideo.limited(fpsLimit()).wire().equals(profile.wire()))
-            sendVideo(preferredVideo,false);
-    }
-    private final Runnable videoTimeout=()->{
-        if(panel==null || pendingVideo==null)return;
-        // Unlock the menu but accept a late reply until the next request supersedes it.
-        waitingForVideo=false;
-        panel.showProfile(profile,false);
-        panel.status("El equipo no confirmó la calidad. Puedes volver a intentarlo.");
-        if(limitsChangedDuringRequest)adaptVideo();
-    };
-    private void requestVideo(VideoProfile next,boolean editingSize){
-        sendVideo(preferredVideo.edited(next,editingSize,profile,fpsLimit()),true);
-    }
-    private void sendVideo(VideoProfile desired,boolean remember){
-        if(viewer==null || panel==null || !available() || !link.videoSettings())return;
-        VideoProfile next=desired.limited(fpsLimit());
-        panel.removeCallbacks(videoTimeout);
-        if(!link.send(json("t","videoConfig","n",++videoSerial,"profile",next.wire())))return;
-        waitingForVideo=true;limitsChangedDuringRequest=false;
-        pendingPreference=remember?desired:null;
-        pendingVideo=next;panel.showProfile(next,true);panel.postDelayed(videoTimeout,8000);
-    }
-    private void finishVideo(boolean applied,VideoProfile actual){
-        if(panel==null || pendingVideo==null)return;
-        panel.removeCallbacks(videoTimeout);
-        if(actual!=null)profile=actual;
-        if(applied && actual!=null && actual.wire().equals(pendingVideo.wire())){
-            if(pendingPreference!=null){
-                preferredVideo=pendingPreference;
-                if(quick!=null)quick.rememberVideo(preferredVideo);
-            }
-        }else panel.status("No se confirmó la calidad. Vuelve a intentarlo.");
-        waitingForVideo=false;pendingVideo=pendingPreference=null;panel.showProfile(profile,false);
-        if(limitsChangedDuringRequest){limitsChangedDuringRequest=false;adaptVideo();}
     }
     private DirectTransfer selected;
     private Intent pendingPicker;
@@ -480,34 +448,34 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         String type=msg.optString("t");
         if(type.equals("videoConfig")){
             Object serial=msg.opt("n");
-            if(!link.host || !link.videoSettings() || !(serial instanceof Integer) || (Integer)serial<=0)return;
+            DirectVideoPolicy.Capabilities caps=link.videoPolicy();
+            if(!caps.canApply || !(serial instanceof Integer) || (Integer)serial<=0)return;
             VideoProfile value=VideoProfile.parse(msg.optString("profile"));
-            boolean applied=sharing!=null && value!=null && value.rate<=(link.extendedFPS()?displayLimit():60)
+            int limit=caps.extended?displayLimit():60;
+            boolean applied=sharing!=null && DirectVideoPolicy.canApplyConfig(caps,serial,value,limit)
                 && sharing.directVideo(value);
-            if(applied)profile=value;
-            link.send(json("t","videoResult","n",serial,"applied",applied,"profile",profile.wire()));
+            if(applied)videoPolicy.setActiveProfile(value);
+            link.send(json("t","videoResult","n",serial,"applied",applied,"profile",videoPolicy.activeProfile().wire()));
             return;
         }
         if(type.equals("videoLimits")){
-            if(!link.host && link.extendedFPS() && mediaRequested){
-                int limit=VideoProfile.peerLimit(msg.opt("maxFPS"),true);
-                if(limit!=hostLimit){
-                    hostLimit=limit;
-                    if(displays!=null)adaptVideo();
-                }
+            DirectVideoPolicy.Capabilities caps=link.videoPolicy();
+            if(caps.canRequest && caps.extended && mediaRequested){
+                int limit=caps.peerLimit(msg.opt("maxFPS"));
+                if(videoPolicy.onHostLimit(limit) && displays!=null)videoPolicy.adapt();
             }
             return;
         }
         if(type.equals("videoResult")){
-            if(!link.host && link.videoSettings() && Integer.valueOf(videoSerial).equals(msg.opt("n")))
-                finishVideo(Boolean.TRUE.equals(msg.opt("applied")),VideoProfile.parse(msg.optString("profile")));
+            if(link.canRequestVideo())
+                videoPolicy.onResult(msg.opt("n"),Boolean.TRUE.equals(msg.opt("applied")),VideoProfile.parse(msg.optString("profile")));
             return;
         }
         if(type.equals("offer")){
             if(link.host || busy() || !(msg.opt("control") instanceof Boolean) || !DirectCode.video(msg.optString("sdp"))){
                 end("No se puede aceptar esta pantalla. Termina la transferencia antes de compartir.");return;
             }
-            hostLimit=VideoProfile.peerLimit(msg.opt("maxFPS"),link.extendedFPS());
+            videoPolicy.onHostLimit(link.videoPolicy().peerLimit(msg.opt("maxFPS")));
             mediaRequested=true;peerPlatform=msg.optString("platform");
             if(PairingPolicy.autoView(active && quick!=null && quick.macDestination()!=null,link.host,
                     peerPlatform,msg.opt("control"),msg.opt("autoView"))){
@@ -545,9 +513,9 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         sharing=new ShareSession(null);
         sharing.startDirect("Equipo verificado",link.ice(),true,sdp->{
             if(!available()){end("No se pudo compartir la pantalla.");return;}
-            watchDisplay();hostLimit=displayLimit();
+            watchDisplay();int limit=displayLimit();videoPolicy.onHostLimit(limit);
             if(!link.send(json("t","offer","platform","android","sdp",sdp,"control",sharing.control,
-                               "maxFPS",link.extendedFPS()?hostLimit:null)))end("No se pudo compartir la pantalla.");
+                               "maxFPS",link.extendedFPS()?limit:null)))end("No se pudo compartir la pantalla.");
         },reason->{sharing=null;if(!finishing)end(reason);});
         page("Asistencia en curso");paragraph("El envío de archivos está bloqueado mientras compartes pantalla.");
         startActivity(new Intent(this,ShareActivity.class).putExtra("direct",true));
@@ -563,12 +531,11 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             if(!available() || !link.send(json("t","answer","sdp",answer))){
                 end("No se pudo responder a la invitación.");return;
             }
-            if(!link.videoSettings())return;
-            watchDisplay();viewerLimit=displayLimit();
-            panel.enableVideo(this::requestVideo);
+            if(!link.canRequestVideo())return;
+            watchDisplay();
+            panel.enableVideo(videoPolicy::request);
             VideoProfile saved=quick==null?null:quick.videoProfile();
-            preferredVideo=saved==null?VideoProfile.AUTO:saved;
-            adaptVideo();
+            videoPolicy.start(saved,displayLimit());
         });
     }
     private void showVideo(boolean show){
@@ -614,21 +581,17 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(finishing)return;finishing=true;
         if(displays!=null){displays.unregisterDisplayListener(displayListener);displays=null;}
         root.removeCallbacks(refreshLimit);
-        hostLimit=viewerLimit=60;
-        preferredVideo=VideoProfile.AUTO;pendingPreference=null;
-        limitsChangedDuringRequest=waitingForVideo=false;
+        videoPolicy.reset();
         if(transfer!=null)transfer.cancel("Conexión cerrada.");
         releaseFile();
         if(sharing!=null)sharing.stop(reason);
         if(viewer!=null){
-            panel.removeCallbacks(videoTimeout);pendingVideo=null;
             viewer.close();root.removeView(panel);viewer=null;panel=null;
             ViewerPanel.immersive(root,false);
         }
         if(quick!=null)quick.close();
         if(link!=null)link.close();link=null;
         scroll.setVisibility(View.VISIBLE);exit.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
-        profile=VideoProfile.AUTO;
         mediaRequested=selecting=false;selected=null;peerPlatform=null;
         if(!isFinishing() && !isDestroyed()){
             if(quick!=null){

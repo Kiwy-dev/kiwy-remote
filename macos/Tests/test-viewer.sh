@@ -11,18 +11,20 @@ swiftc "${flags[@]}" Sources/KiwyReleaseFeed/MacRelease.swift Tests/MacReleaseCh
 if [[ "${1:-}" == "--releases-only" ]]; then exit 0; fi
 swiftc "${flags[@]}" Viewer/SessionPolicy.swift Viewer/RemoteInput.swift Tests/SessionPolicyChecks.swift -o "$build/session"
 "$build/session"
+swiftc "${flags[@]}" Viewer/DirectVideoPolicy.swift Tests/DirectVideoPolicyChecks.swift -o "$build/video-policy"
+"$build/video-policy"
 [[ -d "$framework/WebRTC.framework" ]] || { printf '%s\n' "Instala la dependencia de WebRTC con swift package resolve o define KIWY_FRAMEWORKS." >&2; exit 1; }
-swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia}.swift Tests/{SyntheticMedia,PairMediaChecks}.swift -o "$build/peers"
+swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" Viewer/{RemoteInput,RTCControls,KiwyPairInput,DirectVideoPolicy,KiwyPairMedia}.swift Tests/{SyntheticMedia,PairMediaChecks}.swift -o "$build/peers"
 "$build/peers"
 swiftc "${flags[@]}" Viewer/ReceiveFolders.swift Tests/ReceiveFoldersChecks.swift -o "$build/folders"
 "$build/folders"
 swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" \
-  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR,TransferPIN}.swift \
+  Viewer/{RemoteInput,RTCControls,KiwyPairInput,DirectVideoPolicy,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR,TransferPIN}.swift \
   Tests/{SyntheticMedia,DirectChecks}.swift -o "$build/direct"
 "$build/direct"
 swiftc "${flags[@]}" Viewer/TransferPIN.swift Tests/TransferPINChecks.swift -o "$build/pin"
 "$build/pin"
 swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" \
-  Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR,TransferPIN,ReceiveSelection,ReceiveFolders,KiwyDesign}.swift \
+  Viewer/{RemoteInput,RTCControls,KiwyPairInput,DirectVideoPolicy,KiwyPairMedia,DirectCode,DirectLink,DirectSession,DirectFiles,DirectStreams,DirectHistory,QuickIdentity,QuickSession,DirectQR,TransferPIN,ReceiveSelection,ReceiveFolders,KiwyDesign}.swift \
   Tests/{SyntheticMedia,ReceiveSelectionChecks}.swift -o "$build/selection"
 "$build/selection"

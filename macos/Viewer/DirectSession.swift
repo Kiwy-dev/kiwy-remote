@@ -32,16 +32,18 @@ enum DirectRole:String,Identifiable {
     @Published private(set) var pendingQuality:PairVideo?
     @Published private(set) var qualityError=""
     private var qualityJob:Task<Void,Never>?
-    private var qualitySerial=0
     @Published private(set) var fpsLimit=60
-    private var hostLimit=60
-    private var viewerLimit=60
-    private var preferredQuality=PairVideo.automatic
-    private var lastRequest:(sent:PairVideo, preference:PairVideo?)?
-    private var limitsChangedDuringRequest=false
+    // The rules live in DirectVideoPolicy.swift. Publish only what the interface shows.
+    private var video=DirectVideoNegotiation() {
+        didSet {
+            if quality != video.active {quality=video.active}
+            if pendingQuality != video.pending {pendingQuality=video.pending}
+            if fpsLimit != video.limit {fpsLimit=video.limit}
+        }
+    }
     private(set) var queuedVideo:DirectPacket?
     private var rememberVideo:((PairVideo)->Void)?
-    var canSetQuality:Bool {verifies && !creating && screen == .watching && link?.videoSettings==true}
+    var canSetQuality:Bool {verifies && screen == .watching && link?.videoPolicy.canRequest==true}
     private var pendingSDP:String?
     private var link:DirectLink?
     private let supportsStreaming:Bool
@@ -120,80 +122,86 @@ enum DirectRole:String,Identifiable {
     }
     func restoreVideo(from history:DirectHistory,id:UUID) {
         guard !creating,verifies,let row=history.entries.first(where:{$0.id==id}),let binding=row.binding else{return}
-        quality=PairVideo(row.videoProfile) ?? .automatic
+        video.active=PairVideo(row.videoProfile) ?? .automatic
         rememberVideo={ [weak history] value in
             guard let history,history.entries.contains(where:{$0.id==id && $0.binding==binding}) else{return}
             history.setVideoProfile(id,value)
         }
     }
-    // Changing resolution while temporarily limited must not erase a faster saved rate.
-    func setResolution(_ lines:Int) {
-        let rate=preferredQuality.limited(to:fpsLimit)==quality ? preferredQuality.rate:quality.rate
-        if let next=PairVideo("\(lines)@\(rate)") {setQuality(next)}
-    }
-    func setQuality(_ value:PairVideo) {requestQuality(value,remember:true)}
-    private func requestQuality(_ preference:PairVideo,remember:Bool) {
-        guard canSetQuality,pendingQuality==nil,let link else{return}
-        let value=preference.limited(to:fpsLimit)
-        limitsChangedDuringRequest=false
+    func setResolution(_ lines:Int) {requestQuality(video.resize(lines))}
+    func setQuality(_ value:PairVideo) {requestQuality(video.choose(value))}
+    private func requestQuality(_ request:DirectVideoNegotiation.Request?) {
+        guard canSetQuality,let request,let link,
+              link.send(DirectPacket(t:"videoConfig",n:request.n,profile:request.sent.wire)) else{return}
+        video.commit(request)
         qualityError=""
-        qualitySerial+=1
-        let serial=qualitySerial
-        guard link.send(DirectPacket(t:"videoConfig",n:serial,profile:value.wire)) else{return}
-        pendingQuality=value;lastRequest=(value,remember ? preference:nil)
+        qualityJob?.cancel()
         qualityJob=Task { [weak self] in
             try? await Task.sleep(nanoseconds:8_000_000_000)
-            guard !Task.isCancelled, let self, self.qualitySerial==serial else{return}
+            guard !Task.isCancelled, let self, self.video.serial==request.n else{return}
             self.expireQualityRequest()
         }
     }
     func expireQualityRequest() {
-        guard pendingQuality != nil else{return}
-        pendingQuality=nil
+        guard video.expire() else{return}
         qualityError="El otro equipo no confirmó la calidad. Vuelve a intentarlo."
-        if limitsChangedDuringRequest {adaptQuality()}
+        if video.limitsChanged {adaptQuality()}
     }
     private func adaptQuality() {
         guard canSetQuality else{return}
-        fpsLimit=min(viewerLimit,hostLimit)
-        // Use the screen cadence for high rates, including 90 fps on a 120 Hz display.
-        media.renderLimit=quality.rate>60 ? viewerLimit:min(60,viewerLimit)
-        if pendingQuality != nil {limitsChangedDuringRequest=true;return}
-        // Supersede a timed-out request even if our last confirmed profile already fits.
-        if lastRequest != nil || preferredQuality.limited(to:fpsLimit) != quality {
-            requestQuality(preferredQuality,remember:false)
-        }
+        media.renderLimit=video.renderLimit
+        requestQuality(video.adapt())
     }
     func displayLimitChanged(_ limit:Int) {
-        guard verifies,let link,link.videoSettings else{return}
-        if creating {
-            guard screen == .sharing,!switching,link.extendedFPS,hostLimit != limit else{return}
-            hostLimit=limit
+        guard verifies,let link else{return}
+        let policy=link.videoPolicy
+        if policy.canApply {
+            guard screen == .sharing,!switching,policy.extended,video.hostLimit != limit else{return}
+            video.hostLimit=limit
             enforceHostLimit(link)
             link.send(DirectPacket(t:"videoLimits",maxFPS:limit))
-        } else if screen == .watching,viewerLimit != limit {
-            viewerLimit=limit
+        } else if policy.canRequest,screen == .watching,video.viewerLimit != limit {
+            video.viewerLimit=limit
             adaptQuality()
         }
     }
     private func configureVideo(_ packet:DirectPacket, link:DirectLink) {
-        guard creating,link.videoSettings,let n=packet.n,n>0,n<=Int(Int32.max) else{return}
-        guard screen == .sharing || screen == .joining,!switching,
-              let value=PairVideo(packet.profile),
-              value.rate <= (link.extendedFPS ? media.displayLimit:60) else {
-            link.send(DirectPacket(t:"videoResult",n:n,profile:quality.wire,applied:false));return
-        }
-        // ScreenCaptureKit may still be applying an earlier request after the viewer times out.
-        // Coalesce retries into a single pending value. Never update one stream concurrently.
-        if qualityJob != nil {
-            queuedVideo=DirectPacket(t:"videoConfig",n:n,profile:value.wire)
+        guard link.videoPolicy.canApply,let n=packet.n,n>0,n<=Int(Int32.max) else{return}
+        let sharing=screen == .sharing || screen == .joining
+        // ScreenCaptureKit may still be applying an earlier request after the viewer times out,
+        // or replacing the captured view. Keep only the latest request and validate it when its
+        // turn comes. Never update one stream concurrently.
+        if sharing,switching || qualityJob != nil {
+            queuedVideo=DirectPacket(t:"videoConfig",n:n,profile:packet.profile)
             return
+        }
+        guard sharing,let value=PairVideo(packet.profile),
+              value.rate <= link.videoPolicy.ceiling(media.displayLimit) else {
+            link.send(DirectPacket(t:"videoResult",n:n,profile:quality.wire,applied:false));return
         }
         applyHostVideo(value,link:link,request:n)
     }
+    private func applyQueuedVideo(_ link:DirectLink) {
+        guard !switching,qualityJob==nil,let next=queuedVideo else{return}
+        queuedVideo=nil
+        configureVideo(next,link:link)
+    }
+    // Poll instead of awaiting the job: a capture that never answers must not outlive
+    // cancellation, and stop() has to work at any time.
+    private func waitForVideo(_ link:DirectLink) async throws {
+        let deadline=ContinuousClock.now.advanced(by:.seconds(10))
+        while self.link===link,qualityJob != nil {
+            guard ContinuousClock.now<deadline else{
+                throw AlertMessage("Se cerró la sesión porque la captura no respondió al cambiar la vista.")
+            }
+            try await Task.sleep(nanoseconds:20_000_000)
+        }
+        try Task.checkCancellation()
+    }
     private func enforceHostLimit(_ link:DirectLink) {
-        guard link.extendedFPS,screen == .sharing,!switching,qualityJob==nil,quality.rate>hostLimit else{return}
-        applyHostVideo(quality.limited(to:hostLimit),link:link,request:nil)
+        guard link.videoPolicy.canApply,link.videoPolicy.extended,screen == .sharing,!switching,
+              qualityJob==nil,quality.rate>video.hostLimit else{return}
+        applyHostVideo(quality.limited(to:video.hostLimit),link:link,request:nil)
     }
     private func applyHostVideo(_ value:PairVideo,link:DirectLink,request:Int?) {
         qualityJob=Task { [weak self] in
@@ -202,12 +210,9 @@ enum DirectRole:String,Identifiable {
             do {try await self.media.applyVideo(value);applied=true} catch {applied=false}
             guard self.link===link,!Task.isCancelled else{return}
             self.qualityJob=nil
-            if applied {self.quality=value}
+            if applied {self.video.active=value}
             if let request,!link.send(DirectPacket(t:"videoResult",n:request,profile:self.quality.wire,applied:applied)) {return}
-            if let next=self.queuedVideo {
-                self.queuedVideo=nil
-                self.configureVideo(next,link:link)
-            }
+            self.applyQueuedVideo(link)
             if request != nil || applied {self.enforceHostLimit(link)}
         }
     }
@@ -217,33 +222,29 @@ enum DirectRole:String,Identifiable {
         case "videoConfig":configureVideo(packet,link:link)
         case "videoLimits":
             // A display may change while the user is still reading the offer.
-            guard !creating,link.extendedFPS,screen != .idle else{return}
+            guard link.videoPolicy.canRequest,link.videoPolicy.extended,screen != .idle else{return}
             let limit=PairVideo.peerLimit(packet.maxFPS,extended:true)
-            if hostLimit != limit {hostLimit=limit;adaptQuality()}
+            if video.hostLimit != limit {video.hostLimit=limit;adaptQuality()}
         case "videoResult":
             // A timeout unlocks the controls. Only the latest request may still be acknowledged.
-            guard canSetQuality,let request=lastRequest,packet.n==qualitySerial else{return}
-            qualityJob?.cancel();qualityJob=nil;pendingQuality=nil;lastRequest=nil
-            let actual=PairVideo(packet.profile)
-            if let actual {quality=actual}
-            if packet.applied==true,actual==request.sent {
+            guard canSetQuality else{return}
+            switch video.resolve(n:packet.n,profile:packet.profile,applied:packet.applied) {
+            case .ignored:return
+            case .refused:qualityError="El equipo no pudo aplicar la calidad. Vuelve a intentarlo."
+            case .applied(let preference):
                 qualityError=""
-                if let preference=request.preference {
-                    preferredQuality=preference
-                    rememberVideo?(preference)
-                }
-            } else {
-                qualityError="El equipo no pudo aplicar la calidad. Vuelve a intentarlo."
+                if let preference {rememberVideo?(preference)}
             }
-            media.renderLimit=quality.rate>60 ? viewerLimit:min(60,viewerLimit)
-            if limitsChangedDuringRequest {limitsChangedDuringRequest=false;adaptQuality()}
+            qualityJob?.cancel();qualityJob=nil
+            media.renderLimit=video.renderLimit
+            if video.limitsChanged {adaptQuality()}
         case "offer":
             guard !creating,screen == .idle,let sdp=packet.sdp,let requested=packet.control,
                   (try? KiwyPairMedia.validate(sdp,allowControl:requested)) != nil,
                   !sdp.lowercased().contains(" typ relay") else{return stop(Issue.channel.localizedDescription)}
             self.requested=requested
             platform=["macos","android","windows"].contains(packet.platform ?? "") ? (packet.platform ?? ""):""
-            hostLimit=PairVideo.peerLimit(packet.maxFPS,extended:link.extendedFPS)
+            video.hostLimit=PairVideo.peerLimit(packet.maxFPS,extended:link.videoPolicy.extended)
             pendingSDP=sdp;screen = .offered;timeout()
             event?("offered")
         case "answer":
@@ -299,9 +300,10 @@ enum DirectRole:String,Identifiable {
                 }
                 self.sharedTarget=self.media.sharedTarget
                 self.timeout()
-                self.hostLimit=self.media.displayLimit
+                self.video.hostLimit=self.media.displayLimit
                 link.send(DirectPacket(t:"offer",sdp:sdp,control:hasInput,platform:"macos",
-                                       autoView:autoView && hasInput ? true:nil,maxFPS:link.extendedFPS ? self.hostLimit:nil))
+                                       autoView:autoView && hasInput ? true:nil,
+                                       maxFPS:link.videoPolicy.extended ? self.video.hostLimit:nil))
             } catch {
                 guard self.link===link else{return}
                 self.media.stop();self.screen = .idle;self.requested=false
@@ -318,16 +320,24 @@ enum DirectRole:String,Identifiable {
         mediaTask=Task { [weak self] in
             guard let self,self.link===link else{return}
             do {
+                try await self.waitForVideo(link)
+                guard self.link===link else{return}
+                // The media layer revalidates the control grant and the source revalidates the target.
+                guard self.creating,self.verifies,self.screen == .sharing,
+                      self.sharedTarget==current else{throw CancellationError()}
                 try await self.media.switchTarget(target)
                 guard self.link===link else{return}
                 guard link.verified,self.media.sharedTarget==target else{throw CancellationError()}
                 self.sharedTarget=target
                 resume()
                 self.switching=false
-                self.displayLimitChanged(self.media.displayLimit)
                 if hadControl && !self.requested {
                     self.notice="Se retiró el control. La nueva vista es de solo imagen."
                 }
+                self.displayLimitChanged(self.media.displayLimit)
+                guard self.link===link else{return}
+                self.applyQueuedVideo(link)
+                self.enforceHostLimit(link)
             } catch {
                 guard self.link===link else{return}
                 self.stop((error as? AlertMessage)?.errorDescription ?? "Se cerró la sesión porque no se pudo cambiar la vista.")
@@ -344,9 +354,7 @@ enum DirectRole:String,Identifiable {
                 let reply=try await self.media.answer(sdp:sdp,ice:link.ice,touchOnly:self.platform=="android")
                 guard self.link===link,link.send(DirectPacket(t:"answer",sdp:reply)) else{return}
                 self.screen = .watching;self.mediaTimeout?.cancel();self.event?("watching")
-                self.preferredQuality=self.quality
-                self.quality = .automatic
-                self.viewerLimit=self.media.displayLimit
+                self.video.beginWatching(viewerLimit:self.media.displayLimit)
                 self.adaptQuality()
             } catch {if self.link===link {self.stop("No se pudo presentar la pantalla.")}}
         }
@@ -357,13 +365,11 @@ enum DirectRole:String,Identifiable {
     }
     func stop(_ reason:String=""){
         let old=link;link=nil;recordID=nil
-        qualityJob?.cancel();qualityJob=nil;pendingQuality=nil;quality = .automatic
-        qualityError="";rememberVideo=nil;lastRequest=nil;queuedVideo=nil;qualitySerial=0
+        qualityJob?.cancel();qualityJob=nil;video=DirectVideoNegotiation()
+        qualityError="";rememberVideo=nil;queuedVideo=nil
         negotiation?.cancel();negotiation=nil
         mediaTimeout?.cancel();mediaTimeout=nil
         mediaTask?.cancel();mediaTask=nil
-        preferredQuality = .automatic;limitsChangedDuringRequest=false
-        fpsLimit=60;viewerLimit=60;hostLimit=60
         media.displayChanged=nil;media.controlChanged=nil;media.ended=nil;media.stop()
         files.stop();old?.close()
         phase = .entry;notice=reason;screen = .idle

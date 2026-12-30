@@ -2,35 +2,7 @@ import AppKit
 import Network
 import WebRTC
 
-/// Bounds for the transmitted image. Never change the physical display or select a source.
-struct PairVideo: Equatable, Sendable {
-    static let resolutions = [0, 480, 720, 1080]
-    static let rates = [0, 15, 24, 30, 60, 90, 120]
-    static let automatic = PairVideo(lines: 0, rate: 0)
-    let lines: Int
-    let rate: Int
-    private init(lines: Int, rate: Int) { self.lines = lines; self.rate = rate }
-    var wire: String { "\(lines)@\(rate)" }
-    init?(_ raw: String?) {
-        guard let raw, raw.utf8.count <= 8 else { return nil }
-        let parts = raw.split(separator:"@", omittingEmptySubsequences:false)
-        guard parts.count == 2, let lines = Int(parts[0]), let rate = Int(parts[1]),
-              Self.resolutions.contains(lines), Self.rates.contains(rate),
-              raw == "\(lines)@\(rate)" else { return nil }
-        self.init(lines:lines,rate:rate)
-    }
-    // Allow fractional display timings such as 59.94 and 119.88 Hz.
-    static func displayLimit(_ hz:Double) -> Int {
-        guard hz.isFinite,hz>0 else{return 60}
-        return rates.last { $0>0 && Double($0)<=hz+0.2 } ?? 15
-    }
-    static func peerLimit(_ advertised:Int?, extended:Bool) -> Int {
-        guard extended,let advertised,(15...120).contains(advertised) else{return 60}
-        return displayLimit(Double(advertised))
-    }
-    func limited(to ceiling:Int) -> PairVideo {
-        PairVideo(lines:lines,rate:Self.rates.last { $0<=min(rate,ceiling) } ?? 0)
-    }
+extension PairVideo {
     @MainActor static func screenLimit(_ screen:NSScreen?) -> Int {
         guard let screen else{return 60}
         let key=NSDeviceDescriptionKey("NSScreenNumber")
@@ -38,27 +10,6 @@ struct PairVideo: Equatable, Sendable {
         let hz=id.flatMap { CGDisplayCopyDisplayMode($0)?.refreshRate } ?? 0
         let maximum=Double(screen.maximumFramesPerSecond)
         return displayLimit(hz>0 ? (maximum>0 ? min(hz,maximum) : hz) : maximum)
-    }
-    var macFPS: Int32 { Int32(rate == 0 ? 24 : rate) }
-    func fit(_ width:Int, _ height:Int) -> (width:Int,height:Int) {
-        let longSide = lines == 480 ? 854 : lines == 720 ? 1280 : 1920
-        let shortSide = lines == 0 ? 1080 : lines
-        let scale=min(1.0,Double(longSide)/Double(max(width,height)),Double(shortSide)/Double(min(width,height)))
-        return (max(2,Int(Double(width)*scale)/2*2), max(2,Int(Double(height)*scale)/2*2))
-    }
-
-    // Only numerical inbound counters. Never include candidate addresses or track IDs.
-    static func summary(fps: NSNumber?, rtt: NSNumber?, jitter: NSNumber?, dropped: NSNumber?) -> String? {
-        var lines = [String]()
-        func add(_ value: NSNumber?, _ label: String, _ unit: String, scale: Double = 1) {
-            guard let n = value?.doubleValue, (n * scale).isFinite, n >= 0 else { return }
-            lines.append(label + String(format: "%.0f", n * scale) + unit)
-        }
-        add(fps, "", " fps")
-        add(rtt, "Ida y vuelta ", " ms", scale: 1000)
-        add(jitter, "Variación ", " ms", scale: 1000)
-        add(dropped, "Descartados ", "")
-        return lines.isEmpty ? nil : lines.joined(separator: " · ")
     }
 }
 

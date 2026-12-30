@@ -64,8 +64,11 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     private(set) var streaming=false
     private(set) var fileGate=false
     private(set) var batches=false
-    private(set) var videoSettings=false
-    private(set) var extendedFPS=false
+    private var videoV:Int?
+    private var fpsV:Int?
+    var videoPolicy:DirectVideoPolicy {
+        DirectVideoPolicy(videoV:videoV,fpsV:fpsV,verified:verified,host:creator)
+    }
     private(set) var verified=false
     private(set) var opened=false
     private(set) var check=""
@@ -174,8 +177,7 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
                     streaming=supportsStreaming && packet.v==2
                     fileGate=packet.fileGate==1
                     batches=streaming && packet.batch==1
-                    videoSettings=packet.videoV==1
-                    extendedFPS=videoSettings && packet.fpsV==1
+                    videoV=packet.videoV;fpsV=packet.fpsV
                     receivedOK=true;verify();return
                 }
                 guard verified else{throw Issue.channel}

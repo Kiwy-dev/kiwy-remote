@@ -81,6 +81,7 @@ struct AlertMessage:LocalizedError {let errorDescription:String?;init(_ reason:S
      if value==Self.rejectedVideo {throw CancellationError()}
  }
  func switchTarget(_ target:Target) async throws {
+     precondition(!Self.changingVideo)
      guard frames != nil,self.target != nil else{throw CancellationError()}
      self.target=nil
      Self.whenSwitching?()

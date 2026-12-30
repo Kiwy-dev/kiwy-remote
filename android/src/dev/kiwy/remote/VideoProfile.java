@@ -37,9 +37,8 @@ final class VideoProfile {
         for(int r:RATES)if(r<=Math.min(rate,ceiling))effective=r;
         return new VideoProfile(lines,effective);
     }
-    // Re-selecting the same size is still a size edit, even if the current rate is temporarily lower.
-    VideoProfile edited(VideoProfile next,boolean size,VideoProfile active,int limit){
-        return size && limited(limit).wire().equals(active.wire())?new VideoProfile(next.lines,rate):next;
+    VideoProfile withLines(VideoProfile next){
+        return next==null?this:new VideoProfile(next.lines,rate);
     }
     int fps(){return rate==0?30:rate;}
     String label(){return (lines==0?"Auto":lines+"p")+" · "+(rate==0?"Auto":rate+" fps");}

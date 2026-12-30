@@ -6,6 +6,7 @@ Components used by Kiwy Remote and its upstream project include the following li
 
 | Component | Platform | License | Source |
 |---|---|---|---|
+| **WebRTC** | macOS viewer and media tests | BSD-3-Clause | https://github.com/stasel/WebRTC |
 | **Mbed TLS** | macOS, Windows | Apache-2.0 OR GPL-2.0-or-later | https://github.com/Mbed-TLS/mbedtls |
 | **ZXing.Net** · Michael Jahn | Windows, local QR decoding | Apache-2.0 | https://github.com/micjahn/ZXing.Net |
 | **Java-WebSocket 1.6.1** | Android | MIT | https://github.com/TooTallNate/Java-WebSocket |
@@ -19,7 +20,7 @@ Components used by Kiwy Remote and its upstream project include the following li
 
 ### Test & Benchmark Dependencies (Not Bundled in Releases)
 
-- **WebRTC (`stasel/WebRTC` & `RTCAudioDeviceSupport`)** (macOS tests only, BSD-3-Clause, https://github.com/stasel/WebRTC): used solely by `MediaTransportTests` as a reference receiver (see [macos/Sources/RTCAudioDeviceSupport/LICENSE](macos/Sources/RTCAudioDeviceSupport/LICENSE)).
+- **`RTCAudioDeviceSupport`** (macOS, BSD-3-Clause) supports the reference receiver in `MediaTransportTests` (see [macos/Sources/RTCAudioDeviceSupport/LICENSE](macos/Sources/RTCAudioDeviceSupport/LICENSE)).
 
 ---
 

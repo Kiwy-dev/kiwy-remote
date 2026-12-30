@@ -5,12 +5,13 @@ build="$(mktemp -d)"
 trap 'rm -rf "$build"' EXIT
 rtc="${TAILREMOTE_WEBRTC_LOCAL_PATH:-$PWD/.build/artifacts/webrtc/WebRTC/WebRTC.xcframework}"
 framework="${KIWY_FRAMEWORKS:-$rtc/macos-x86_64_arm64}"
-[[ -d "$framework/WebRTC.framework" ]] || { printf '%s\n' "Instala la dependencia de WebRTC con swift package resolve o define KIWY_FRAMEWORKS." >&2; exit 1; }
 flags=(-parse-as-library -swift-version 5 -target "$(uname -m)-apple-macos13.0")
-swiftc "${flags[@]}" Viewer/MacReleases.swift Tests/MacReleaseChecks.swift -o "$build/releases"
+swiftc "${flags[@]}" Sources/KiwyReleaseFeed/MacRelease.swift Tests/MacReleaseChecks.swift -o "$build/releases"
 "$build/releases"
+if [[ "${1:-}" == "--releases-only" ]]; then exit 0; fi
 swiftc "${flags[@]}" Viewer/SessionPolicy.swift Viewer/RemoteInput.swift Tests/SessionPolicyChecks.swift -o "$build/session"
 "$build/session"
+[[ -d "$framework/WebRTC.framework" ]] || { printf '%s\n' "Instala la dependencia de WebRTC con swift package resolve o define KIWY_FRAMEWORKS." >&2; exit 1; }
 swiftc "${flags[@]}" -F "$framework" -Xlinker -rpath -Xlinker "$framework" Viewer/{RemoteInput,RTCControls,KiwyPairInput,KiwyPairMedia}.swift Tests/{SyntheticMedia,PairMediaChecks}.swift -o "$build/peers"
 "$build/peers"
 swiftc "${flags[@]}" Viewer/ReceiveFolders.swift Tests/ReceiveFoldersChecks.swift -o "$build/folders"

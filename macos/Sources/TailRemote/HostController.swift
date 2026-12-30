@@ -42,12 +42,6 @@ final class HostController {
         transfer.onClipboardEvent = { [weak engine] json in
             engine?.broadcast(json)
         }
-        AppUpdater.shared.onStateChanged = { [weak engine] update in
-            if let data = try? JSONSerialization.data(withJSONObject: ["type": "host-update-state", "update": update]),
-               let json = String(data: data, encoding: .utf8) {
-                engine?.broadcast(json)
-            }
-        }
         return engine
     }()
 
@@ -130,6 +124,12 @@ final class HostController {
         return payload
     }
 
+    // Legacy clients display the host version but must never offer an install action.
+    private static let updateStatus = [
+        "current": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+        "state": "idle"
+    ]
+
     private static let supportedFrameRates = [30, 60, 90, 120]
 
     func handle(_ req: HostRequest) async -> HostResponse {
@@ -170,7 +170,7 @@ final class HostController {
                     "connections": media.sessionCount, "sessions": await media.sessionSummaries(),
                     "displays": displays.list(),
                     "codecs": media.supportedCodecs, "localSettings": req.local,
-                    "update": AppUpdater.shared.remoteStatusPayload(),
+                    "update": Self.updateStatus,
                     "direct": directStatusPayload(includeToken: req.local),
                     "lan": localLANs.map(\.dictionary)
                 ]
@@ -216,18 +216,12 @@ final class HostController {
                 response = ["ok": true, "mac": result.mac, "via": result.via, "relayed": result.relayed]
             case ("POST", "/api/update/check"):
                 guard req.local else { throw PlatformError("Local access required.", status: 403) }
-                let checkError = await AppUpdater.shared.checkForUpdates(manual: true, showAlerts: false)
-                var payload: [String: Any] = [
-                    "ok": checkError == nil,
-                    "update": AppUpdater.shared.remoteStatusPayload(),
-                ]
-                if let checkError { payload["error"] = checkError }
-                response = payload
+                response = [
+                    "ok": false, "update": Self.updateStatus,
+                    "error": "En la Mac, abre Kiwy Remote → Buscar actualizaciones…"
+                ] as [String: Any]
             case ("POST", "/api/update/install"):
-                guard AppUpdater.shared.installAvailableForRemote() else {
-                    throw PlatformError("No update available.", status: 409)
-                }
-                response = ["update": AppUpdater.shared.remoteStatusPayload()]
+                throw PlatformError("No update available.", status: 409)
             case ("POST", "/api/direct"):
                 guard req.local else { throw PlatformError("Local access required.", status: 403) }
                 let body = try JSONObject.decode(req.body)

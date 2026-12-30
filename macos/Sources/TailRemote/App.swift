@@ -25,13 +25,8 @@ enum TailRemoteApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let host = HostController()
-    private let updater: AppUpdater
     var statusItem: NSStatusItem!
 
-    init(updater: AppUpdater? = nil) {
-        self.updater = updater ?? .shared
-        super.init()
-    }
     private var server: HostHTTPServer!
     private var startupError: String?
     private var peers: [DesktopPeer] = []
@@ -310,24 +305,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.addItem(withTitle:"Tailscale",action:nil,keyEquivalent:"").submenu=network
         menu.addItem(withTitle: "Buscar actualizaciones…", action: #selector(checkKiwyUpdates), keyEquivalent: "").target = self
-        #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
-        let updateTitle: String?
-        switch updater.state {
-        case .available(let release):
-            updateTitle = AppLanguage.t("menu.updateAvailable", ["version": release.version])
-        case .downloading(let version, let progress):
-            updateTitle = AppLanguage.t("update.downloading", ["version": version, "pct": "\(Int(progress * 100))"])
-        case .verifying:
-            updateTitle = AppLanguage.t("update.verifying")
-        case .installing:
-            updateTitle = AppLanguage.t("update.installing")
-        case .idle, .checking, .error:
-            updateTitle = nil
-        }
-        if let updateTitle {
-            menu.addItem(withTitle: updateTitle, action: #selector(checkForUpdates), keyEquivalent: "").target = self
-        }
-        #endif
         menu.addItem(.separator())
         menu.addItem(withTitle: AppLanguage.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
@@ -336,21 +313,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         showHome(settings: true)
         KiwyUpdates.shared.check()
     }
-
-    #if !TAILREMOTE_RELEASE_APP || TAILREMOTE_UI_TEST
-    @objc private func checkForUpdates() {
-        switch updater.state {
-        case .available(let release):
-            updater.install(release: release)
-        case .idle, .error:
-            Task { await updater.checkForUpdates(manual: true) }
-        case .checking, .downloading, .verifying, .installing:
-            break
-        }
-        showHome(settings: true)
-    }
-
-    #endif
 
     @objc func openMainWindow() { showHome(settings: true) }
 
@@ -387,7 +349,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if mainWindow == nil {
             let model = HubViewModel(
                 host: host,
-                updater: updater,
                 onSyncTailnet: { [weak self] in await self?.syncTailnetStatus() },
                 onOpenPeer: { [weak self] peer in await self?.openPeer(id: peer.id, fallbackTitle: peer.name) },
                 onPeersUpdated: { [weak self] found in

@@ -34,9 +34,6 @@ struct HubState: Equatable {
     let directCopied: Bool
     let shareTab: HubViewModel.ShareTab
     let aiCopiedTarget: AICopyTarget?
-    let updaterState: AppUpdater.State
-    let appVersion: String
-
     var directShareURL: String? {
         guard directEnabled, !directToken.isEmpty else { return nil }
         let ip = directInterfaces.first(where: { $0.address == selectedDirectAddress })?.address
@@ -49,7 +46,6 @@ struct HubState: Equatable {
 @MainActor
 final class HubViewModel {
     private let host: HostController
-    let updater: AppUpdater
     private let onSyncTailnet: () async -> Void
     private let onOpenPeer: (DesktopPeer) async -> Void
     private let onPeersUpdated: ([DesktopPeer]) -> Void
@@ -173,14 +169,12 @@ final class HubViewModel {
 
     init(
         host: HostController,
-        updater: AppUpdater? = nil,
         onSyncTailnet: @escaping () async -> Void,
         onOpenPeer: @escaping (DesktopPeer) async -> Void,
         onPeersUpdated: @escaping ([DesktopPeer]) -> Void,
         readRecent: @escaping () -> [String: String]
     ) {
         self.host = host
-        self.updater = updater ?? .shared
         self.onSyncTailnet = onSyncTailnet
         self.onOpenPeer = onOpenPeer
         self.onPeersUpdated = onPeersUpdated
@@ -228,9 +222,7 @@ final class HubViewModel {
             directError: directError,
             directCopied: directCopied,
             shareTab: shareTab,
-            aiCopiedTarget: aiCopiedTarget,
-            updaterState: updater.state,
-            appVersion: updater.currentVersion
+            aiCopiedTarget: aiCopiedTarget
         )
     }
 
@@ -263,11 +255,7 @@ final class HubViewModel {
             accessibility = perms["control"] ?? false
             launchAtLogin = SMAppService.mainApp.status == .enabled
             lockScreenAccess = PrivilegedDaemonService.isEnabled
-            let prevConnections = connections
             connections = host.media.sessionCount
-            if prevConnections == 0 && connections > 0 {
-                updater.checkIfStale()
-            }
             if !directInFlight {
                 directEnabled = host.directConfig.enabled
             }
@@ -290,7 +278,6 @@ final class HubViewModel {
         if background && host.access == nil && directEnabled {
             return
         }
-        updater.checkIfStale()
         guard !refreshInFlight else { return }
         refreshInFlight = true
         let silentRetry = background && discoveryError != nil && peers.isEmpty

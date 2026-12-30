@@ -74,7 +74,7 @@ enum TailRemoteCLI {
           kiwy-remote stop                    Stop the running Kiwy Remote host
           kiwy-remote status                  Show host status, URL, displays, and online peers
           kiwy-remote url                     Print this device's HTTPS remote desktop URL
-          kiwy-remote update                  Updates are managed locally
+          kiwy-remote update                  Show manual update instructions
           kiwy-remote display add --width W --height H [--hidpi]
                                              Create a virtual display
           kiwy-remote display remove          Remove the virtual display
@@ -168,44 +168,9 @@ enum TailRemoteCLI {
     }
 
     private static func runUpdate() -> Int32 {
-        let checkResult = localRequest(method: "POST", path: "/api/update/check", body: nil, timeout: 15)
-        switch checkResult {
-        case .notRunning:
-            return fail("Kiwy Remote is not running. Run `kiwy-remote start` first.")
-        case .transportError(let message):
-            return fail(message)
-        case .response(let code, let data):
-            guard code == 200, let data,
-                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return fail(extractError(data) ?? "Could not check for updates.")
-            }
-            if (obj["ok"] as? Bool) == false {
-                let err = (obj["error"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                return fail((err?.isEmpty == false ? err! : "Could not check for updates."))
-            }
-            let update = obj["update"] as? [String: Any]
-            let current = (update?["current"] as? String) ?? ""
-            let available = (update?["available"] as? String) ?? ""
-            let state = (update?["state"] as? String) ?? "idle"
-            if available.isEmpty || available == current || state == "idle" {
-                out(current.isEmpty ? "Up to date." : "Up to date (\(current)).")
-                return 0
-            }
-
-            let installResult = localRequest(method: "POST", path: "/api/update/install", body: nil, timeout: 15)
-            switch installResult {
-            case .notRunning:
-                return fail("Kiwy Remote is not running. Run `kiwy-remote start` first.")
-            case .transportError(let message):
-                return fail(message)
-            case .response(let installCode, let installData):
-                guard installCode == 200 else {
-                    return fail(extractError(installData) ?? "Could not start update.")
-                }
-                out("Updating \(current) -> \(available)...")
-                return 0
-            }
-        }
+        // The CLI never requests installation, even when connected to an older host.
+        out("En la Mac, abre Kiwy Remote → Buscar actualizaciones…")
+        return 0
     }
 
     private static func discoverPeerLines() -> (lines: [String], error: String?) {
@@ -484,7 +449,7 @@ enum TailRemoteCLI {
         out("Device:   \(name)")
         if let version, !version.isEmpty {
             if let availableVersion, !availableVersion.isEmpty, availableVersion != version {
-                out("Version:  \(version) (\(availableVersion) available; run `kiwy-remote update`)")
+                out("Version:  \(version) (\(availableVersion) available via the Kiwy Remote menu)")
             } else {
                 out("Version:  \(version)")
             }

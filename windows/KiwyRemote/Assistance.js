@@ -62,7 +62,7 @@ choose.onclick=async e=>{
   if(!host || !e.isTrusted || initializing || stopped)return;
   initializing=true;choose.disabled=true;
   try{
-    capture=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+    capture=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:60}},audio:false});
     if(stopped){capture.getTracks().forEach(t=>t.stop());return;}
     const track=capture.getVideoTracks()[0];
     if(!track || !capture.active)throw Error();
@@ -104,6 +104,10 @@ bridge.addEventListener('message',async e=>{
         pc.ondatachannel=e=>bind(e.channel);
         pc.ontrack=e=>{
           if(e.track.kind!=='video' || stage.srcObject)return;
+          // Ask for the browser's minimum adaptive delay when WebView2 supports it.
+          if(e.receiver && 'jitterBufferTarget' in e.receiver){
+            try{e.receiver.jitterBufferTarget=0;}catch{}
+          }
           e.track.onended=end;
           e.track.onmute=()=>{if(firstFrame)end();};
           stage.srcObject=new MediaStream([e.track]);

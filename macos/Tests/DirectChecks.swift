@@ -1,5 +1,6 @@
 // Two in-process, no-STUN peers. Synthetic media and local temporary files only.
 import AppKit
+import Combine
 import CryptoKit
 import WebRTC
 
@@ -43,6 +44,19 @@ import WebRTC
         let view=QuickSession(history:DirectHistory(url:nil),credential:store,preferences:defaults)
         view.origin=QuickIdentity.defaultOrigin;view.prepareNumber()
         precondition(view.foregroundEnabled)
+        precondition(view.displayedNumber==view.previewNumber && view.displayedNumber != nil)
+        view.concealFixed(true)
+        precondition(view.displayedNumber==nil && view.previewNumber != nil)
+        let launch=QuickSession(history:DirectHistory(url:nil),credential:store,preferences:defaults)
+        launch.origin=QuickIdentity.defaultOrigin;launch.prepareNumber()
+        precondition(launch.displayedNumber==nil && launch.previewNumber==view.previewNumber)
+        view.concealFixed(false)
+        precondition(view.displayedNumber==view.previewNumber)
+        precondition(QuickSession.retryDelay(0,duplicate:false)==3)
+        precondition(QuickSession.retryDelay(100,duplicate:false)==120)
+        precondition(QuickSession.retryDelay(2,duplicate:true)==nil)
+        view.checkListener()
+        precondition(view.stage == .idle && !view.retrying)
         view.setBackground(false);view.prepareNumber()
         precondition(!view.foregroundEnabled)
         view.origin=origin;view.prepareNumber()
@@ -56,13 +70,42 @@ import WebRTC
         precondition((try? store.loadOrCreate(origin:origin))==nil)
         try Data([0,1,2]).write(to:file)
         precondition((try? store.loadOrCreate(origin:origin))==nil)
+        precondition((try? store.rotate(origin:origin,expectedTag:QuickIdentity.tag(secret)))==nil)
+        precondition((try? Data(contentsOf:file))==Data([0,1,2]))
         precondition(view.forgetNumber() && view.previewNumber==nil && !view.background)
         try fm.createSymbolicLink(at:file,withDestinationURL:second)
         precondition((try? store.loadOrCreate(origin:origin))==nil)
+        precondition((try? store.rotate(origin:origin,expectedTag:QuickIdentity.tag(secret)))==nil)
+        precondition((try? fm.destinationOfSymbolicLink(atPath:file.path)) != nil)
         try store.forget(origin:origin)
+        precondition((try? store.rotate(origin:origin,expectedTag:QuickIdentity.tag(secret)))==nil)
+        precondition(!fm.fileExists(atPath:file.path))
         let rotated=try store.loadOrCreate(origin:origin)
         let unchanged=try store.loadOrCreate(origin:other)
         precondition(rotated != secret && unchanged==otherSecret)
+        let before=try Data(contentsOf:file)
+        let otherBefore=try Data(contentsOf:second)
+        let names=try fm.contentsOfDirectory(atPath:root.path).sorted()
+        let tag=QuickIdentity.tag(rotated)
+        let mismatch=String(tag.dropLast())+(tag.last=="0" ? "1":"0")
+        precondition(QuickIdentity.number(mismatch)==QuickIdentity.number(tag))
+        precondition((try? reopened.rotate(origin:origin,expectedTag:mismatch))==nil)
+        precondition((try? Data(contentsOf:file))==before)
+        precondition((try? store.loadOrCreate(origin:origin))==rotated)
+        let replacement=try store.rotate(origin:origin,expectedTag:tag)
+        precondition(DirectFile.validSHA(replacement) && replacement != rotated)
+        precondition(QuickIdentity.number(QuickIdentity.tag(replacement)) != QuickIdentity.number(tag))
+        let after=try Data(contentsOf:file)
+        precondition(after != before && after.range(of:Data(replacement.utf8))==nil)
+        let newMode=try fm.attributesOfItem(atPath:file.path)[.posixPermissions] as? NSNumber
+        let newParentMode=try fm.attributesOfItem(atPath:root.path)[.posixPermissions] as? NSNumber
+        precondition(newMode?.intValue==0o600 && newParentMode?.intValue==0o700)
+        precondition((try? reopened.rotate(origin:origin,expectedTag:tag))==nil)
+        precondition((try? Data(contentsOf:file))==after)
+        precondition((try? reopened.loadOrCreate(origin:origin))==replacement)
+        precondition((try? Data(contentsOf:second))==otherBefore)
+        precondition((try? reopened.loadOrCreate(origin:other))==otherSecret)
+        precondition((try? fm.contentsOfDirectory(atPath:root.path).sorted())==names)
         print("PASS · identidad local cifrada, reapertura, acceso privado, aislamiento, corrupción y rotación")
     }
     @MainActor private static func trustChecks(_ folder:URL)throws {
@@ -264,11 +307,18 @@ import WebRTC
         try await wait("control"){a.control && b.control}
         try await wait("sharing"){a.screen == .sharing && b.screen == .watching}
         precondition(a.allowFiles && b.allowFiles)
+        var notices:[String?]=[]
+        let noticeObserver=a.files.noticeTokens.sink{notices.append($0)}
         b.files.choose([source,second,result])
         try await wait("one PIN for batch"){b.files.pinRequest != nil}
-        precondition(a.files.incomingOffers.isEmpty && a.control && b.control)
+        precondition(notices==[nil] && a.files.incomingOffers.isEmpty && a.control && b.control)
         b.files.submitPIN(testPIN,id:b.files.pinRequest!)
         try await wait("selection"){a.files.incomingOffers.count==3}
+        let token=a.files.incomingOfferID!
+        precondition(notices==[nil,token] && a.files.reviewingOfferID==nil)
+        let reviewed=a.files.reviewOffer(token)
+        precondition(reviewed && notices==[nil,token,nil] && a.files.reviewingOfferID==token)
+        precondition(a.files.destination==nil && a.files.received==0)
         precondition(!a.control && a.requested && b.control && !b.files.accepted)
         let batch=a.files.incomingOffers
         let first=folder.appendingPathComponent("renamed-a.bin"),last=folder.appendingPathComponent("renamed-c.bin")
@@ -283,8 +333,21 @@ import WebRTC
         b.files.choose(source)
         try await wait("trusted requires local approval only"){a.files.incoming != nil}
         precondition(b.files.pinRequest==nil && !a.control && !b.files.accepted)
+        let nextToken=a.files.incomingOfferID!
+        let stale=a.files.reviewOffer(token)
+        precondition(nextToken != token && !stale && a.files.reviewingOfferID==nil)
+        precondition(notices==[nil,token,nil,nextToken])
         a.files.declineOffers()
         try await wait("control restored after rejection"){!b.files.busy && a.control && b.control}
+        precondition(notices==[nil,token,nil,nextToken,nil])
+        b.files.choose(source)
+        try await wait("new offer"){a.files.incomingOfferID != nil}
+        let withdrawn=a.files.incomingOfferID!
+        b.files.cancel(b.files.outgoing!.id)
+        try await wait("remote withdrawal"){!a.files.busy && a.control && b.control}
+        precondition(notices==[nil,token,nil,nextToken,nil,withdrawn,nil])
+        noticeObserver.cancel()
+        print("PASS · aviso tras validar el NIP, revisión sin guardar, rechazo y cancelación remota")
         print("PASS · NIP de anfitrión, selección 1 y 3, nombres locales, aprobación y control restaurado")
         a.switchTarget(.window(54))
         try await wait("window only"){!a.switching && a.sharedTarget == .window(54)}

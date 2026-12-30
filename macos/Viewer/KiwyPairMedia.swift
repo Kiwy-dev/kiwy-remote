@@ -142,7 +142,7 @@ final class KiwyPairMedia {
         view.setAccessibilityRole(.group)
         view.setAccessibilityLabel("Pantalla compartida · solo video, sin audio ni control")
     }
-    private func prepare(_ ice:[KiwyICE],sending:Bool) throws -> RTCPeerConnection {
+    private func prepare(_ ice:[KiwyICE],sending:Bool,touchOnly:Bool=false) throws -> RTCPeerConnection {
         stop()
         self.sending=sending
         let stamp=ticket
@@ -155,7 +155,7 @@ final class KiwyPairMedia {
         },track:{[weak self] track in
             Task { @MainActor in
                 guard let self,self.ticket==stamp,!sending else{return}
-                self.show(track)
+                self.show(track,touchOnly:touchOnly)
             }
         })
         delegate.channel={ [weak self] channel in
@@ -178,9 +178,9 @@ final class KiwyPairMedia {
         observer=delegate
         return peer
     }
-    private func show(_ track:RTCVideoTrack) {
+    private func show(_ track:RTCVideoTrack,touchOnly:Bool) {
         surface?.close()
-        let desktop=PairRemoteSurface(track,frame:view.bounds)
+        let desktop=PairRemoteSurface(track,frame:view.bounds,touchOnly:touchOnly)
         view.addSubview(desktop)
         surface=desktop
         if authorized {desktop.setChannel(channel)}
@@ -420,9 +420,9 @@ final class KiwyPairMedia {
             throw error
         }
     }
-    func answer(sdp:String,ice:[KiwyICE]) async throws -> String {
+    func answer(sdp:String,ice:[KiwyICE],touchOnly:Bool=false) async throws -> String {
         try Self.validate(sdp,allowControl:true)
-        let peer=try prepare(ice,sending:false)
+        let peer=try prepare(ice,sending:false,touchOnly:touchOnly)
         pendingControl=sdp.split(whereSeparator: { $0.isNewline }).contains{$0.hasPrefix("m=application ")}
         let stamp=ticket
         do {
@@ -454,6 +454,28 @@ final class KiwyPairMedia {
             throw error
         }
     }
+    // Read the video peer, not the signaling socket. Keep addresses and IDs out of the UI.
+    func viewerMetrics() async -> String? {
+        guard !sending,let peer else{return nil}
+        let stamp=ticket
+        let report:RTCStatisticsReport=await withCheckedContinuation { continuation in
+            peer.statistics { continuation.resume(returning:$0) }
+        }
+        guard !Task.isCancelled,stamp==ticket else{return nil}
+        let stats=report.statistics
+        let video=stats.values.first { $0.type=="inbound-rtp" && ($0.values["kind"] as? String)=="video" }
+        let transport=stats.values.first { $0.type=="transport" && $0.values["selectedCandidatePairId"] != nil }
+        let pair=(transport?.values["selectedCandidatePairId"] as? String).flatMap{stats[$0]}
+        var labels=[String]()
+        if let fps=video?.values["framesPerSecond"] as? NSNumber {
+            labels.append("Video · "+fps.stringValue+" fps")
+        }
+        if let seconds=pair?.values["currentRoundTripTime"] as? NSNumber {
+            labels.append("Red (ida y vuelta) · "+String(format:"%.0f",seconds.doubleValue*1000)+" ms")
+        }
+        return labels.isEmpty ? nil:labels.joined(separator:"   ")
+    }
+
     private func watch(_ stamp:Int) {
         watchdog?.cancel()
         watchdog=Task { [weak self] in

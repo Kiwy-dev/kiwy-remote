@@ -134,12 +134,13 @@ final class PairRemoteSurface:NSView {
     private var observer:NSObjectProtocol?
     private var changedMovement=false
 
-    init(_ track:RTCVideoTrack,frame:NSRect) {
+    init(_ track:RTCVideoTrack,frame:NSRect,touchOnly:Bool=false) {
         self.track=track
         super.init(frame:frame)
         autoresizingMask=[.width,.height]
         wantsLayer=true
         layer?.backgroundColor=NSColor.black.cgColor
+        controls.touchOnly=touchOnly
         controls.setAccessibilityElement(true)
         controls.setAccessibilityRole(.group)
         controls.setAccessibilityLabel("Pantalla compartida")

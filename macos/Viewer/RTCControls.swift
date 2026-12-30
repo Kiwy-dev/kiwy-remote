@@ -3,6 +3,12 @@ import WebRTC
 
 final class Controls:RemoteInputView, RTCVideoViewDelegate {
     var input:RTCDataChannel?
+    var touchOnly=false
+    // Android replays the start/end of each stroke and has no hover cursor.
+    // Keep every press, release and scroll in order on the reliable channel.
+    static func forwardsPointer(_ type:UInt8,touchOnly:Bool)->Bool {
+        !touchOnly || type != 1
+    }
     private(set) var size=CGSize.zero
     var firstPicture:(()->Void)?
     private var sequence:UInt32=0
@@ -26,6 +32,7 @@ final class Controls:RemoteInputView, RTCVideoViewDelegate {
         input.sendData(RTCDataBuffer(data:data,isBinary:true))
     }
     private func mouse(_ event:NSEvent,_ type:UInt8){
+        guard Self.forwardsPointer(type,touchOnly:touchOnly) else{return}
         if type==2 && inputReady {window?.makeFirstResponder(self)}
         guard captured,size.width>0,size.height>0 else{return}
         let p=convert(event.locationInWindow,from:nil)
@@ -68,10 +75,11 @@ final class Controls:RemoteInputView, RTCVideoViewDelegate {
         pressed.removeAll()
     }
     override func sendKey(_ key: DesktopKey, down: Bool, bits: UInt8, repeating: Bool) {
+        guard !touchOnly else{return}
         send(key.packet(down:down,modifiers:bits,repeating:repeating))
     }
     override func sendText(_ text: String) {
-        guard let input, input.readyState == .open else{return}
+        guard !touchOnly, let input, input.readyState == .open else{return}
         var chunk = ""
         func flush() {
             if !chunk.isEmpty,let data=try? JSONSerialization.data(withJSONObject:["type":"text","text":chunk]) {

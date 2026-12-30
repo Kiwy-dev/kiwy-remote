@@ -108,6 +108,7 @@ struct DirectView:View {
             }.id(model.phase)
         }.frame(width:706,height:model.phase == .entry ? 415 : (model.screen == .watching ? 590:505))
         .background(KiwyStyle.surface).tint(KiwyStyle.tint)
+        .background(IncomingFileNotice(files:model.files,peer:{"Directo por QR"}))
         .interactiveDismissDisabled(model.phase != .entry)
         .onDisappear {_ = options.qr("");model.stop()}
         .onChange(of:model.phase){step in
@@ -275,9 +276,9 @@ struct DirectReady:View {
                     if item.number==nil {Text("Código de un solo uso").font(.callout).foregroundStyle(.secondary)}
                 }
             }
-            if files.incomingOfferID != nil || files.pinRequest != nil {transfers}
+            if files.reviewingOfferID != nil || files.pinRequest != nil {transfers}
             screen
-            if files.incomingOfferID == nil && files.pinRequest == nil && (model.allowFiles || files.busy || files.lastSaved != nil) {transfers}
+            if files.reviewingOfferID == nil && files.pinRequest == nil && (model.allowFiles || files.busy || files.lastSaved != nil) {transfers}
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in
             if showShare {refresh()}
@@ -364,18 +365,31 @@ struct DirectReady:View {
         case .offered:
             VStack(alignment:.leading,spacing:12) {
                 SectionCaption("El otro equipo ofrece su pantalla")
-                Guidance(text:model.requested ? "Permitirá usar el teclado y mouse en esta sesión. Para salir del control, pulsa "+releaseKey+".":"La sesión es de solo imagen.")
+                if model.platform=="android" && model.requested {
+                    Guidance(text:"Podrás tocar y deslizar en las apps de Android con el mouse o el trackpad. Pulsa "+releaseKey+" para volver a Kiwy.")
+                } else {
+                    Guidance(text:model.requested ? "Permitirá usar el teclado y mouse en esta sesión. Para salir del control, pulsa "+releaseKey+".":"La sesión es de solo imagen.")
+                }
                 if files.busy {Guidance(text:"Finaliza o cancela la transferencia para continuar.")}
                 Button(model.requested ? "Aceptar pantalla y control":"Ver pantalla"){model.viewScreen()}
                     .buttonStyle(KiwyAction()).disabled(files.busy)
             }.card()
         case .watching:
             VStack(alignment:.leading,spacing:9) {
+                if model.platform=="android" {
+                    HStack {
+                        AndroidGestureGuide(media:model.media,control:model.control)
+                        Guidance(text:model.control ? "Pulsa "+releaseKey+" para volver a Kiwy.":"Solo imagen.")
+                        Spacer();revoke
+                    }
+                }
                 DirectCanvas(view:model.media.view).aspectRatio(660.0/380.0,contentMode:.fit).frame(maxWidth:.infinity)
                     .accessibilityLabel("Pantalla del equipo verificado")
-                HStack {
-                    Guidance(text:model.control ? "Haz clic en la imagen para controlar. Pulsa "+releaseKey+" para volver.":"Solo imagen.")
-                    Spacer();revoke
+                if model.platform != "android" {
+                    HStack {
+                        Guidance(text:model.control ? "Haz clic en la imagen para controlar. Pulsa "+releaseKey+" para volver.":"Solo imagen.")
+                        Spacer();revoke
+                    }
                 }
             }
         }
@@ -403,13 +417,17 @@ struct DirectReady:View {
                     Guidance(text:(files.streaming ? "Hasta 300 GB por archivo.":"El otro equipo admite hasta 25 MiB.")+" Quien recibe elige dónde guardarlo.")
                 }
                 Spacer()
-                Button(files.preparing ? "Preparando…" : (files.canBatch ? "Enviar archivos…":"Enviar archivo…"),action:send)
-                    .buttonStyle(KiwyAction()).disabled(!model.allowFiles || files.preparing || files.outgoing != nil || files.sendingBatch != nil || files.incomingOfferID != nil)
+                if let token=files.incomingOfferID,files.reviewingOfferID==nil {
+                    Button("Revisar envío"){files.reviewOffer(token)}.buttonStyle(KiwyAction())
+                } else {
+                    Button(files.preparing ? "Preparando…" : (files.canBatch ? "Enviar archivos…":"Enviar archivo…"),action:send)
+                        .buttonStyle(KiwyAction()).disabled(!model.allowFiles || files.preparing || files.outgoing != nil || files.sendingBatch != nil || files.incomingOfferID != nil)
+                }
             }
-            if let token=files.incomingOfferID {
+            if let token=files.reviewingOfferID {
                 Divider()
-                if model.requested {Guidance(text:"Control en pausa mientras eliges qué guardar.")}
-                ReceiveSelection(files:files).id(token)
+                if model.creating && model.requested {Guidance(text:"Control en pausa mientras eliges qué guardar.")}
+                ReceiveSelection(files:files).background(RevealFileReview()).id(token)
             } else if let file=files.incoming,let url=files.destination {
                 Divider()
                 Text("Recibiendo "+file.label).font(.headline).textSelection(.enabled)

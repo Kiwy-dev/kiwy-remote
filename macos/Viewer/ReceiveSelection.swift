@@ -89,6 +89,7 @@ struct ReceivePlan {
     @ObservedObject var files: DirectFiles
     private final class Editor: ObservableObject {
         let offerID: String?
+        weak var chooser: NSSavePanel?
         @Published var plan: ReceivePlan
         @Published var failure = ""
         @Published var resolving = false
@@ -106,7 +107,7 @@ struct ReceivePlan {
     }
 
     private var current: Bool {
-        editor.offerID != nil && files.incomingOfferID == editor.offerID && editor.plan.matches(files.incomingOffers)
+        editor.offerID != nil && files.reviewingOfferID == editor.offerID && editor.plan.matches(files.incomingOffers)
     }
     private var selected: [ReceivePlan.Row] { editor.plan.rows.filter(\.selected) }
     private var invalid: Bool { selected.contains { !DirectFile.safe($0.name) } }
@@ -166,6 +167,7 @@ struct ReceivePlan {
             Text("Los nombres repetidos se numeran.").font(.callout).foregroundStyle(.secondary)
         }
         .disabled(editor.resolving || !current)
+        .onDisappear { editor.chooser?.cancel(nil) }
     }
 
     private func size(_ bytes: Int) -> String {
@@ -205,9 +207,9 @@ struct ReceivePlan {
         .frame(minHeight: 30)
     }
 
-    private func chooseDestination(_ items: inout [ReceivePlan.Row]) -> URL? {
+    private func chooseDestination(_ items: inout [ReceivePlan.Row]) async -> URL? {
         let resume = files.pauseInput()
-        defer { resume() }
+        defer { editor.chooser = nil; resume() }
         let panel: NSSavePanel
         if items.count == 1 {
             panel = NSSavePanel()
@@ -225,7 +227,11 @@ struct ReceivePlan {
         }
         panel.canCreateDirectories = true
         panel.directoryURL = try? ReceiveFolders.standard.resolve(nil)
-        guard panel.runModal() == .OK, current, let url = panel.url else { return nil }
+        editor.chooser = panel
+        let response = await withCheckedContinuation { continuation in
+            panel.begin { continuation.resume(returning: $0) }
+        }
+        guard response == .OK, current, let url = panel.url else { return nil }
         if items.count == 1 {
             items[0].name = url.lastPathComponent
             return url.deletingLastPathComponent()
@@ -236,12 +242,13 @@ struct ReceivePlan {
     private func save(choose: Bool) {
         guard current, !editor.resolving, !invalid, !selected.isEmpty else { return }
         editor.failure = ""
-        var items = selected
-        let folder = choose ? chooseDestination(&items) : nil
-        guard current, !choose || folder != nil else { return }
         editor.resolving = true
-        Task {
+        Task { [selected] in
             defer { editor.resolving = false }
+            guard current else { return }
+            var items = selected
+            let folder = choose ? await chooseDestination(&items) : nil
+            guard current, !choose || folder != nil else { return }
             do {
                 let destinations = try await Task.detached(priority: .userInitiated) { [items] in
                     let directory = try folder ?? ReceiveFolders.standard.resolve(nil)

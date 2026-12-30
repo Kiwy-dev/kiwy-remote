@@ -5,6 +5,7 @@ struct VolatileIdentity:QuickCredential {
     private let value:String
     init()throws {value=try QuickIdentity.generate()}
     func loadOrCreate(origin:String)throws->String {value}
+    func rotate(origin:String,expectedTag:String)throws->String {throw QuickDeviceCredential.Issue.unavailable}
     func forget(origin:String)throws{}
 }
 

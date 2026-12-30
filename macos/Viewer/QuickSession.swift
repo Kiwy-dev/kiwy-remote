@@ -30,12 +30,38 @@ private struct QuickMessage:Decodable {
         QuickIdentity.origin(origin)==QuickIdentity.defaultOrigin && previewTag != nil
     }
     var foregroundVisible=true
+    private static let concealKey="KiwyHideFixedID"
+    @Published private(set) var hideFixed=false
+    @Published private(set) var temporaryUntil:Date?
+    // A temporary number is never a fallback for the permanent identity or vice versa.
+    // Keep it out of the accessibility tree, selection and copy actions as well.
+    var displayedNumber:String? {
+        if temporary {return stage == .listening && !number.isEmpty ? number:nil}
+        if hideFixed {return nil}
+        return number.isEmpty ? previewNumber:number
+    }
+    func concealFixed(_ value:Bool) {
+        guard !temporary,stage == .idle || stage == .listening else{return}
+        preferences?.set(value,forKey:Self.concealKey)
+        hideFixed=value
+        if value {dial=""}
+    }
+    private var expiryTask:Task<Void,Never>?
+    var temporary:Bool {temporaryUntil != nil}
+    @Published private(set) var codeOccupied=false
+    @Published private(set) var retrying=false
+    private var retryTask:Task<Void,Never>?,probeTask:Task<Void,Never>?
+    private var failures=0
+    // The window supplies its unlock check. Never start a fresh registration
+    // while the session is locked, after a pause, or in an alternative mode.
+    var mayRestore:()->Bool={true}
+    private var wantsListener:Bool {background || (foregroundVisible && foregroundEnabled)}
     @Published private(set) var automatic=false
     private(set) var localTag:String?
     @Published private(set) var peer:QuickPeer?
     @Published private(set) var activeOrigin=""
     @Published var origin="" {
-        didSet { if origin != oldValue {previewNumber=nil;previewTag=nil;background=false} }
+        didSet { if origin != oldValue {cancelRetry();previewNumber=nil;previewTag=nil;background=false} }
     }
     @Published var name="Mi Mac"
     @Published var dial=""
@@ -59,6 +85,7 @@ private struct QuickMessage:Decodable {
     init(history:DirectHistory,credential:QuickCredential=QuickDeviceCredential(),preferences:UserDefaults?=nil,pinStore:TransferPIN?=nil,policy:@escaping()->QuickPolicy={QuickPolicy()}) {
         direct=DirectSession(.create,pinStore:pinStore)
         self.history=history;self.credential=credential;self.preferences=preferences;makePolicy=policy
+        hideFixed=preferences?.bool(forKey:Self.concealKey) ?? false
         direct.event={ [weak self] event in self?.handleDirect(event) }
         direct.files.trustedSender={ [weak self] in
             guard let self,self.stage == .live,let peer=self.peer else{return false}
@@ -67,6 +94,7 @@ private struct QuickMessage:Decodable {
     }
     private let storageError="No se pudo abrir la identidad cifrada. Desbloquea esta Mac y vuelve a intentarlo. Si restauraste el archivo en otra Mac, olvida el código en Ajustes para generar otro."
     func setBackground(_ value:Bool){
+        guard !temporary else{return}
         guard stage == .idle || stage == .listening else{return}
         if value {
             if previewTag==nil {prepareNumber()}
@@ -76,6 +104,7 @@ private struct QuickMessage:Decodable {
             background=true
             if stage == .idle {enable()}
         } else {
+            cancelRetry()
             preferences?.removeObject(forKey:Self.backgroundKey)
             preferences?.set(true,forKey:Self.pausedKey)
             background=false
@@ -100,6 +129,43 @@ private struct QuickMessage:Decodable {
     }
     func enable(){
         guard stage == .idle else{return}
+        cancelRetry()
+        beginListening()
+    }
+    // Register a disposable id for one incoming connection. It never replaces
+    // the stored credential, history binding or unattended grant.
+    func startTemporary(duration:TimeInterval=600){
+        guard stage == .idle || stage == .listening, duration>=1,duration<=600 else{return}
+        if !temporary {concealFixed(true)}
+        dial=""
+        stop()
+        beginListening(temporaryDuration:duration)
+    }
+    func returnToFixed(){
+        guard temporary,stage == .listening || stage == .ring || stage == .calling else{return}
+        let resume=wantsListener
+        stop()
+        if resume {
+            retrying=true
+            restoreListener()
+        }
+    }
+    func rotateCode(expectedNumber:String){
+        guard !temporary,stage == .idle || stage == .listening,
+              let host=QuickIdentity.origin(origin),let currentTag=previewTag,
+              previewNumber==expectedNumber else{return}
+        do {
+            let fresh=try credential.rotate(origin:host,expectedTag:currentTag)
+            let tag=QuickIdentity.tag(fresh)
+            stop()
+            previewTag=tag;previewNumber=QuickIdentity.number(tag)
+            history.invalidateLocalIdentity(origin:host,keeping:tag)
+            if background {preferences?.set(tag,forKey:Self.backgroundKey)}
+            activateCode()
+        } catch {notice="No se pudo cambiar el código. Desbloquea esta Mac y vuelve a intentarlo."}
+    }
+    private func beginListening(temporaryDuration:TimeInterval?=nil){
+        guard stage == .idle else{return}
         guard let normalized=QuickIdentity.origin(origin),var url=URLComponents(string:normalized) else{
             notice="Ingresa solo el origen HTTPS de un servidor de Kiwy de confianza.";return
         }
@@ -108,13 +174,23 @@ private struct QuickMessage:Decodable {
         url.scheme="wss";url.path="/v2/live"
         guard let endpoint=url.url else{return}
         do {
-            let secret=try credential.loadOrCreate(origin:normalized)
+            let secret=try temporaryDuration == nil ? credential.loadOrCreate(origin:normalized) : QuickIdentity.generate()
             guard DirectFile.validSHA(secret) else{throw CocoaError(.fileReadCorruptFile)}
             let tag=QuickIdentity.tag(secret)
-            if background && tag != previewTag {
+            if temporaryDuration == nil && background && tag != previewTag {
                 setBackground(false);prepareNumber()
                 notice="Cambió el código de esta Mac. Vuelve a activar las solicitudes en segundo plano."
                 return
+            }
+            if let seconds=temporaryDuration {
+                guard QuickIdentity.number(tag) != previewNumber else{notice="Prueba generar otro código temporal.";return}
+                let deadline=Date().addingTimeInterval(seconds)
+                temporaryUntil=deadline
+                expiryTask=Task { [weak self] in
+                    try? await Task.sleep(nanoseconds:UInt64(seconds*1_000_000_000))
+                    guard !Task.isCancelled,let self,self.temporaryUntil==deadline else{return}
+                    self.returnToFixed()
+                }
             }
             expectedTag=tag
             stage = .connecting;notice="";activeOrigin=normalized;origin=normalized;name=alias
@@ -126,7 +202,8 @@ private struct QuickMessage:Decodable {
             ws.maximumMessageSize=32768
             session=client;socket=ws;ws.resume()
             limit(25)
-            send(["t":"hello","key":secret,"platform":"macos","name":alias])
+            let publicName=temporaryDuration == nil ? alias:"Asistencia temporal"
+            send(["t":"hello","key":secret,"platform":"macos","name":publicName,"recover":"1"])
             listenTask=Task { [weak self] in
                 do {
                     while !Task.isCancelled {
@@ -141,7 +218,7 @@ private struct QuickMessage:Decodable {
                 } catch {
                     if let self,self.socket===ws,!self.open {
                         if self.exchanged {self.retireSocket()}
-                        else {self.stop("Se perdió la conexión al servidor. Revisa el dominio, el certificado y tu red.")}
+                        else {self.transportLost("Se perdió la conexión al servidor. Revisa el dominio, el certificado y tu red.")}
                     }
                 }
             }
@@ -165,13 +242,14 @@ private struct QuickMessage:Decodable {
         }
         Task { [weak self] in
             do {try await ws.send(.string(text))}
-            catch {if let self,self.socket===ws,!self.open {self.stop("No se pudo contactar al servidor.")}}
+            catch {if let self,self.socket===ws,!self.open {self.transportLost("No se pudo contactar al servidor.")}}
             if complete,let self,self.socket===ws {self.retireSocket()}
         }
     }
     // A deliberate click can register this Mac and place one call. Never
     // replay a pending dial after a cancellation or a failed registration.
     func connect(){
+        guard temporary || !hideFixed else{return}
         if stage == .listening {call();return}
         guard stage == .idle,let id=DirectContact.number(dial) else{return}
         requestedID=id
@@ -179,12 +257,14 @@ private struct QuickMessage:Decodable {
         if stage == .idle {requestedID=nil}
     }
     func call(){
-        guard stage == .listening else{return}
-        guard let id=DirectContact.number(dial),id != number else{notice="Escribe los 12 dígitos de otro equipo.";return}
+        guard stage == .listening,temporary || !hideFixed else{return}
+        if let deadline=temporaryUntil,Date()>=deadline {returnToFixed();return}
+        guard let id=DirectContact.number(dial),id != number,id != previewNumber else{notice="Escribe los 12 dígitos de otro equipo.";return}
         requestedID=id;stage = .calling;notice="";limit(65)
         send(["t":"call","id":id])
     }
     func reconnect(_ item:DirectContact){
+        guard !temporary,!hideFixed else{return}
         guard item.saved,let id=item.number,let host=item.origin,let tag=item.tag,
               QuickIdentity.number(tag)==id,history.contact(host,id)?.tag==tag else{return}
         dial=id
@@ -193,7 +273,7 @@ private struct QuickMessage:Decodable {
         origin=host;connect()
     }
     func canEnableTrust(_ item:DirectContact)->Bool {
-        guard item.canTrust,let binding=item.binding,activeOrigin==binding.origin,
+        guard !temporary,!hideFixed,item.canTrust,let binding=item.binding,activeOrigin==binding.origin,
               localTag==binding.localTag,number==binding.localNumber else{return false}
         if stage == .listening {return true}
         return stage == .live && recordID==item.id && direct.verifies &&
@@ -210,12 +290,12 @@ private struct QuickMessage:Decodable {
         return ok
     }
     private func permitsAutomatic(_ peer:QuickPeer)->Bool {
-        guard callee,let localTag,QuickIdentity.number(localTag)==number else{return false}
+        guard !temporary,callee,let localTag,QuickIdentity.number(localTag)==number else{return false}
         return history.isTrusted(origin:activeOrigin,localTag:localTag,peer:peer)
     }
     private let permissionNotice="Desbloquea esta Mac y comprueba los permisos de Grabación de pantalla y Accesibilidad. La pantalla sigue privada."
     func allowControl(for expected:QuickPeer){
-        guard callee,stage == .ring || stage == .live,let rid,peer==expected,let localTag,
+        guard !temporary,callee,stage == .ring || stage == .live,let rid,peer==expected,let localTag,
               let binding=QuickBinding(origin:activeOrigin,localTag:localTag,peer:expected),
               binding.localNumber==number,direct.screen == .idle,!direct.files.busy else{return}
         guard let display=PairControlSafety.readyMainDisplay() else{notice=permissionNotice;return}
@@ -246,6 +326,7 @@ private struct QuickMessage:Decodable {
     }
     func accept(){
         guard stage == .ring,let rid else{return}
+        if let deadline=temporaryUntil,Date()>=deadline {returnToFixed();return}
         stage = .accepting;limit(15)
         send(["t":"accept","rid":rid])
     }
@@ -259,16 +340,24 @@ private struct QuickMessage:Decodable {
         else {stop()}
     }
     private func receive(_ msg:QuickMessage) {
+        probeTask?.cancel();probeTask=nil
         switch msg.t {
         case "hello":
             guard stage == .connecting,let id=msg.id,let tag=msg.tag,tag==expectedTag,QuickIdentity.number(tag)==id else{
                 stop("El servidor no confirmó la identidad de esta Mac.");return
             }
-            timeout?.cancel();number=id;previewNumber=id;previewTag=tag;expectedTag=nil;localTag=tag
-            history.invalidateLocalIdentity(origin:activeOrigin,keeping:tag)
-            stage = .listening;event?("number")
+            failures=0
+            timeout?.cancel();number=id;expectedTag=nil;localTag=tag
+            if !temporary {
+                previewNumber=id;previewTag=tag
+                history.invalidateLocalIdentity(origin:activeOrigin,keeping:tag)
+            }
+            stage = .listening
+            if let deadline=temporaryUntil,Date()>=deadline {returnToFixed();return}
+            event?("number")
             if let requestedID {dial=requestedID;self.requestedID=nil;call()}
         case "ring","calling":
+            if let deadline=temporaryUntil,Date()>=deadline {returnToFixed();return}
             let incoming=msg.t=="ring"
             guard let callID=msg.rid,DirectFile.validID(callID),rid==nil,
                   let other=msg.peer,other.valid,other.id != number,
@@ -291,6 +380,7 @@ private struct QuickMessage:Decodable {
         case "accepted":
             guard let rid,msg.rid==rid,let peer,
                   (callee ? stage == .accepting : stage == .calling) else{return}
+            if stage == .calling,let deadline=temporaryUntil,Date()>=deadline {returnToFixed();return}
             if automatic && !permitsAutomatic(peer) {cancel();return}
             stage = .negotiating
             progress=callee ? "Buscando una ruta directa…":"Esperando la invitación del otro equipo…"
@@ -323,7 +413,9 @@ private struct QuickMessage:Decodable {
                          "duplicate":"El número ya está conectado en otra sesión.","invalid":"Revisa el número y el nombre.",
                          "expired":"La solicitud venció.","unavailable":"El servicio no está disponible."]
             let reason=reasons[msg.reason ?? ""] ?? "El servidor no pudo conectar los equipos."
-            if number.isEmpty || msg.reason=="duplicate" {stop(reason)} else {reset(reason)}
+            if msg.reason=="duplicate" {
+                transportLost("El servidor aún marca este código como ocupado. Reintenta en un momento o usa QR. Tus equipos siguen guardados.",duplicate:true)
+            } else if number.isEmpty {stop(reason)} else {reset(reason)}
         case "ping":send(["t":"pong"])
         default:break
         }
@@ -346,8 +438,10 @@ private struct QuickMessage:Decodable {
             guard open,stage == .negotiating else{return}
             timeout?.cancel();stage = .live
             if automatic && !permitsAutomatic(peer) {stop("Se retiró la confianza. Conexión finalizada.");return}
-            recordID=history.record(origin:activeOrigin,peer:peer,localTag:localTag)
-            startAuthorizedControl()
+            if !temporary {
+                recordID=history.record(origin:activeOrigin,peer:peer,localTag:localTag)
+                startAuthorizedControl()
+            }
             event?("verified")
         case "error","closed":endSession(direct.notice)
         default:event?(eventName)
@@ -358,14 +452,76 @@ private struct QuickMessage:Decodable {
         timeout=Task { [weak self] in
             try? await Task.sleep(nanoseconds:seconds*1_000_000_000)
             guard !Task.isCancelled,let self,self.stage != .live else{return}
-            if self.stage == .negotiating && self.exchanged {
+            if self.stage == .connecting {
+                self.transportLost("El servidor tardó demasiado en activar el código.")
+            } else if self.stage == .negotiating && self.exchanged {
                 self.stop(DirectCode.Issue.noRoute.localizedDescription)
             } else {
                 self.stop("No se recibió respuesta a tiempo. Comprueba que Kiwy esté abierto en ambos equipos y vuelve a intentarlo.")
             }
         }
     }
+    static func retryDelay(_ count:Int,duplicate:Bool)->UInt64? {
+        // An actual second copy must not keep challenging a healthy listener.
+        if duplicate && count>=2 {return nil}
+        return [3,10,30,60,120][min(count,4)]
+    }
+    private func cancelRetry(){
+        retryTask?.cancel();retryTask=nil
+        retrying=false;failures=0;codeOccupied=false
+    }
+    private func transportLost(_ message:String,duplicate:Bool=false){
+        let count=failures,host=activeOrigin,tag=previewTag
+        let eligible=wantsListener && (stage == .connecting || stage == .listening)
+        stop(message)
+        codeOccupied=duplicate
+        guard eligible,let tag,let delay=Self.retryDelay(count,duplicate:duplicate) else{return}
+        failures=count+1;retrying=true
+        notice=duplicate ? "Comprobando si quedó una conexión anterior. Kiwy reintentará en \(delay) s." :
+            "Se perdió la conexión. Kiwy reintentará en \(delay) s."
+        retryTask=Task { [weak self] in
+            try? await Task.sleep(nanoseconds:delay*1_000_000_000)
+            guard !Task.isCancelled,let self,self.retrying,self.stage == .idle,
+                  self.wantsListener,self.origin==host,self.previewTag==tag else{return}
+            self.restoreListener()
+        }
+    }
+    private func restoreListener(){
+        guard mayRestore() else{notice="La recepción se reanudará al desbloquear la Mac.";return}
+        retryTask?.cancel();retryTask=nil;retrying=false;codeOccupied=false
+        beginListening()
+    }
+    func prepareForSleep(){
+        guard stage == .listening || (stage == .connecting && requestedID==nil) else{return}
+        if temporary && !wantsListener {stop();return}
+        guard wantsListener else{return}
+        // Best effort before network interfaces go down. An unexpected loss
+        // can still leave a stale registration at a legacy coordinator.
+        stop()
+        retrying=true
+        notice="La recepción se reanudará al despertar la Mac."
+    }
+    func restartListener(){
+        guard stage == .listening || stage == .idle else{return}
+        stop()
+        activateCode()
+    }
+    // Check the actual signaling path once after wake. A healthy listener
+    // stays registered. Never replay a call, file or screen permission.
+    func checkListener(){
+        guard wantsListener,mayRestore() else{return}
+        if stage == .idle && retrying {restoreListener();return}
+        guard stage == .listening,let ws=socket,probeTask==nil else{return}
+        probeTask=Task { [weak self] in
+            try? await Task.sleep(nanoseconds:9_000_000_000)
+            guard !Task.isCancelled,let self,self.socket===ws else{return}
+            self.probeTask=nil
+            if self.stage == .listening {self.transportLost("El servidor no respondió al despertar la Mac.")}
+        }
+        send(["t":"ping"])
+    }
     private func retireSocket(){
+        probeTask?.cancel();probeTask=nil
         listenTask?.cancel();listenTask=nil
         socket?.cancel(with:.normalClosure,reason:nil);socket=nil
         session?.invalidateAndCancel();session=nil
@@ -376,6 +532,7 @@ private struct QuickMessage:Decodable {
         automatic=false;progress="";rid=nil;requestedID=nil;peer=nil;sent=false;exchanged=false;callee=false;open=false
         direct.stop();recordID=nil
         stage=socket==nil ? .idle:.listening;notice=message
+        if let deadline=temporaryUntil,Date()>=deadline {returnToFixed();return}
         if !message.isEmpty {event?("error")}
     }
     // Restore only the listener. A new call must revalidate any saved grant.
@@ -385,9 +542,12 @@ private struct QuickMessage:Decodable {
         if resume {enable()}
     }
     func stop(_ message:String=""){
+        if temporary {dial=""}
+        expiryTask?.cancel();expiryTask=nil;temporaryUntil=nil
+        cancelRetry()
         retireSocket();number="";activeOrigin="";localTag=nil
         reset(message)
         if message.isEmpty {event?("closed")}
     }
-    deinit {listenTask?.cancel();timeout?.cancel();socket?.cancel();session?.invalidateAndCancel()}
+    deinit {expiryTask?.cancel();retryTask?.cancel();probeTask?.cancel();listenTask?.cancel();timeout?.cancel();socket?.cancel();session?.invalidateAndCancel()}
 }

@@ -43,6 +43,7 @@ struct QuickPeer:Codable,Equatable {
 /// No keychain lookup, migration or password fallback, even for older installs.
 protocol QuickCredential {
     func loadOrCreate(origin:String)throws->String
+    func rotate(origin:String,expectedTag:String)throws->String
     func forget(origin:String)throws
 }
 
@@ -95,7 +96,7 @@ struct QuickDeviceCredential:QuickCredential {
         return secret
     }
 
-    private func withStorage<T>(_ origin:String,_ action:(Int32,String)throws->T)throws->T {
+    private func withStorage<T>(_ origin:String,exclusive:Bool=false,_ action:(Int32,String)throws->T)throws->T {
         guard let folder,QuickIdentity.origin(origin)==origin else{throw Issue.invalid}
         let fm=FileManager.default
         try fm.createDirectory(at:folder,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
@@ -103,7 +104,10 @@ struct QuickDeviceCredential:QuickCredential {
         guard dir>=0 else{throw Issue.storage}
         defer{close(dir)}
         var info=stat()
-        guard fstat(dir,&info)==0,info.st_uid==geteuid(),info.st_mode & 0o077 == 0 else{throw Issue.storage}
+        // The directory stays stable across renames. Concurrent first launches can
+        // still race to create the same file, but rotation and removal run alone.
+        guard fstat(dir,&info)==0,info.st_uid==geteuid(),info.st_mode & 0o077 == 0,
+              flock(dir,(exclusive ? LOCK_EX:LOCK_SH) | LOCK_NB)==0 else{throw Issue.storage}
         return try action(dir,DirectCode.sha(Data(origin.utf8))+".sealed")
     }
     private func read(_ dir:Int32,_ name:String)throws->Data? {
@@ -118,27 +122,45 @@ struct QuickDeviceCredential:QuickCredential {
               let data=try file.read(upToCount:8193),data.count==info.st_size else{throw Issue.invalid}
         return data
     }
+    private func withCandidate(_ dir:Int32,origin:String,_ commit:(String,String)throws->String)throws->String {
+        let data=try seal(origin)
+        let temp="."+UUID().uuidString
+        let fd=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600)
+        guard fd>=0 else{throw Issue.storage}
+        defer{unlinkat(dir,temp,0)}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        try file.write(contentsOf:data)
+        try file.synchronize()
+        try file.close()
+        guard let written=try read(dir,temp),written==data else{throw Issue.storage}
+        return try commit(temp,unseal(written,origin:origin))
+    }
     func loadOrCreate(origin:String)throws->String {
         try withStorage(origin){ dir,name in
             if let data=try read(dir,name) {return try unseal(data,origin:origin)}
-            let data=try seal(origin)
-            let secret=try unseal(data,origin:origin)
-            let temp="."+UUID().uuidString
-            let fd=openat(dir,temp,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600)
-            guard fd>=0 else{throw Issue.storage}
-            defer{unlinkat(dir,temp,0)}
-            let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
-            try file.write(contentsOf:data)
-            try file.synchronize()
-            try file.close()
-            // A concurrent launch must reuse the winning credential, never replace it.
-            if renameatx_np(dir,temp,dir,name,UInt32(RENAME_EXCL))==0 {return secret}
-            guard errno==EEXIST,let existing=try read(dir,name) else{throw Issue.storage}
-            return try unseal(existing,origin:origin)
+            return try withCandidate(dir,origin:origin){temp,secret in
+                // A concurrent launch must reuse the winning credential, never replace it.
+                if renameatx_np(dir,temp,dir,name,UInt32(RENAME_EXCL))==0 {return secret}
+                guard errno==EEXIST,let existing=try read(dir,name) else{throw Issue.storage}
+                return try unseal(existing,origin:origin)
+            }
+        }
+    }
+    func rotate(origin:String,expectedTag:String)throws->String {
+        try withStorage(origin,exclusive:true){dir,name in
+            guard DirectFile.validSHA(expectedTag),let current=try read(dir,name),
+                  try QuickIdentity.tag(unseal(current,origin:origin))==expectedTag else{throw Issue.invalid}
+            return try withCandidate(dir,origin:origin){temp,secret in
+                guard QuickIdentity.number(QuickIdentity.tag(secret)) != QuickIdentity.number(expectedTag),
+                      try read(dir,name)==current else{throw Issue.invalid}
+                // Commit only after verifying both files. Failure leaves the old identity intact.
+                guard renameat(dir,temp,dir,name)==0 else{throw Issue.storage}
+                return secret
+            }
         }
     }
     func forget(origin:String)throws {
-        try withStorage(origin){dir,name in
+        try withStorage(origin,exclusive:true){dir,name in
             guard unlinkat(dir,name,0)==0 || errno==ENOENT else{throw Issue.storage}
         }
     }

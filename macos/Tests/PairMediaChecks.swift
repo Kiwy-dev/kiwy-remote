@@ -15,6 +15,12 @@ import WebRTC
             precondition(!KiwyICE.usableSnapshot(invalid,elapsed:.seconds(12)))
         }
         print("PASS · ICE con STUN parcial, solo red local y descarte de rutas inválidas")
+        precondition(!Controls.forwardsPointer(1,touchOnly:true))
+        for type:UInt8 in 1...4 {
+            precondition(Controls.forwardsPointer(type,touchOnly:false))
+            if type != 1 {precondition(Controls.forwardsPointer(type,touchOnly:true))}
+        }
+        print("PASS · Android conserva pulsar, soltar y desplazar sin enviar movimientos intermedios")
         let area=CGRect(x:0,y:34,width:640,height:320)
         let phone=PairRemoteSurface.fit(CGSize(width:1080,height:2160),inside:area)
         precondition(phone==CGRect(x:240,y:34,width:160,height:320))
@@ -53,7 +59,10 @@ import WebRTC
             try await Task.sleep(nanoseconds:100_000_000)
         }
         precondition(client.view.subviews.count==1)
+        _=await client.viewerMetrics()
         client.stop()
+        let endedMetrics=await client.viewerMetrics()
+        precondition(endedMetrics==nil)
         precondition(client.view.subviews.isEmpty)
         host.stop()
         precondition(host.sharedTarget==nil)

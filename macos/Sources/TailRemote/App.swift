@@ -119,6 +119,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     return (entry.url, entry.name)
                 }
             },
+            uploadCompleted: { bytes in
+                Task { @MainActor in SavedFileNotice.received(bytes:bytes) }
+            },
             closeMedia: { [host] id in
                 await MainActor.run { host.media.close(sessionID: id) }
             }
@@ -222,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let hadInitialSnapshot = self.lastNetworkPathStatus != nil
                     self.lastNetworkPathStatus = status
                     if hadInitialSnapshot && status == .satisfied {
+                        self.home?.networkAvailable()
                         self.tailnetRecovery.handleNetworkSatisfied(isConnected: self.host.access != nil)
                     }
                 }

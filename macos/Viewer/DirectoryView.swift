@@ -1,7 +1,42 @@
 import SwiftUI
 
+private extension Directory {
+    var privateOrigin:URL? {
+        guard let status,status.networkError?.isEmpty != false else{return nil}
+        return status.url.flatMap(PrivateAddress.parse)
+    }
+}
+
+struct TailscaleShortcuts:View {
+    @ObservedObject var store:Directory
+    let discover,share:()->Void
+
+    var body:some View {
+        if store.privateOrigin != nil {
+            HStack(spacing:10) {
+                Label("Tailscale",systemImage:"network").font(.headline).foregroundStyle(KiwyStyle.tint)
+                Spacer()
+                Button("Detectar equipos",action:discover)
+                Button("Compartir esta Mac",action:share)
+            }
+            .padding(12)
+            .background(KiwyStyle.tint.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
+        }
+    }
+}
+
 struct DirectoryView: View {
     @ObservedObject var store: Directory
+    private final class Checks:ObservableObject {
+        @Published var results=[URL:Bool]()
+        @Published var version=0
+    }
+    private struct Lookup:Equatable {
+        let urls:[URL]
+        let version:Int
+    }
+    @StateObject private var checks=Checks()
+    @Environment(\.controlActiveState) private var windowState
     let sharing: Bool
     let open: (String) -> Void
     let back: () -> Void
@@ -86,11 +121,31 @@ struct DirectoryView: View {
 
     @ViewBuilder func devices(_ info:Login) -> some View {
         let rows=(info.devices ?? []).filter { d in
-            !d.viewer && !d.url.isEmpty && (local || d.host)
+            !d.viewer && TailscalePortal.desktop(d.os) && (local ? d.mine && !d.host : d.host && !d.url.isEmpty)
         }.sorted { $0.favorite && !$1.favorite }
+        let origin=local && info.authenticated && !sharing ? store.privateOrigin:nil
+        let targets=portalTargets(rows,origin:origin,accountURL:info.url)
+        let urls=Array(Set(targets.values)).sorted{$0.absoluteString<$1.absoluteString}
+        let lookup=Lookup(urls:windowState == .key ? Array(urls.prefix(TailscalePortal.limit)):[],version:checks.version)
         if local {
-            Text("Elige un equipo de la red. Abre Kiwy Remote en el otro equipo y autoriza esta Mac.")
-                .foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            HStack {
+                Guidance(text:"Buscamos Kiwy en tus computadoras. Para conectarte, autoriza esta Mac en el otro equipo.")
+                Spacer()
+                if !urls.isEmpty {
+                    Button {checks.version+=1} label:{Label("Actualizar",systemImage:"arrow.clockwise")}
+                        .disabled(lookup.urls.isEmpty || lookup.urls.contains{checks.results[$0]==nil})
+                }
+            }
+            .task(id:lookup) {
+                guard !Task.isCancelled else{return}
+                checks.results.removeAll()
+                await TailscalePortal.check(lookup.urls) {url,ok in
+                    if !Task.isCancelled {checks.results[url]=ok}
+                }
+            }
+            if urls.count>TailscalePortal.limit {
+                Guidance(text:"Se comprueban hasta \(TailscalePortal.limit) equipos por consulta. Puedes usar el enlace privado de los demás.")
+            }
         }
         if rows.isEmpty {
             Text("No hay equipos disponibles. Puedes usar el enlace de Tailscale del otro equipo.").card()
@@ -101,7 +156,8 @@ struct DirectoryView: View {
                     .font(.title2).foregroundStyle(.tint).frame(width:36,height:36)
                 VStack(alignment:.leading,spacing:4){
                     Text(d.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                    Text(d.os+" · "+(d.online ? (local ? "En línea · acceso sin comprobar" : "Kiwy autorizado"):"Sin conexión")).foregroundStyle(.secondary)
+                    Text(d.os+" · "+availability(d,url:targets[d.id],lookup:lookup))
+                        .foregroundStyle(targets[d.id].flatMap{checks.results[$0]}==true ? KiwyStyle.tint:Color.secondary)
                         .fixedSize(horizontal:false,vertical:true)
                 }.help(d.details)
                 Spacer()
@@ -113,9 +169,26 @@ struct DirectoryView: View {
                 }
                 Button("Conectar") {
                     if d.host {store.connect(d)} else {open(d.url)}
-                }.buttonStyle(KiwyAction()).disabled(!d.online).accessibilityLabel(("Conectar a ")+d.name)
+                }.buttonStyle(KiwyAction()).disabled(!d.online || (local && targets[d.id]==nil)).accessibilityLabel(("Conectar a ")+d.name)
             }.card()
         }
+    }
+
+    private func portalTargets(_ rows:[Device],origin:URL?,accountURL:String?)->[String:URL] {
+        guard let origin,accountURL.flatMap(PrivateAddress.parse)==origin else{return [:]}
+        var targets=[String:URL]()
+        for d in rows where d.online && d.mine && !d.host && !d.viewer {
+            targets[d.id]=TailscalePortal.address(d.url,local:origin)
+        }
+        return targets
+    }
+
+    private func availability(_ device:Device,url:URL?,lookup:Lookup)->String {
+        if !device.online {return "Sin conexión"}
+        if !local {return "Kiwy autorizado"}
+        guard let url,lookup.urls.contains(url) else{return "Kiwy sin comprobar"}
+        guard let ok=checks.results[url] else{return "Comprobando Kiwy…"}
+        return ok ? "Kiwy disponible":"No se pudo comprobar Kiwy"
     }
 }
 

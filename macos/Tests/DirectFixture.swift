@@ -59,6 +59,16 @@ import WebRTC
                 guard let quick else{emit("error");continue}
                 if quick.stage != .idle {quick.stop()}
                 quick.enable()
+            case "temporary":quick?.startTemporary(duration:item["seconds"] as? Double ?? 600)
+            case "fixed":quick?.returnToFixed()
+            case "visibleID":
+                if let quick {emit(quick.displayedNumber == nil ? "hidden":"displayed",["id":quick.displayedNumber ?? ""])}
+            case "reveal":quick?.concealFixed(false)
+            case "background":quick?.setBackground(true)
+            case "pause":quick?.setBackground(false)
+            case "sleep":quick?.prepareForSleep()
+            case "wake":quick?.checkListener()
+            case "restore":quick?.restartListener()
             case "hangup":quick?.stop()
             case "save":
                 if let quick,let id=quick.recordID {quick.history.setSaved(id,true);emit("starred")}

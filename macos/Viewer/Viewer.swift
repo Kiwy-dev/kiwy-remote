@@ -113,9 +113,13 @@ final class PrivateEndpoint {
     @Published var loaded = false
     private var generation = 0
     private var job: Task<Void,Never>?
-    func cancel() {
+    var hasViewer: Bool { desktop != nil || windowsDesktop != nil }
+    func cancelRequest() {
         generation += 1
         job?.cancel()
+    }
+    func cancel() {
+        cancelRequest()
         closeDesktop()
     }
     func closeDesktop() { desktop?.close(); desktop=nil;windowsDesktop?.close();windowsDesktop=nil }
@@ -135,7 +139,12 @@ final class PrivateEndpoint {
                 do { latest = try await api.request("kiwy/me") }
                 catch {
                     latest = nil
-                    if !Task.isCancelled && !busy && generation == epoch { loaded=true; message = error.localizedDescription }
+                    if !Task.isCancelled && !busy && generation == epoch {
+                        if origin == PrivateEndpoint.local {
+                            account=nil; qr=nil; pairing=false; copied=false; pending=nil
+                        }
+                        loaded=true; message = error.localizedDescription
+                    }
                 }
                 if !Task.isCancelled && !busy && pending == nil && generation == epoch, let latest {
                     loaded = true

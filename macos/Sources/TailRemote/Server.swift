@@ -100,6 +100,7 @@ actor HostHTTPServer {
     private let webRoot: URL
     private let handler: Handler
     private let createUpload: UploadCreator
+    private let uploadCompleted: @Sendable (Int64) -> Void
     private let closeMedia: @Sendable (String) async -> Void
     private let downloadLookup: DownloadLookup
     private let appleTouchIconProvider: (@Sendable () -> Data?)?
@@ -148,6 +149,7 @@ actor HostHTTPServer {
         handler: @escaping Handler,
         createUpload: @escaping UploadCreator,
         downloadLookup: @escaping DownloadLookup,
+        uploadCompleted: @escaping @Sendable (Int64) -> Void = { _ in },
         closeMedia: @escaping @Sendable (String) async -> Void = { _ in },
         appleTouchIconProvider: (@Sendable () -> Data?)? = nil,
         pacer: HTTPTransferPacer = .shared
@@ -157,6 +159,7 @@ actor HostHTTPServer {
         self.webRoot = webRoot
         self.handler = handler
         self.createUpload = createUpload
+        self.uploadCompleted = uploadCompleted
         self.closeMedia = closeMedia
         self.downloadLookup = downloadLookup
         self.appleTouchIconProvider = appleTouchIconProvider
@@ -593,6 +596,7 @@ actor HostHTTPServer {
                 }
                 throw error
             }
+            uploadCompleted(bytesWritten)
             return try .json([
                 "name": targetURL.lastPathComponent,
                 "path": storedPath,

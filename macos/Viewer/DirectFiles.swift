@@ -22,6 +22,7 @@ import Combine
         let id:String
         let token=UUID().uuidString
         let files:[DirectFile]
+        var reviewing=false
         var batch:Bool {files.count>1}
         @MainActor init?(_ packet:DirectPacket,link:DirectLink){
             guard let id=packet.id,DirectFile.validID(id) else{return nil}
@@ -40,6 +41,16 @@ import Combine
     @Published private var pending:Offer?
     var incomingOffers:[DirectFile] {pending?.files ?? []}
     var incomingOfferID:String? {pending?.token}
+    var reviewingOfferID:String? {pending?.reviewing==true ? pending?.token:nil}
+    // Use the local offer token, never a reusable sender-provided file ID.
+    var noticeTokens:AnyPublisher<String?,Never> {
+        $pending.map {offer in offer?.reviewing==false ? offer?.token:nil}.removeDuplicates().eraseToAnyPublisher()
+    }
+    @discardableResult func reviewOffer(_ token:String)->Bool {
+        guard pending?.token==token,pending?.reviewing==false,link?.verified==true else{return false}
+        pending?.reviewing=true
+        return true
+    }
     @Published private(set) var receivingBatch:String?
     private var remaining:[(file:DirectFile,url:URL)]=[]
     @Published private(set) var sendingBatch:String?

@@ -205,7 +205,7 @@ enum DirectRole:String,Identifiable {
         mediaTask=Task { [weak self] in
             guard let self,self.link===link else{return}
             do {
-                let reply=try await self.media.answer(sdp:sdp,ice:link.ice)
+                let reply=try await self.media.answer(sdp:sdp,ice:link.ice,touchOnly:self.platform=="android")
                 guard self.link===link,link.send(DirectPacket(t:"answer",sdp:reply)) else{return}
                 self.screen = .watching;self.mediaTimeout?.cancel();self.event?("watching")
             } catch {if self.link===link {self.stop("No se pudo presentar la pantalla.")}}

@@ -207,7 +207,7 @@ private final class PairSession: ObservableObject {
                             } else {
                                 guard state.peerControl==true || !sdp.contains("m=application") else {throw AlertMessage("El equipo no anunció compatibilidad de control.")}
                                 notice="Preparando el visor…"
-                                let reply=try await media.answer(sdp:sdp,ice:state.ice ?? [])
+                                let reply=try await media.answer(sdp:sdp,ice:state.ice ?? [],touchOnly:otherPlatform=="android")
                                 try Task.checkCancellation()
                                 _=try await client.post("signal",["type":"answer","sdp":reply],token:key)
                             }
@@ -347,6 +347,9 @@ struct KiwyPairingView:View {
             HStack {
                 Label(model.peer,systemImage:model.otherPlatform=="android" ? "iphone":"desktopcomputer").font(.headline)
                 Spacer()
+                if model.watching && model.otherPlatform=="android" {
+                    AndroidGestureGuide(media:model.media,control:model.controlActive)
+                }
                 if model.sharing || model.watching {
                     StateBadge(text:model.controlActive ? "Ver y controlar":"Solo ver",
                                symbol:model.controlActive ? "cursorarrow":"eye",color:KiwyStyle.tint)
@@ -375,7 +378,7 @@ struct KiwyPairingView:View {
         }
         if model.watching {
             AssistanceVideo(canvas:model.media.view).frame(width:640,height:360).accessibilityLabel("Pantalla de "+model.peer)
-            if model.controlActive {
+            if model.controlActive && model.otherPlatform != "android" {
                 Guidance(text:"Haz clic en la pantalla para usar el teclado. Pulsa "+(UserDefaults.standard.bool(forKey:"KiwyReleaseF9") ? "F9":"F8")+" para volver a los controles de Kiwy.")
             }
         }

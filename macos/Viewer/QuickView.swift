@@ -13,13 +13,10 @@ struct QuickView:View {
     let permission:(String)->Void
     let contacts,qr,settings:()->Void
 
-    private var displayed:String? {
-        model.number.isEmpty ? model.previewNumber:model.number
-    }
     private func copyID(){
-        guard model.stage == .listening else{return}
+        guard model.stage == .listening,let value=model.displayedNumber else{return}
         let clipboard=NSPasteboard.general
-        clipboard.clearContents();options.copied=clipboard.setString(model.number,forType:.string)
+        clipboard.clearContents();options.copied=clipboard.setString(value,forType:.string)
     }
     var body:some View {
         if !model.notice.isEmpty {Notice(message:model.notice)}
@@ -34,8 +31,8 @@ struct QuickView:View {
                     .help("Crea o abre una invitación. Se pausarán las solicitudes por código.")
             }
             codeCard
-            dialer
-            QuickContacts(model:model,history:history,compact:true,showAll:contacts)
+            if model.temporary || !model.hideFixed {dialer}
+            if !model.hideFixed {QuickContacts(model:model,history:history,compact:true,showAll:contacts)}
         case .connecting:waiting("Activando el código de esta Mac…")
         case .calling,.accepting,.negotiating,.ring:request
         case .live:
@@ -56,41 +53,74 @@ struct QuickView:View {
                        showShare:$options.showShare,history:history,recordID:model.recordID)
         }
     }
+    private var codeStatus:String {
+        if model.temporary {return "Una conexión. Tu ID fijo y tus equipos guardados están ocultos."}
+        if model.hideFixed {return "Pulsa Mostrar ID para volver a usar tus equipos guardados."}
+        if model.stage == .listening {
+            return model.background ? "Disponible también en segundo plano. Revisa los accesos en Equipos." : "Disponible mientras la ventana esté abierta. Comparte el código solo con quien conozcas."
+        }
+        if model.retrying {return "Reconectando con el mismo código…"}
+        if model.codeOccupied {return "Esta Mac aún no puede recibir solicitudes por código."}
+        return model.background ? "Reintenta para volver a recibir solicitudes." : "Actívalo para recibir solicitudes."
+    }
     private var codeCard:some View {
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:7){
                 HStack {
-                    Text("Código de esta Mac").font(.headline)
+                    Text(model.temporary ? "Código temporal":"ID fijo de esta Mac").font(.headline)
+                    if let expiry=model.temporaryUntil {
+                        Text(expiry,style:.timer).monospacedDigit().fixedSize()
+                    }
                     if model.stage == .listening {
                         Label("Activo",systemImage:"checkmark.circle.fill").font(.callout).foregroundStyle(KiwyStyle.onDark)
                     }
                 }
-                if let value=displayed {
+                if let value=model.displayedNumber {
                     Text(DirectContact.display(value)).font(.system(size:26,weight:.bold,design:.monospaced))
                         .foregroundStyle(model.stage == .listening ? KiwyStyle.onDark:Color.white.opacity(0.8))
                         .textSelection(.enabled).lineLimit(1).minimumScaleFactor(0.8)
                         .accessibilityLabel(value.map(String.init).joined(separator:" "))
+                } else if model.hideFixed {
+                    Label("ID oculto",systemImage:"eye.slash").font(.title3.bold())
                 }
-                Text(model.stage == .listening
-                     ? (model.background ? "Disponible también en segundo plano. Revisa los accesos en Equipos." : "Disponible mientras la ventana esté abierta. Comparte el código solo con quien conozcas.")
-                     : (model.background ? "Solicitudes en pausa. Reintenta para volver a recibirlas." : "Actívalo para recibir solicitudes."))
+                Text(codeStatus)
                     .font(.callout).foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal:false,vertical:true)
             }
             Spacer(minLength:4)
-            if model.stage == .listening {
-                Button(action:copyID){Label(options.copied ? "Copiado":"Copiar",systemImage:options.copied ? "checkmark":"doc.on.doc")}
-                    .buttonStyle(CodeButton()).accessibilityLabel("Copiar código de esta Mac")
-                Button {model.setBackground(false)} label:{Image(systemName:"pause.circle").font(.title2).frame(width:32,height:36)}
-                    .buttonStyle(.plain).help("Dejar de recibir solicitudes").accessibilityLabel("Desactivar código")
-            } else {
-                Button(model.background ? "Reintentar":"Activar código"){model.activateCode()}.buttonStyle(CodeButton())
-            }
+            VStack(alignment:.trailing,spacing:9) {
+                HStack(spacing:10) {
+                    if model.stage == .listening && model.displayedNumber != nil {
+                        Button(action:copyID){Label(options.copied ? "Copiado":"Copiar",systemImage:options.copied ? "checkmark":"doc.on.doc")}
+                            .buttonStyle(CodeButton()).accessibilityLabel(model.temporary ? "Copiar código temporal":"Copiar ID fijo")
+                    }
+                    if !model.temporary {
+                        if model.stage == .idle && !model.retrying {
+                            Button(model.background || model.codeOccupied ? "Reintentar":"Activar"){model.activateCode()}
+                                .buttonStyle(CodeButton())
+                        } else {
+                            Button {model.setBackground(false)} label:{Image(systemName:"pause.circle").font(.title2).frame(width:30,height:32)}
+                                .buttonStyle(.plain).help("Dejar de recibir solicitudes").accessibilityLabel("Pausar solicitudes")
+                        }
+                    } else {
+                        Button("Renovar"){model.startTemporary()}.controlSize(.large)
+                    }
+                }
+                if model.temporary {
+                    Button("Terminar código temporal"){model.returnToFixed()}.buttonStyle(.plain)
+                } else {
+                    HStack(spacing:12){
+                        Button(model.hideFixed ? "Mostrar ID":"Ocultar ID"){model.concealFixed(!model.hideFixed)}
+                        Button("Código temporal"){model.startTemporary()}
+                            .help("Genera otro número por 10 minutos para una sola conexión. Tu ID fijo se ocultará.")
+                    }.buttonStyle(.plain)
+                }
+            }.fixedSize().foregroundStyle(KiwyStyle.onDark)
         }.padding(20).frame(maxWidth:.infinity,alignment:.leading)
             .foregroundStyle(.white).background(KiwyStyle.ink,in:RoundedRectangle(cornerRadius:15))
     }
     private var dialer:some View {
         VStack(alignment:.leading,spacing:11) {
-            SectionCaption("Conectar a otro equipo")
+            SectionCaption(model.temporary ? "Conectar con mi código temporal":"Código del otro equipo")
             HStack(spacing:10) {
                 TextField("Código de 12 dígitos",text:$model.dial)
                     .font(.system(size:16,design:.monospaced)).textFieldStyle(.roundedBorder).controlSize(.large)
@@ -132,8 +162,10 @@ struct QuickView:View {
                         Button("Aceptar una vez"){model.accept()}.buttonStyle(KiwyAction())
                         Button("Rechazar",role:.destructive){model.reject()}.controlSize(.large)
                     }
-                    Divider()
-                    RememberControl(model:model,peer:peer)
+                    if !model.temporary {
+                        Divider()
+                        RememberControl(model:model,peer:peer)
+                    }
                 }
             }.card()
         }
@@ -315,7 +347,7 @@ struct QuickContacts:View {
                             model.origin=origin;model.dial=number;model.connect()
                         }
                     }
-                }.accessibilityLabel("Conectar a "+entry.name)
+                }.accessibilityLabel("Conectar a "+entry.name).disabled(model.hideFixed)
             }
             if !entry.saved {
                 Button {history.setSaved(entry.id,true)} label:{Image(systemName:"star").frame(width:23,height:25)}
@@ -363,6 +395,15 @@ struct QuickPreferences:View {
     @ObservedObject var model:QuickSession
     let permissions:()->Void
     private var changed:Bool {options.origin != model.origin || options.name != model.name}
+    private func confirmRotation(){
+        guard let previous=model.previewNumber else{return}
+        let prompt=NSAlert()
+        prompt.messageText="¿Cambiar el código fijo de esta Mac?"
+        prompt.informativeText="El código anterior dejará de servir en esta Mac. Conservarás tus equipos guardados y tendrás que volver a autorizar su acceso. Si solo necesitas una conexión, usa un código temporal."
+        prompt.addButton(withTitle:"Cancelar")
+        prompt.addButton(withTitle:"Cambiar código fijo")
+        if prompt.runModal() == .alertSecondButtonReturn {model.rotateCode(expectedNumber:previous)}
+    }
     private func forget(){
         let prompt=NSAlert()
         prompt.messageText="¿Olvidar el código de esta Mac?"
@@ -385,12 +426,18 @@ struct QuickPreferences:View {
                     .accessibilityLabel("Nombre que ven los otros equipos")
             }
             Toggle("Recibir solicitudes en segundo plano",isOn:Binding(get:{model.background},set:{model.setBackground($0)}))
-                .disabled(changed || (model.stage != .idle && model.stage != .listening))
+                .disabled(model.temporary || changed || (model.stage != .idle && model.stage != .listening))
                 .toggleStyle(.switch)
             Guidance(text:"Al activar el código, el servidor recibe tu nombre, código e IP. Segundo plano permite minimizar u ocultar Kiwy. Cerrar la ventana pausa las solicitudes. Revisa el acceso automático en Equipos.")
             TransferPINSettings()
-            if model.stage == .listening {
-                Button("Desactivar código para editar"){model.setBackground(false)}
+            if model.temporary {
+                Button("Terminar código temporal"){model.returnToFixed()}
+            } else if model.stage == .listening {
+                HStack {
+                    Button("Restablecer conexión"){model.restartListener()}
+                        .help("Vuelve a registrar esta Mac sin cambiar su código ni sus equipos de confianza.")
+                    Button("Desactivar código para editar"){model.setBackground(false)}
+                }
             }
             DisclosureGroup("Servidor y privacidad",isExpanded:$options.expanded) {
                 VStack(alignment:.leading,spacing:9){
@@ -400,6 +447,8 @@ struct QuickPreferences:View {
                     HStack {
                         Button("Usar servidor de Kiwy"){options.origin=QuickIdentity.defaultOrigin}.disabled(model.stage != .idle)
                         Spacer()
+                        Button("Cambiar ID fijo…",action:confirmRotation)
+                            .disabled(model.temporary || changed || model.previewNumber==nil)
                         Button("Olvidar mi código…",role:.destructive,action:forget).disabled(model.stage != .idle || changed)
                     }
                 }.padding(.top,8)
@@ -419,7 +468,7 @@ struct QuickPreferences:View {
                 }.disabled(!valid || model.stage != .idle)
             } else if options.saved {Text("Cambios guardados").foregroundStyle(KiwyStyle.tint)}
             if model.background && model.stage == .idle {
-                Button("Reintentar conexión"){model.enable()}
+                Button("Restablecer conexión"){model.restartListener()}
             }
             if !model.notice.isEmpty {Notice(message:model.notice)}
         }.card().onAppear{

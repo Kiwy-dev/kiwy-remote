@@ -716,5 +716,223 @@ import WebRTC
         try await wait("file timeout"){!a.files.busy && !old.files.busy}
         precondition(old.verifies && a.verifies)
         print("PASS · compatibilidad de 25 MiB y cancelación por inactividad sin cerrar sesión")
+        a.stop();old.stop()
+        try await parallelChecks(folder,[source,second,result],bytes,pin)
+        try await screenMessageChecks()
+        try await sequentialChecks(source,pin)
+    }
+    @MainActor private static func connect(_ a:DirectSession,_ b:DirectSession)async throws {
+        a.internet=false;b.internet=false
+        a.begin()
+        try await wait("pair invite"){a.phase == .exchange}
+        b.input=a.code;b.begin()
+        try await wait("pair reply"){b.phase == .exchange}
+        a.input=b.code;a.apply()
+        try await wait("pair check"){a.phase == .compare && b.phase == .compare}
+        precondition(!a.independentScreen && !b.independentScreen && !a.screenAvailable && !b.screenAvailable)
+        a.confirm();b.confirm()
+        try await wait("pair verified"){a.verifies && b.verifies}
+    }
+    // Same machine, synthetic frames. The large source is sparse and never completes.
+    @MainActor private static func parallelChecks(_ parent:URL,_ sources:[URL],_ bytes:Data,_ pin:TransferPIN)async throws {
+        let folder=parent.appendingPathComponent("parallel",isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let a=DirectSession(.create,pinStore:pin),b=DirectSession(.join)
+        defer{a.stop();b.stop()}
+        try await connect(a,b)
+        precondition(a.independentScreen && b.independentScreen && !a.canStopScreen)
+        func targets(_ files:DirectFiles,_ prefix:String)->[(id:String,url:URL)] {
+            files.incomingOffers.enumerated().map{(id:$1.id,url:folder.appendingPathComponent(prefix+String($0)+".bin"))}
+        }
+        func check(_ saved:[(id:String,url:URL)])throws {
+            for item in saved {
+                let data=try Data(contentsOf:item.url)
+                precondition(data==bytes)
+            }
+        }
+
+        // A batch that is approved and changes file while the screen is only offered.
+        a.files.choose(sources)
+        try await wait("batch before screen"){b.files.incomingOffers.count==3}
+        precondition(a.files.busy && a.screenAvailable)
+        a.share(control:true)
+        try await wait("screen during batch"){b.screen == .offered}
+        precondition(!b.allowFiles && b.screenAvailable && !b.files.accepted)
+        let received=targets(b.files,"viewer-")
+        b.files.approve(Dictionary(uniqueKeysWithValues:received.map{($0.id,$0.url)}))
+        try await wait("batch across the offer"){b.files.lastSaved==received[2].url && !a.files.busy && !b.files.busy}
+        try check(received)
+        precondition(a.screen == .creating && b.screen == .offered)
+        b.stopScreen()
+        precondition(b.screen == .idle && b.verifies)
+        try await wait("rejected screen"){a.screen == .idle}
+        precondition(a.verifies && b.verifies && a.notice.contains("no aceptó") && !a.control && !a.requested)
+
+        // The same in the other direction. A pending decision on the host blocks its screen.
+        b.files.choose(sources[0])
+        try await wait("PIN before screen"){b.files.pinRequest != nil}
+        precondition(!a.screenAvailable)
+        a.share(control:true)
+        precondition(a.screen == .idle)
+        b.files.cancel(b.files.outgoing!.id)
+        try await wait("PIN cancelled"){!a.files.busy && !b.files.busy}
+        a.files.trustedSender={true}
+        b.files.choose(sources)
+        try await wait("host batch"){a.files.incomingOffers.count==3}
+        a.share(control:true)
+        precondition(!a.screenAvailable && a.screen == .idle)
+        let hosted=targets(a.files,"host-")
+        a.files.approve(Dictionary(uniqueKeysWithValues:hosted.map{($0.id,$0.url)}))
+        a.share(control:false)
+        precondition(a.screen == .creating && a.files.receivingBatch != nil && !a.allowFiles)
+        try await wait("host batch across negotiation"){a.files.lastSaved==hosted[2].url && !a.files.busy && !b.files.busy}
+        try check(hosted)
+        try await wait("offer after batch"){b.screen == .offered}
+        a.stopScreen()
+        try await wait("withdrawn screen"){b.screen == .idle}
+        precondition(a.verifies && b.verifies && b.notice.contains("retiró"))
+        print("PASS · lotes en ambos sentidos durante la negociación, rechazo y retirada de la pantalla")
+
+        // Screen first, then one transfer in each direction.
+        let large=folder.appendingPathComponent("large.bin")
+        precondition(FileManager.default.createFile(atPath:large.path,contents:nil))
+        let handle=try FileHandle(forWritingTo:large)
+        try handle.truncate(atOffset:3_000_000_000)
+        try handle.close()
+        a.share(control:true)
+        try await wait("first screen"){b.screen == .offered}
+        b.viewScreen()
+        try await wait("first screen live"){a.screen == .sharing && b.screen == .watching && a.control && b.control}
+        b.setQuality(PairVideo("480@24")!)
+        try await wait("quality of this screen"){a.quality.wire=="480@24" && b.quality==a.quality && b.pendingQuality==nil}
+        a.files.choose(large)
+        try await wait("file to viewer"){b.files.incoming != nil}
+        b.files.accept(folder.appendingPathComponent("to-viewer.bin"))
+        b.files.choose(large)
+        try await wait("file to host"){a.files.incoming != nil}
+        precondition(!a.control && !a.screenAvailable)
+        a.switchTarget(.window(54))
+        precondition(!a.switching)
+        a.files.accept(folder.appendingPathComponent("to-host.bin"))
+        try await wait("both directions"){a.files.received>0 && b.files.received>0 && a.control}
+        a.switchTarget(.window(54))
+        precondition(a.switching && a.files.busy)
+        try await wait("view change during files"){!a.switching && a.sharedTarget == .window(54)}
+        a.switchTarget(.display(77))
+        try await wait("control back during files"){!a.switching && a.sharedTarget == .display(77) && a.control}
+        b.files.cancel(b.files.outgoing!.id)
+        try await wait("one direction cancelled"){a.files.incoming==nil && b.files.outgoing==nil}
+        precondition(a.files.outgoing != nil && a.screen == .sharing && b.screen == .watching && a.control)
+
+        // Withdrawn control does not return with the next screen.
+        a.revoke()
+        try await wait("control withdrawn"){!a.control && !b.control}
+        a.stopScreen()
+        precondition(a.screen == .idle && a.files.outgoing != nil)
+        try await wait("only the screen ended"){b.screen == .idle}
+        var progress=b.files.received
+        try await wait("file after screen"){b.files.received>progress}
+        a.share(control:false)
+        try await wait("second screen"){b.screen == .offered}
+        b.viewScreen()
+        try await wait("second screen live"){a.screen == .sharing && b.screen == .watching}
+        try await wait("kept preference"){a.quality.wire=="480@24" && b.quality==a.quality && b.pendingQuality==nil}
+        precondition(!a.control && !b.control && !a.requested && !b.requested && a.files.outgoing != nil)
+        a.switchTarget(.window(999))
+        try await wait("failed capture"){a.screen == .idle && b.screen == .idle}
+        precondition(a.verifies && b.verifies && a.notice.contains("no disponible"))
+        progress=b.files.received
+        try await wait("file after failure"){b.files.received>progress}
+
+        // The viewer leaves the screen, and closing the session still closes everything.
+        a.share(control:false)
+        try await wait("third screen"){b.screen == .offered}
+        b.viewScreen()
+        try await wait("third screen live"){a.screen == .sharing && b.screen == .watching}
+        b.stopScreen()
+        try await wait("viewer left"){a.screen == .idle}
+        precondition(a.verifies && b.verifies && a.files.outgoing != nil && b.files.destination != nil)
+        a.stop()
+        try await wait("session closed"){b.phase == .entry && !a.files.busy && !b.files.busy}
+        print("PASS · pantalla y archivos en ambos sentidos, cancelación separada, fallo de captura y cierre total")
+    }
+    @MainActor private static func rawPeer(_ host:DirectSession,parallel:Bool)async throws->DirectLink {
+        let peer=DirectLink(creator:false,internet:false,supportsParallel:parallel)
+        host.internet=false;host.begin()
+        try await wait("raw invite"){host.phase == .exchange}
+        let reply=try await peer.join(host.code)
+        host.input=reply.value;host.apply()
+        try await wait("raw check"){host.phase == .compare && peer.opened}
+        host.confirm();peer.confirm()
+        try await wait("raw verified"){host.verifies && peer.verified}
+        return peer
+    }
+    @MainActor private static func screenMessageChecks()async throws {
+        let host=DirectSession(.create)
+        let peer=try await rawPeer(host,parallel:true)
+        defer{host.stop();peer.close()}
+        var inbox=[DirectPacket]()
+        peer.onPacket={inbox.append($0)}
+        host.share(control:false)
+        try await wait("named offer"){inbox.contains{$0.t=="offer"}}
+        let first=inbox.last{$0.t=="offer"}?.id ?? ""
+        let other=String(repeating:"0",count:32)
+        precondition(DirectFile.validID(first) && first != other)
+        peer.send(DirectPacket(t:"screenEnd",id:other))
+        peer.send(DirectPacket(t:"answer",id:other,sdp:"v=0"))
+        try await Task.sleep(nanoseconds:300_000_000)
+        precondition(host.verifies && host.screen == .creating)
+        peer.send(DirectPacket(t:"screenEnd",id:first))
+        try await wait("matching end"){host.screen == .idle}
+        host.share(control:false)
+        try await wait("next offer"){inbox.filter{$0.t=="offer"}.count==2}
+        let next=inbox.last{$0.t=="offer"}?.id ?? ""
+        precondition(DirectFile.validID(next) && next != first)
+        // Late messages about the first screen never reach the second one.
+        peer.send(DirectPacket(t:"answer",id:first,sdp:"v=0"))
+        peer.send(DirectPacket(t:"screenEnd",id:first))
+        try await Task.sleep(nanoseconds:300_000_000)
+        precondition(host.verifies && host.screen == .creating && !inbox.contains{$0.t=="screenEnd"})
+        host.stopScreen()
+        try await wait("local end"){inbox.contains{$0.t=="screenEnd" && $0.id==next}}
+        precondition(host.verifies && host.screen == .idle)
+        peer.send(DirectPacket(t:"screenEnd",id:"not an id"))
+        try await wait("invalid end"){host.phase == .entry}
+        print("PASS · identificador por pantalla, mensajes tardíos ignorados y cierre sin eco")
+    }
+    // A peer with streaming v2 that never announced independent screens.
+    @MainActor private static func sequentialChecks(_ source:URL,_ pin:TransferPIN)async throws {
+        let host=DirectSession(.create)
+        let peer=try await rawPeer(host,parallel:false)
+        defer{host.stop();peer.close()}
+        var offer:DirectPacket?
+        peer.onPacket={if $0.t=="offer" {offer=$0}}
+        precondition(!host.independentScreen && !peer.parallel && host.files.streaming)
+        host.share(control:false)
+        try await wait("legacy offer"){offer != nil}
+        precondition(offer?.id==nil && !host.canStopScreen)
+        host.stopScreen()
+        precondition(host.screen == .creating)
+        host.stop()
+
+        let a=DirectSession(.create,pinStore:pin),b=DirectSession(.join,supportsParallel:false)
+        defer{a.stop();b.stop()}
+        try await connect(a,b)
+        precondition(!a.independentScreen && !b.independentScreen && a.files.streaming)
+        a.files.choose(source)
+        try await wait("legacy file"){b.files.incoming != nil}
+        a.share(control:false)
+        precondition(!a.screenAvailable && a.screen == .idle)
+        b.files.cancel(b.files.incoming!.id)
+        try await wait("legacy file cancelled"){!a.files.busy && !b.files.busy}
+        a.share(control:false)
+        try await wait("legacy screen"){b.screen == .offered}
+        b.stopScreen()
+        precondition(b.screen == .offered && !b.canStopScreen)
+        b.viewScreen()
+        try await wait("legacy screen live"){a.screen == .sharing && b.screen == .watching}
+        b.stop()
+        try await wait("legacy close"){a.phase == .entry && a.screen == .idle}
+        print("PASS · sin capacidad mutua se conservan el formato y la conducta anteriores")
     }
 }

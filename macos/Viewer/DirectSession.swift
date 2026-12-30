@@ -47,6 +47,12 @@ enum DirectRole:String,Identifiable {
     private var pendingSDP:String?
     private var link:DirectLink?
     private let supportsStreaming:Bool
+    private let supportsParallel:Bool
+    // Names the current offer on the wire. Nil when the peer predates independent screens.
+    private var screenID:String?
+    private var screenAnnounced=false
+    // Local generation. Work started for an earlier screen must not touch a newer one.
+    private var screenRun=0
     private let manualHistory:DirectHistory?
     private var negotiation:Task<Void,Never>?
     private var mediaTask:Task<Void,Never>?
@@ -54,10 +60,20 @@ enum DirectRole:String,Identifiable {
     var event:((String)->Void)?
     var verifies:Bool {phase == .ready && link?.verified==true}
     var allowFiles:Bool {verifies && !switching && screen != .creating && screen != .offered && screen != .joining}
+    /// Both peers negotiated a screen that can end without closing the session.
+    var independentScreen:Bool {verifies && link?.parallel==true}
+    /// The only rule about files for starting, accepting or changing a view.
+    var screenAvailable:Bool {
+        guard verifies else{return false}
+        // A file still being prepared would reach the peer after the offer and be refused.
+        return !files.busy || (independentScreen && !files.preparing && !files.needsHostDecision)
+    }
+    var canStopScreen:Bool {independentScreen && screen != .idle}
     var creating:Bool {role == .create}
-    init(_ role:DirectRole,supportsStreaming:Bool=true,manualHistory:DirectHistory?=nil,pinStore:TransferPIN?=nil){
+    init(_ role:DirectRole,supportsStreaming:Bool=true,supportsParallel:Bool=true,manualHistory:DirectHistory?=nil,pinStore:TransferPIN?=nil){
         files=DirectFiles(pinStore:pinStore)
         self.role=role;self.supportsStreaming=supportsStreaming;self.manualHistory=manualHistory
+        self.supportsParallel=supportsParallel
         files.isHost={ [weak self] in self?.creating ?? true }
         files.pauseInput={ [weak self] in self?.media.pauseForLocalPanel() ?? {} }
     }
@@ -68,7 +84,7 @@ enum DirectRole:String,Identifiable {
             do {_=try DirectCode.parse(value)}
             catch {notice=error.localizedDescription;return}
         }
-        let link=DirectLink(creator:creating,internet:internet,supportsStreaming:supportsStreaming)
+        let link=DirectLink(creator:creating,internet:internet,supportsStreaming:supportsStreaming,supportsParallel:supportsParallel)
         self.link=link
         files.bind(link)
         link.onOpen={ [weak self,weak link] check in
@@ -192,7 +208,7 @@ enum DirectRole:String,Identifiable {
         let deadline=ContinuousClock.now.advanced(by:.seconds(10))
         while self.link===link,qualityJob != nil {
             guard ContinuousClock.now<deadline else{
-                throw AlertMessage("Se cerró la sesión porque la captura no respondió al cambiar la vista.")
+                throw AlertMessage((link.parallel ? "Se dejó de compartir":"Se cerró la sesión")+" porque la captura no respondió al cambiar la vista.")
             }
             try await Task.sleep(nanoseconds:20_000_000)
         }
@@ -241,37 +257,87 @@ enum DirectRole:String,Identifiable {
         case "offer":
             guard !creating,screen == .idle,let sdp=packet.sdp,let requested=packet.control,
                   (try? KiwyPairMedia.validate(sdp,allowControl:requested)) != nil,
-                  !sdp.lowercased().contains(" typ relay") else{return stop(Issue.channel.localizedDescription)}
+                  !sdp.lowercased().contains(" typ relay"),
+                  !link.parallel || DirectFile.validID(packet.id ?? "") else{return stop(Issue.channel.localizedDescription)}
+            screenRun+=1
+            screenID=link.parallel ? packet.id:nil
+            screenAnnounced=true
+            if link.parallel {notice=""}
             self.requested=requested
             platform=["macos","android","windows"].contains(packet.platform ?? "") ? (packet.platform ?? ""):""
             video.hostLimit=PairVideo.peerLimit(packet.maxFPS,extended:link.videoPolicy.extended)
             pendingSDP=sdp;screen = .offered;timeout()
             event?("offered")
         case "answer":
+            if link.parallel {
+                guard creating,let id=packet.id,DirectFile.validID(id) else{return stop(Issue.channel.localizedDescription)}
+                // A reply that crossed with the end of its own offer.
+                guard id==screenID else{return}
+            }
             guard creating,screen == .creating,let sdp=packet.sdp,!sdp.lowercased().contains(" typ relay")
             else{return stop(Issue.channel.localizedDescription)}
             screen = .joining
+            let run=screenRun
             mediaTask=Task { [weak self] in
-                guard let self,self.link===link else{return}
+                guard let self,self.current(link,run) else{return}
                 do {
                     try await self.media.finish(sdp:sdp)
-                    guard self.link===link else{return}
+                    guard self.current(link,run) else{return}
                     self.screen = .sharing;self.mediaTimeout?.cancel();self.event?("sharing")
                     self.displayLimitChanged(self.media.displayLimit)
-                } catch {if self.link===link {self.stop("No se pudo conectar la pantalla.")}}
+                } catch {if self.current(link,run) {self.endScreen("No se pudo conectar la pantalla.")}}
             }
+        case "screenEnd":
+            guard link.parallel,let id=packet.id,DirectFile.validID(id) else{return stop(Issue.channel.localizedDescription)}
+            guard id==screenID else{return}
+            let reason:String
+            if creating {reason=screen == .creating ? "El otro equipo no aceptó la pantalla.":"El otro equipo dejó de ver la pantalla."}
+            else {reason=screen == .offered ? "El otro equipo retiró la pantalla.":"El otro equipo dejó de compartir su pantalla."}
+            // Never echo it back.
+            clearScreen(reason)
+            event?("screenEnded")
         case "file","fileBatch","batchAccept","pinRequired","pinReply","accept","chunk","ack","digest","saved","cancel":
             files.receive(packet,allowRequest:allowFiles)
         default:stop(Issue.channel.localizedDescription)
         }
     }
-    private func observe(_ link:DirectLink){
+    private func current(_ link:DirectLink,_ run:Int)->Bool {self.link===link && screenRun==run}
+    /// Release only the capture, video and control. Files, trust and the link stay.
+    private func clearScreen(_ message:String){
+        let hadControl=control || media.controlPaused
+        screenRun+=1;screenID=nil;screenAnnounced=false
+        mediaTimeout?.cancel();mediaTimeout=nil
+        mediaTask?.cancel();mediaTask=nil
+        qualityJob?.cancel();qualityJob=nil
+        queuedVideo=nil;qualityError=""
+        media.displayChanged=nil;media.controlChanged=nil;media.ended=nil;media.stop()
+        video.endScreen(started:creating || screen == .watching)
+        screen = .idle;sharedTarget=nil;switching=false;pendingSDP=nil
+        requested=false;control=false;platform=""
+        notice=message
+        // Anything outside this session that shows active control must clear it.
+        if hadControl {event?("revoked")}
+    }
+    // Without the negotiated capability the peer only understands a closed session.
+    private func endScreen(_ message:String){
+        guard let link,link.parallel,let id=screenID else{return stop(message)}
+        let announced=screenAnnounced
+        clearScreen(message)
+        if announced,!link.send(DirectPacket(t:"screenEnd",id:id)) {return}
+        event?("screenEnded")
+    }
+    /// Reject, cancel or stop the screen from this side, keeping any transfer.
+    func stopScreen(){
+        guard canStopScreen else{return}
+        endScreen("")
+    }
+    private func observe(_ link:DirectLink,_ run:Int){
         media.displayChanged={ [weak self] limit in self?.displayLimitChanged(limit) }
         media.ended={ [weak self,weak link] reason in
-            if let self,let link,self.link===link {self.stop(reason)}
+            if let self,let link,self.current(link,run) {self.endScreen(reason)}
         }
         media.controlChanged={ [weak self,weak link] granted in
-            guard let self,let link,self.link===link else{return}
+            guard let self,let link,self.current(link,run) else{return}
             self.control=granted
             if self.media.controlPaused {self.event?("paused");return}
             if !granted {self.requested=false}
@@ -280,53 +346,61 @@ enum DirectRole:String,Identifiable {
     }
     private func timeout(){
         mediaTimeout?.cancel()
+        let run=screenRun
         mediaTimeout=Task { [weak self] in
             try? await Task.sleep(nanoseconds:90_000_000_000)
-            if !Task.isCancelled {self?.stop("El otro equipo no completó la conexión de pantalla.")}
+            guard !Task.isCancelled,let self,self.screenRun==run else{return}
+            self.endScreen("El otro equipo no completó la conexión de pantalla.")
         }
     }
     func share(control:Bool,target:KiwyShareSource.Target?=nil,autoView:Bool=false){
-        guard creating,verifies,let link,screen == .idle,!files.busy else{return}
-        observe(link)
+        guard creating,screenAvailable,let link,screen == .idle else{return}
+        screenRun+=1
+        let run=screenRun
+        let id=link.parallel ? UUID().uuidString.lowercased().replacingOccurrences(of:"-",with:""):nil
+        screenID=id;screenAnnounced=false
+        observe(link,run)
         requested=control;screen = .creating;notice=""
         mediaTask=Task { [weak self] in
-            guard let self,self.link===link else{return}
+            guard let self,self.current(link,run) else{return}
             do {
                 let sdp=try await self.media.offer(ice:link.ice,control:self.requested,target:target)
-                guard self.link===link,link.verified else{return}
+                guard self.current(link,run),link.verified else{return}
+                guard !self.files.needsHostDecision else{throw CancellationError()}
                 let hasInput=sdp.contains("m=application ")
                 guard !hasInput || self.requested else{
-                    self.media.stop();self.screen = .idle;self.notice="Vuelve a elegir Solo imagen.";return
+                    self.clearScreen("Vuelve a elegir Solo imagen.");return
                 }
                 self.sharedTarget=self.media.sharedTarget
                 self.timeout()
                 self.video.hostLimit=self.media.displayLimit
-                link.send(DirectPacket(t:"offer",sdp:sdp,control:hasInput,platform:"macos",
+                self.screenAnnounced=true
+                link.send(DirectPacket(t:"offer",id:id,sdp:sdp,control:hasInput,platform:"macos",
                                        autoView:autoView && hasInput ? true:nil,
                                        maxFPS:link.videoPolicy.extended ? self.video.hostLimit:nil))
             } catch {
-                guard self.link===link else{return}
-                self.media.stop();self.screen = .idle;self.requested=false
-                self.notice=(error as? AlertMessage)?.errorDescription ?? "No se compartió la pantalla."
+                guard self.current(link,run) else{return}
+                self.clearScreen((error as? AlertMessage)?.errorDescription ?? "No se compartió la pantalla.")
             }
         }
     }
     func switchTarget(_ target:KiwyShareSource.Target){
-        guard creating,verifies,let link,screen == .sharing,!switching,!files.busy,
-              let current=sharedTarget,current != target else{return}
+        guard creating,screenAvailable,let link,screen == .sharing,!switching,
+              let previous=sharedTarget,previous != target else{return}
         switching=true;notice=""
+        let run=screenRun
         let hadControl=requested
         let resume=media.pauseForLocalPanel()
         mediaTask=Task { [weak self] in
-            guard let self,self.link===link else{return}
+            guard let self,self.current(link,run) else{return}
             do {
                 try await self.waitForVideo(link)
-                guard self.link===link else{return}
+                guard self.current(link,run) else{return}
                 // The media layer revalidates the control grant and the source revalidates the target.
                 guard self.creating,self.verifies,self.screen == .sharing,
-                      self.sharedTarget==current else{throw CancellationError()}
+                      self.sharedTarget==previous else{throw CancellationError()}
                 try await self.media.switchTarget(target)
-                guard self.link===link else{return}
+                guard self.current(link,run) else{return}
                 guard link.verified,self.media.sharedTarget==target else{throw CancellationError()}
                 self.sharedTarget=target
                 resume()
@@ -335,28 +409,30 @@ enum DirectRole:String,Identifiable {
                     self.notice="Se retiró el control. La nueva vista es de solo imagen."
                 }
                 self.displayLimitChanged(self.media.displayLimit)
-                guard self.link===link else{return}
+                guard self.current(link,run) else{return}
                 self.applyQueuedVideo(link)
                 self.enforceHostLimit(link)
             } catch {
-                guard self.link===link else{return}
-                self.stop((error as? AlertMessage)?.errorDescription ?? "Se cerró la sesión porque no se pudo cambiar la vista.")
+                guard self.current(link,run) else{return}
+                self.endScreen((error as? AlertMessage)?.errorDescription ??
+                    (link.parallel ? "Se dejó de compartir":"Se cerró la sesión")+" porque no se pudo cambiar la vista.")
             }
         }
     }
     func viewScreen(){
-        guard !creating,verifies,let link,screen == .offered,let sdp=pendingSDP,!files.busy else{return}
-        observe(link)
+        guard !creating,screenAvailable,let link,screen == .offered,let sdp=pendingSDP else{return}
+        let run=screenRun,id=screenID
+        observe(link,run)
         pendingSDP=nil;screen = .joining
         mediaTask=Task { [weak self] in
-            guard let self,self.link===link else{return}
+            guard let self,self.current(link,run) else{return}
             do {
                 let reply=try await self.media.answer(sdp:sdp,ice:link.ice,touchOnly:self.platform=="android")
-                guard self.link===link,link.send(DirectPacket(t:"answer",sdp:reply)) else{return}
+                guard self.current(link,run),link.send(DirectPacket(t:"answer",id:id,sdp:reply)) else{return}
                 self.screen = .watching;self.mediaTimeout?.cancel();self.event?("watching")
                 self.video.beginWatching(viewerLimit:self.media.displayLimit)
                 self.adaptQuality()
-            } catch {if self.link===link {self.stop("No se pudo presentar la pantalla.")}}
+            } catch {if self.current(link,run) {self.endScreen("No se pudo presentar la pantalla.")}}
         }
     }
     func revoke(){
@@ -365,6 +441,7 @@ enum DirectRole:String,Identifiable {
     }
     func stop(_ reason:String=""){
         let old=link;link=nil;recordID=nil
+        screenRun+=1;screenID=nil;screenAnnounced=false
         qualityJob?.cancel();qualityJob=nil;video=DirectVideoNegotiation()
         qualityError="";rememberVideo=nil;queuedVideo=nil
         negotiation?.cancel();negotiation=nil

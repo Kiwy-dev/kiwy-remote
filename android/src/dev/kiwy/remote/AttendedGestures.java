@@ -7,10 +7,13 @@ import android.graphics.Path;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
+import java.lang.ref.WeakReference;
 
 /** No view tree, keystroke logging, global actions or clipboard access. */
 public final class AttendedGestures extends AccessibilityService {
     private static AttendedGestures service;
+    private static volatile WeakReference<DirectActivity> fileUiOwner=new WeakReference<>(null);
+    private static volatile boolean fileUiBlocked;
     private String foreground="";
     private long last;
     private final TouchCommand.Decoder decoder=new TouchCommand.Decoder();
@@ -35,10 +38,24 @@ public final class AttendedGestures extends AccessibilityService {
     }
     static boolean available(){return service!=null;}
     static void release(){if(service!=null)service.decoder.reset();}
+    static void fileUi(DirectActivity owner,boolean blocked){
+        if(blocked){
+            if(owner==null)return;
+            fileUiOwner=new WeakReference<>(owner);
+            fileUiBlocked=true;
+            release();
+        }else{
+            DirectActivity current=fileUiOwner.get();
+            if(owner==null || current==null || owner==current){
+                fileUiBlocked=false;
+                fileUiOwner=new WeakReference<>(null);
+            }
+        }
+    }
     static void end(){if(service!=null){service.foreground="";service.decoder.reset();}}
     static void apply(ShareSession source,byte[] packet,int width,int height){
         AttendedGestures s=service;
-        if(s==null || source!=ShareSession.current || !source.control || !source.connected || !source.sharing)return;
+        if(s==null || fileUiBlocked || source!=ShareSession.current || !source.control || !source.connected || !source.sharing)return;
         if(s.decoder.canSkip(packet,SystemClock.elapsedRealtime()-s.last<TouchCommand.MIN_INTERVAL_MS))return;
         String app=s.foreground;
         // Both installed editions can grant access. Neither may accept a remote gesture.

@@ -126,4 +126,5 @@ struct DirectPacket:Codable {
     var maxFPS:Int?=nil
     var profile:String?=nil
     var applied:Bool?=nil
+    var parallelV:Int?=nil
 }

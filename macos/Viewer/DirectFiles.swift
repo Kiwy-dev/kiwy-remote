@@ -75,6 +75,8 @@ import Combine
     private var now:TimeInterval {ProcessInfo.processInfo.systemUptime}
     var busy:Bool {preparing || sendID != nil || receiveID != nil}
     var streaming:Bool {link?.streaming==true}
+    /// A PIN check or an offer still waiting for this host's own approval.
+    var needsHostDecision:Bool {isHost() && (awaitingPIN || pending != nil)}
     func bind(_ link:DirectLink){
         self.link=link
         monitor?.cancel()
@@ -232,8 +234,9 @@ import Combine
         }
         if packet.t=="file" || packet.t=="fileBatch" {
             if let batch=receivingBatch {
-                // Match the exact selected metadata to the local destination.
-                guard allowRequest,packet.t=="file",incoming==nil,let next=remaining.first,
+                // Match the exact selected metadata to the local destination. It was already
+                // approved here, so it continues even while new requests are refused.
+                guard packet.t=="file",incoming==nil,let next=remaining.first,
                       let file=DirectFile(packet,streaming:true),file.id==next.file.id,
                       file.size==next.file.size,file.name==next.file.name else{cancel(batch);return}
                 remaining.removeFirst();incoming=file;accept(next.url);return

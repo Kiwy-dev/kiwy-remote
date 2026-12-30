@@ -315,9 +315,11 @@ struct DirectReady:View {
                     if item.number==nil {Text("Código de un solo uso").font(.callout).foregroundStyle(.secondary)}
                 }
             }
-            if files.reviewingOfferID != nil || files.pinRequest != nil {transfers}
+            // A decision about files must not wait below the video.
+            let first=files.reviewingOfferID != nil || files.pinRequest != nil || (model.screen == .watching && files.incomingOfferID != nil)
+            if first {transfers}
             screen
-            if files.reviewingOfferID == nil && files.pinRequest == nil && (model.allowFiles || files.busy || files.lastSaved != nil) {transfers}
+            if !first && (model.allowFiles || files.busy || files.lastSaved != nil) {transfers}
         }
         .onReceive(NotificationCenter.default.publisher(for:NSApplication.didBecomeActiveNotification)){_ in
             if showShare {refresh()}
@@ -337,7 +339,7 @@ struct DirectReady:View {
                         Spacer()
                         Button(showShare ? "Ocultar opciones":"Compartir pantalla…"){
                             showShare.toggle();if showShare {refresh()}
-                        }.disabled(files.busy).controlSize(.large)
+                        }.disabled(!model.screenAvailable).controlSize(.large)
                     }
                     if showShare {
                         Divider()
@@ -346,18 +348,20 @@ struct DirectReady:View {
                             Guidance(text:"Solo imagen")
                             HStack(spacing:10) {
                                 Button("Elegir pantalla…"){model.share(control:false)}
-                                    .buttonStyle(KiwyAction()).disabled(files.busy)
+                                    .buttonStyle(KiwyAction()).disabled(!model.screenAvailable)
                                 ShareTargetPicker(model:model,files:files,windowsOnly:true)
                             }
                             if !permissions.accessOK {guide(false)}
                             else {
                                 Button("Elegir pantalla con control…"){model.share(control:true)}
-                                    .controlSize(.large).disabled(files.busy)
+                                    .controlSize(.large).disabled(!model.screenAvailable)
                                 Guidance(text:"El otro equipo podrá usar el mouse y el teclado y modificar archivos durante esta sesión. Cierra primero cualquier contenido privado.")
                             }
                         }
                     }
-                    if files.busy {Guidance(text:"Termina la transferencia antes de compartir pantalla.")}
+                    if !model.screenAvailable && !files.preparing {
+                        Guidance(text:model.independentScreen ? "Responde primero la solicitud de archivos para compartir pantalla.":"Termina la transferencia antes de compartir pantalla.")
+                    }
                 }.card()
             } else {
                 HStack {
@@ -366,7 +370,7 @@ struct DirectReady:View {
                 }.card()
             }
         case .creating,.joining:
-            HStack {ProgressView().controlSize(.small);Text("Conectando la pantalla…");Spacer();revoke}.card()
+            HStack {ProgressView().controlSize(.small);Text("Conectando la pantalla…");Spacer();revoke;stopScreen("Cancelar pantalla")}.card()
         case .sharing:
             VStack(alignment:.leading,spacing:12) {
                 HStack(spacing:12) {
@@ -382,7 +386,7 @@ struct DirectReady:View {
                         if model.media.controlPaused {
                             Guidance(text:"Control en pausa. Solo se reanuda en la pantalla autorizada cuando se cierran los paneles locales.")
                         } else if !model.requested {
-                            Guidance(text:"Solo imagen. Para dejar de compartir, termina la sesión.")
+                            Guidance(text:model.canStopScreen ? "Solo imagen.":"Solo imagen. Para dejar de compartir, termina la sesión.")
                         } else if !model.control {
                             Guidance(text:"Esperando que se active el control.")
                         }
@@ -392,14 +396,17 @@ struct DirectReady:View {
                     ShareTargetPicker(model:model,files:files,windowsOnly:false)
                     if model.switching {ProgressView().controlSize(.small)}
                     revoke
+                    stopScreen("Dejar de compartir")
                 }
                 if model.requested || model.control {
-                    Guidance(text:"«Retirar control» o Control + Mayús + F8 desactivan el control por el resto de esta sesión.")
+                    Guidance(text:model.canStopScreen ? "«Retirar control» o Control + Mayús + F8 desactivan el control. Solo podrás darlo de nuevo si vuelves a compartir y lo autorizas en esta Mac.":"«Retirar control» o Control + Mayús + F8 desactivan el control por el resto de esta sesión.")
                     if history.entries.contains(where:{$0.id==recordID && $0.controlDisplay != nil}) {
                         Guidance(text:"Para quitar el acceso en futuras conexiones, ve a Equipos.")
                     }
                 }
-                if files.busy {Guidance(text:"Termina la transferencia para cambiar de vista.")}
+                if !model.screenAvailable && !files.preparing {
+                    Guidance(text:model.independentScreen ? "Responde la solicitud de archivos para cambiar de vista.":"Termina la transferencia para cambiar de vista.")
+                }
             }.card()
         case .offered:
             VStack(alignment:.leading,spacing:12) {
@@ -409,13 +416,22 @@ struct DirectReady:View {
                 } else {
                     Guidance(text:model.requested ? "Permitirá usar el teclado y mouse en esta sesión. Para salir del control, pulsa "+releaseKey+".":"La sesión es de solo imagen.")
                 }
-                if files.busy {Guidance(text:"Finaliza o cancela la transferencia para continuar.")}
-                Button(model.requested ? "Aceptar pantalla y control":"Ver pantalla"){model.viewScreen()}
-                    .buttonStyle(KiwyAction()).disabled(files.busy)
+                if !model.screenAvailable {Guidance(text:"Finaliza o cancela la transferencia para continuar.")}
+                HStack(spacing:10) {
+                    Button(model.requested ? "Aceptar pantalla y control":"Ver pantalla"){model.viewScreen()}
+                        .buttonStyle(KiwyAction()).disabled(!model.screenAvailable)
+                    stopScreen("Rechazar pantalla")
+                }
             }.card()
         case .watching:
             VStack(alignment:.leading,spacing:9) {
-                if model.canSetQuality {VideoSettingsMenu(model:model)}
+                HStack {
+                    if model.canSetQuality {VideoSettingsMenu(model:model)}
+                    Spacer()
+                    stopScreen("Dejar de ver")
+                }
+                // Keep the progress and its Cancel button in sight, above the picture.
+                if transferring {VStack(alignment:.leading,spacing:8) {activity}.card()}
                 if model.platform=="android" {
                     HStack {
                         AndroidGestureGuide(media:model.media,control:model.control)
@@ -438,6 +454,13 @@ struct DirectReady:View {
     @ViewBuilder private var revoke:some View {
         if model.control || model.requested {
             Button(model.creating ? "Retirar control":"Dejar de controlar",role:.destructive){model.revoke()}.controlSize(.large)
+        }
+    }
+    // Ends only the screen. Transfers have their own Cancel button.
+    @ViewBuilder private func stopScreen(_ title:String)->some View {
+        if model.canStopScreen {
+            Button(title,role:.destructive){model.stopScreen()}.controlSize(.large)
+                .help("Termina solo la pantalla. La sesión y los archivos continúan.")
         }
     }
     @ViewBuilder private func guide(_ screen:Bool)->some View {
@@ -468,29 +491,15 @@ struct DirectReady:View {
                 Divider()
                 if model.creating && model.requested {Guidance(text:"Control en pausa mientras eliges qué guardar.")}
                 ReceiveSelection(files:files).background(RevealFileReview()).id(token)
-            } else if let file=files.incoming,let url=files.destination {
-                Divider()
-                Text("Recibiendo "+file.label).font(.headline).textSelection(.enabled)
-                Text(url.path).font(.callout).textSelection(.enabled)
-                progress(file,completed:files.received)
             } else if files.awaitingPIN {
                 Guidance(text:"Esperando el NIP en el equipo que envía…")
             }
             if let id=files.pinRequest {
                 TransferPINRequest(files:files,id:id).id(id)
             }
-            if let batch=files.sendingBatch,files.outgoing==nil {
-                HStack {
-                    Text("Esperando selección de "+String(files.offeredCount)+" archivos…")
-                    Spacer()
-                    Button("Cancelar"){files.cancel(batch)}
-                }
-            }
-            if let file=files.outgoing {
+            if transferring && model.screen != .watching {
                 Divider()
-                Text("Enviando "+file.label).font(.headline)
-                if !files.accepted {Guidance(text:"Esperando que lo acepten…")}
-                progress(file,completed:files.sent)
+                activity
             }
             if !files.notice.isEmpty {Guidance(text:files.notice)}
             if let url=files.lastSaved {
@@ -498,6 +507,28 @@ struct DirectReady:View {
                 Button("Mostrar en Finder"){NSWorkspace.shared.activateFileViewerSelecting([url])}.disabled(!model.allowFiles)
             }
         }.card()
+    }
+    private var transferring:Bool {
+        files.outgoing != nil || files.sendingBatch != nil || (files.incoming != nil && files.destination != nil)
+    }
+    @ViewBuilder private var activity:some View {
+        if let file=files.incoming,let url=files.destination {
+            Text("Recibiendo "+file.label).font(.headline).textSelection(.enabled)
+            Text(url.path).font(.callout).textSelection(.enabled)
+            progress(file,completed:files.received)
+        }
+        if let batch=files.sendingBatch,files.outgoing==nil {
+            HStack {
+                Text("Esperando selección de "+String(files.offeredCount)+" archivos…")
+                Spacer()
+                Button("Cancelar"){files.cancel(batch)}
+            }
+        }
+        if let file=files.outgoing {
+            Text("Enviando "+file.label).font(.headline)
+            if !files.accepted {Guidance(text:"Esperando que lo acepten…")}
+            progress(file,completed:files.sent)
+        }
     }
     private func progress(_ file:DirectFile,completed:Int)->some View {
         HStack {
@@ -522,7 +553,7 @@ struct DirectReady:View {
     }
     @StateObject private var panel=Panel()
     private var available:Bool {
-        model.verifies && model.creating && !files.busy && !model.switching &&
+        model.screenAvailable && model.creating && !model.switching &&
         model.screen == (windowsOnly ? .idle:.sharing)
     }
     private func closePanel(){

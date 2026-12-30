@@ -20,7 +20,7 @@ public final class ShareActivity extends Activity {
     private Button stop;
     private EditText address,name;
     private ShareSession room;
-    private boolean input,direct;
+    private boolean input,direct,explicitStop;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void add(LinearLayout parent,View v,int pad){
         LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);
@@ -60,7 +60,7 @@ public final class ShareActivity extends Activity {
         TextView h=text("Compartir este Android",24,true);h.setAccessibilityHeading(true);add(box,h,4);
         state=text("",16,false);state.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);add(box,state,9);
         content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);add(box,content,10);
-        stop=button("Volver",false,()->{if(room==null)finish();else room.stop("Asistencia finalizada.");});add(root,stop,6);
+        stop=button("Volver",false,()->{if(room==null)finish();else{explicitStop=true;room.stop("Asistencia finalizada.");}});add(root,stop,6);
         direct=getIntent().getBooleanExtra("direct",false);
         room=ShareSession.current;
         if(direct && (room==null || room.origin!=null)){finish();return;}
@@ -73,7 +73,7 @@ public final class ShareActivity extends Activity {
         content.removeAllViews();
         if(room!=ShareSession.current)room=null;
         if(direct && room==null){finish();return;}
-        state.setText(reason);stop.setText(room==null?"Volver":"Terminar sesión");
+        state.setText(reason);stop.setText(room==null?"Volver":room.directParallel?"Detener pantalla":"Terminar sesión");
         if(room==null){
             address=field("Servidor de vinculación","https://…",17);
             name=field("Tu nombre en el otro equipo","Android",1);name.setText("Android");
@@ -81,6 +81,10 @@ public final class ShareActivity extends Activity {
             add(content,button("Crear invitación",true,this::create),14);
         }else if(room.sharing){
             if(room.control)add(content,button("Retirar control",true,room::revokeControl),8);
+            if(room.isDirect() && room.directParallel){
+                add(content,button("Volver a archivos",false,this::finish),8);
+                add(content,text("Para enviar o recibir archivos sin cortar la pantalla, toca «Volver a archivos» y mantén Kiwy visible para confirmar cada transferencia.",15,false),10);
+            }
             add(content,text("La pantalla de Kiwy está protegida y puede verse negra. Abre la aplicación que quieras mostrar. Para salir, toca Detener en la notificación de Kiwy.",16,false),10);
             if(room.control)add(content,new GestureGuide.Panel(this,theme,true),10);
         }else if(room.pin!=null){
@@ -172,12 +176,14 @@ public final class ShareActivity extends Activity {
     @Override protected void onResume(){
         super.onResume();
         if(direct && (room==null || room!=ShareSession.current)){finish();return;}
-        if(room!=null && room.ready && !room.starting)render(room.message);
+        if(room!=null && (room.sharing || (room.ready && !room.starting)))render(room.message);
     }
     @Override protected void onDestroy(){
         if(room!=null){
             room.ui=null;
-            if(isFinishing())room.stop("Sesión finalizada.");
+            boolean keep=DirectParallelPolicy.shouldKeepShareSessionOnFinish(
+                room.isDirect(),room.directParallel,room.sharing,explicitStop);
+            if(isFinishing() && !keep)room.stop("Sesión finalizada.");
         }
         super.onDestroy();
     }

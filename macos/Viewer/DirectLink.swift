@@ -61,6 +61,10 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     private var closed=false
     private var applying=false
     private let supportsStreaming:Bool
+    private let supportsParallel:Bool
+    private var parallelV:Int?
+    /// The screen has its own lifetime. This never grants files or control.
+    var parallel:Bool {verified && supportsParallel && streaming && parallelV==1}
     private(set) var streaming=false
     private(set) var fileGate=false
     private(set) var batches=false
@@ -80,8 +84,9 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     var onPacket:((DirectPacket)->Void)?
     var onFailure:((String)->Void)?
 
-    init(creator:Bool,internet:Bool,supportsStreaming:Bool=true) {
+    init(creator:Bool,internet:Bool,supportsStreaming:Bool=true,supportsParallel:Bool=true) {
         self.supportsStreaming=supportsStreaming
+        self.supportsParallel=supportsStreaming && supportsParallel
         self.creator=creator
         ice=internet ? [KiwyICE(url:"stun:stun.cloudflare.com:3478",username:nil,credential:nil)]:[]
     }
@@ -178,6 +183,7 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
                     fileGate=packet.fileGate==1
                     batches=streaming && packet.batch==1
                     videoV=packet.videoV;fpsV=packet.fpsV
+                    parallelV=packet.parallelV
                     receivedOK=true;verify();return
                 }
                 guard verified else{throw Issue.channel}
@@ -187,7 +193,8 @@ private final class DirectDelegate:NSObject,RTCPeerConnectionDelegate,RTCDataCha
     }
     func confirm() {
         guard opened,!sentOK,!closed else{return}
-        if transmit(DirectPacket(t:"ok",platform:"macos",v:supportsStreaming ? 2:nil,fileGate:1,batch:1,videoV:1,fpsV:1)) {sentOK=true;verify()}
+        if transmit(DirectPacket(t:"ok",platform:"macos",v:supportsStreaming ? 2:nil,fileGate:1,batch:1,videoV:1,fpsV:1,
+                                 parallelV:supportsParallel ? 1:nil)) {sentOK=true;verify()}
     }
     private func verify() {
         guard opened,sentOK,receivedOK,!verified,!closed else{return}

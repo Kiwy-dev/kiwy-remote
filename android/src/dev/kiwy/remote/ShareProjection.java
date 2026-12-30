@@ -12,7 +12,9 @@ public final class ShareProjection extends Service {
     private static final int ID=734;
     private ShareSession owner;
     private final BroadcastReceiver lock=new BroadcastReceiver(){
-        public void onReceive(Context context,Intent event){if(owner!=null)owner.stop("Pantalla bloqueada. Asistencia finalizada.");}
+        public void onReceive(Context context,Intent event){
+            if(owner!=null && owner==ShareSession.current)owner.stop("Pantalla bloqueada. Asistencia finalizada.");
+        }
     };
     public IBinder onBind(Intent i){return null;}
     @Override public void onCreate(){
@@ -22,9 +24,11 @@ public final class ShareProjection extends Service {
         registerReceiver(lock,new IntentFilter(Intent.ACTION_SCREEN_OFF));
     }
     @Override public int onStartCommand(Intent intent,int flags,int id){
-        if(owner!=null && intent!=null){
-            if(STOP.equals(intent.getAction()))owner.stop("Asistencia detenida.");
-            else if(VIEW.equals(intent.getAction()))owner.revokeControl();
+        if(intent!=null && (STOP.equals(intent.getAction()) || VIEW.equals(intent.getAction()))){
+            if(owner!=null && owner==ShareSession.current){
+                if(STOP.equals(intent.getAction()))owner.stop("Asistencia detenida.");
+                else owner.revokeControl();
+            }else stopSelf();
             return START_NOT_STICKY;
         }
         owner=ShareSession.current;

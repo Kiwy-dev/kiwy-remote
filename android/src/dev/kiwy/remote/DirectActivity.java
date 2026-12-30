@@ -32,11 +32,13 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     private EditText field;
     DirectLink link;
     private DirectTransfer transfer;
+    private DirectFile lastOfferedFile;
     private PairingViewer viewer;
     private ShareSession sharing;
-    private String peerPlatform;
+    private String peerPlatform,hostScreenId,viewerScreenId,pendingOfferId,pendingOfferSdp,viewerStatusMessage="";
     boolean active;
     private boolean answerMode,selecting,finishing,mediaRequested;
+    private boolean hostOfferSent,hostRemoteEnded,viewerRemoteEnded,pendingOfferControl;
     private QuickLobby quick;
     private boolean startQuick,userLeaving;
     LinearLayout body(){return content;}
@@ -265,15 +267,33 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     void ready(String message){
         if(!available())return;
-        if(panel!=null){showVideo(true);progress(message);return;}
+        showCurrentState(message);
+    }
+    private void renderReadyPage(String message){
         page("Conexión verificada");
         paragraph("Cada persona elige qué acepta y dónde lo guarda. "+(link.streaming()?"Hasta 300 GB por archivo.":"Este equipo admite hasta 25 MiB por archivo."));
         if(quick!=null && !quick.temporary)action(quick.saved()?"Editar alias":"Guardar equipo",false,quick::save);
         if(quick!=null)quick.sessionOption();
-        action(canSendBatch()?"Enviar archivos":"Enviar archivo",true,this::choose);
+        if(!selecting)action(canSendBatch()?"Enviar archivos":"Enviar archivo",true,this::choose);
         if(link.host){
-            action("Compartir este Android",false,this::share);
-            paragraph("Android pedirá permiso antes de mostrar tu pantalla. Durante la asistencia se pausan las transferencias.");
+            if(sharing==null){
+                if(canStartShare()){
+                    action("Compartir este Android",false,this::share);
+                    paragraph(parallel()?"Android pedirá permiso antes de mostrar tu pantalla. Puedes compartir pantalla y transferir archivos al mismo tiempo.":
+                        "Android pedirá permiso antes de mostrar tu pantalla. Durante la asistencia se pausan las transferencias.");
+                }
+            }else if(parallel()){
+                paragraph(sharing.control?"Compartiendo pantalla · Control autorizado.":"Compartiendo pantalla · Solo imagen.");
+                paragraph("Para enviar o recibir archivos, mantén esta pantalla de Kiwy visible; cada archivo entrante pedirá tu confirmación.");
+                action("Opciones de pantalla",false,()->startActivity(new Intent(this,ShareActivity.class).putExtra("direct",true)));
+                if(sharing.control)action("Retirar control",false,()->{
+                    if(sharing!=null){
+                        sharing.revokeControl();
+                        if(available() && !selecting)showCurrentState(sharing!=null?sharing.message:"");
+                    }
+                });
+                action("Detener pantalla",false,()->stopHostShare(sharing,"Pantalla compartida detenida.",true));
+            }
         }else paragraph("El otro equipo puede ofrecerte ver su pantalla. Tú eliges si quieres conectarte.");
         if(!getSystemService(NotificationManager.class).areNotificationsEnabled())
             action("Activar avisos de transferencia",false,this::notificationHelp);
@@ -283,7 +303,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         new AlertDialog.Builder(this).setTitle("Avisos de transferencia")
             .setMessage("Puedes ver el progreso y tocar Detener mientras eliges o transfieres un archivo. En el siguiente aviso permite las notificaciones. También puedes activarlas en Ajustes → Apps → Kiwy Remote → Notificaciones.")
             .setNegativeButton("Ahora no",null).setPositiveButton("Continuar",(d,i)->{
-                if(!available() || busy())return;
+                if(!available() || !canStartFile())return;
                 if(Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
                     requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},43);
                 else try{
@@ -294,13 +314,92 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){
         super.onRequestPermissionsResult(request,permissions,results);
-        if(request==43 && available() && !busy())ready(getSystemService(NotificationManager.class).areNotificationsEnabled()?
-            "Notificaciones activadas.":"Puedes cancelar desde Kiwy o activar los avisos en Ajustes.");
+        if(request==43 && available() && canStartFile() && sharing==null && viewer==null && !mediaRequested)
+            ready(getSystemService(NotificationManager.class).areNotificationsEnabled()?
+                "Notificaciones activadas.":"Puedes cancelar desde Kiwy o activar los avisos en Ajustes.");
     }
     private boolean available(){return !finishing && link!=null && link.ready();}
-    private boolean busy(){return selecting || transfer!=null || sharing!=null || viewer!=null || mediaRequested || ShareSession.current!=null;}
+    private boolean parallel(){return link!=null && link.parallel();}
+    private boolean otherShareSession(){return ShareSession.current!=null && ShareSession.current!=sharing;}
+    private boolean canStartFile(){
+        return DirectParallelPolicy.canStartFile(available(),parallel(),selecting,transfer!=null,
+            sharing!=null,viewer!=null,mediaRequested && viewer==null,otherShareSession());
+    }
+    private boolean canStartShare(){
+        return DirectParallelPolicy.canStartScreenShare(available(),link!=null && link.host,parallel(),
+            selecting,transfer!=null,transfer!=null && transfer.isAccepted(),transfer!=null && transfer.isSending(),
+            pinDialog!=null,sharing!=null,viewer!=null,mediaRequested,otherShareSession());
+    }
+    private void syncHostGestureBlock(){
+        boolean hasTransfer=transfer!=null;
+        boolean sending=hasTransfer && transfer.isSending();
+        boolean accepted=hasTransfer && transfer.isAccepted();
+        AttendedGestures.fileUi(this,DirectParallelPolicy.shouldBlockHostGesturesForFile(
+            selecting,pickerOpen,pinDialog!=null,hasTransfer,sending,accepted));
+    }
+    private void stopDisplaysIfIdle(){
+        if(viewer==null && sharing==null){
+            if(displays!=null){displays.unregisterDisplayListener(displayListener);displays=null;}
+            root.removeCallbacks(refreshLimit);
+        }
+    }
+    private String fileOfferDetails(DirectFile item){
+        return android.text.format.Formatter.formatFileSize(this,item.size)+" · "+(item.streaming?
+            "Se escribirá en el destino elegido y se comprobará al terminar. No lo abras durante la transferencia.":
+            "Se comprobará la integridad antes de guardar.")+" Acepta solo archivos que esperes.";
+    }
+    private void syncPanelFileUi(){
+        if(panel==null)return;
+        if(transfer==null){panel.clearFile();return;}
+        final DirectTransfer currentTransfer=transfer;
+        if(!transfer.isSending() && !transfer.isAccepted()){
+            if(transfer.isSaving()){
+                panel.showFilePreparing("Comprobando el destino elegido…",
+                    ()->{if(transfer==currentTransfer)stopFile("Transferencia cancelada.");});
+                return;
+            }
+            if(lastOfferedFile!=null){
+                final DirectFile offeredItem=lastOfferedFile;
+                panel.showFileOffer(offeredItem,fileOfferDetails(offeredItem),
+                    ()->{if(transfer==currentTransfer && currentTransfer!=null)currentTransfer.cancel("Archivo rechazado.");},
+                    ()->acceptInboundOffer(currentTransfer,offeredItem));
+                return;
+            }
+            panel.clearFile();
+            return;
+        }
+        String current=notice.getText().toString();
+        panel.showFileProgress(current.isEmpty()?(transfer.isSending()?"Enviando archivo":"Recibiendo archivo"):current,
+            ()->{if(transfer==currentTransfer)stopFile("Transferencia cancelada.");});
+    }
+    private void showCurrentState(String message){
+        if(!available())return;
+        if(viewer!=null && panel!=null && (parallel() || transfer==null || !transfer.isSending())){
+            showVideo(true);
+            syncPanelFileUi();
+            if(message!=null && !message.isEmpty())panel.status(message);
+            return;
+        }
+        if(mediaRequested && viewer==null && pendingOfferSdp!=null){
+            renderScreenOfferPage(pendingOfferId,pendingOfferSdp,pendingOfferControl);
+            if(message!=null && !message.isEmpty())notice.setText(message);
+            return;
+        }
+        if(transfer!=null){
+            if(!transfer.isSending() && !transfer.isAccepted()){
+                if(transfer.isSaving())preparingReceivePage();
+                else if(lastOfferedFile!=null)renderOfferedPage(lastOfferedFile);
+                else renderReadyPage(message==null?"":message);
+            }else{
+                transferPage(transfer.isSending()?"Enviando archivo":"Recibiendo archivo");
+            }
+            if(message!=null)notice.setText(message);
+            return;
+        }
+        renderReadyPage(message==null?"":message);
+    }
     private void choose(){
-        if(!available() || busy())return;
+        if(!canStartFile())return;
         pickFiles();
     }
     private boolean canSendBatch(){
@@ -313,59 +412,158 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     private void preparePicker(Intent intent,int request){
         pendingPicker=intent;pickerRequest=request;selecting=true;
+        syncHostGestureBlock();
         if(!FileTransferService.begin(this))stopFile("Abre Kiwy y vuelve a intentar la transferencia.");
     }
     void openDocumentPicker(){
-        if(!available() || !active || !selecting || pendingPicker==null || ShareSession.current!=null){
+        if(!available() || !active || !selecting || pendingPicker==null || otherShareSession() || (!parallel() && sharing!=null)){
             stopFile("Selección cancelada.");return;
         }
         Intent picker=pendingPicker;pendingPicker=null;pickerOpen=true;
+        syncHostGestureBlock();
         try{startActivityForResult(picker,pickerRequest);}
         catch(RuntimeException unavailable){pickerOpen=false;stopFile("Se necesita un selector de archivos de Android.");}
     }
     private void releaseFile(){
         if(pinDialog!=null){pinDialog.dismiss();pinDialog=null;}
+        if(panel!=null)panel.setInputBlocked(false);
         int request=pickerRequest;
         boolean dismiss=pickerOpen;
         pickerOpen=selecting=false;selected=null;pickerRequest=0;pendingPicker=null;
+        lastOfferedFile=null;
         root.setKeepScreenOn(false);
         FileTransferService.release(this);
+        AttendedGestures.fileUi(this,false);
         if(dismiss)try{finishActivity(request);}catch(RuntimeException ignored){}
     }
     void stopFile(String reason){
         if(transfer!=null)transfer.cancel(reason);
-        else{releaseFile();if(available())ready(reason);}
+        else{
+            releaseFile();
+            if(panel!=null)panel.clearFile();
+            if(available())showCurrentState(reason);
+        }
     }
     private void transferPage(String title){
+        final DirectTransfer current=transfer;
         root.setKeepScreenOn(true);
-        FileTransferService.update(this,transfer==null,-1);
-        page(title);action("Cancelar transferencia",false,()->stopFile("Transferencia cancelada."));
+        FileTransferService.update(this,transfer==null || transfer.isSending(),-1);
+        if(panel!=null && parallel()){
+            panel.showFileProgress(title,()->{if(transfer==current)stopFile("Transferencia cancelada.");});
+            notice.setText(title);
+            return;
+        }
+        page(title);action("Cancelar transferencia",false,()->{if(transfer==current)stopFile("Transferencia cancelada.");});
+        if(parallel() && link!=null && link.host){
+            if(sharing!=null){
+                paragraph(sharing.control?"Compartiendo pantalla · Control autorizado.":"Compartiendo pantalla · Solo imagen.");
+                action("Opciones de pantalla",false,()->startActivity(new Intent(this,ShareActivity.class).putExtra("direct",true)));
+                if(sharing.control)action("Retirar control",false,()->{
+                    if(sharing!=null){
+                        sharing.revokeControl();
+                        if(available() && !selecting)showCurrentState(sharing!=null?sharing.message:"");
+                    }
+                });
+                action("Detener pantalla",false,()->stopHostShare(sharing,"Pantalla compartida detenida.",true));
+            }else if(canStartShare()){
+                action("Compartir este Android",false,this::share);
+            }
+        }
+    }
+    private void preparingReceivePage(){
+        final DirectTransfer current=transfer;
+        root.setKeepScreenOn(true);
+        FileTransferService.update(this,false,-1);
+        page("Preparando recepción");
+        paragraph("Comprobando el destino elegido…");
+        action("Cancelar transferencia",false,()->{if(transfer==current)stopFile("Transferencia cancelada.");});
+        if(parallel() && sharing!=null){
+            paragraph(sharing.control?"Compartiendo pantalla · Control autorizado.":"Compartiendo pantalla · Solo imagen.");
+            action("Opciones de pantalla",false,()->startActivity(new Intent(this,ShareActivity.class).putExtra("direct",true)));
+            if(sharing.control)action("Retirar control",false,()->{
+                if(sharing!=null){
+                    sharing.revokeControl();
+                    if(available() && !selecting)showCurrentState(sharing!=null?sharing.message:"");
+                }
+            });
+            action("Detener pantalla",false,()->stopHostShare(sharing,"Pantalla compartida detenida.",true));
+        }
     }
     @Override public void offered(DirectFile item){
+        lastOfferedFile=item;
+        syncHostGestureBlock();
+        final DirectTransfer current=transfer;
+        if(panel!=null && viewer!=null){
+            viewer.release();
+            panel.showFileOffer(item,fileOfferDetails(item),
+                ()->{if(transfer==current && current!=null)current.cancel("Archivo rechazado.");},
+                ()->acceptInboundOffer(current,item));
+            return;
+        }
+        renderOfferedPage(item);
+    }
+    @Override public void accepted(DirectTransfer source){
+        if(source==null || source!=transfer || !available())return;
+        syncHostGestureBlock();
+        if(source.isSending())return;
+        String title=lastOfferedFile!=null?"Recibiendo "+lastOfferedFile.name:"Recibiendo archivo";
+        if(panel!=null){
+            showVideo(true);
+            panel.showFileProgress(title,()->{if(transfer==source)stopFile("Transferencia cancelada.");});
+            notice.setText(title);
+            root.setKeepScreenOn(true);
+            FileTransferService.update(this,false,-1);
+        }else{
+            transferPage(title);
+        }
+    }
+    private void renderOfferedPage(DirectFile item){
+        final DirectTransfer current=transfer;
         page("Archivo entrante");
         paragraph("El otro equipo quiere enviarte");
         add(label(item.name,19,true),10);
-        paragraph(android.text.format.Formatter.formatFileSize(this,item.size)+" · "+(item.streaming?
-            "Se escribirá en el destino elegido y se comprobará al terminar. No lo abras durante la transferencia.":
-            "Se comprobará la integridad antes de guardar.")+" Acepta solo archivos que esperes.");
-        action("Rechazar archivo",false,()->{if(transfer!=null)transfer.cancel("Archivo rechazado.");});
-        action("Aceptar y elegir destino",true,()->{
-            if(!available() || transfer==null || selecting || ShareSession.current!=null)return;
-            selected=transfer;
-            preparePicker(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,item.name),SAVE);
-        });
+        paragraph(fileOfferDetails(item));
+        Button reject=button("Rechazar archivo",false,()->{if(transfer==current && current!=null)current.cancel("Archivo rechazado.");});
+        reject.setFilterTouchesWhenObscured(true);add(reject,8);
+        if(!selecting){
+            Button accept=button("Aceptar y elegir destino",true,()->acceptInboundOffer(current,item));
+            accept.setFilterTouchesWhenObscured(true);add(accept,8);
+        }
+        if(parallel() && sharing!=null){
+            paragraph(sharing.control?"Compartiendo pantalla · Control autorizado.":"Compartiendo pantalla · Solo imagen.");
+            action("Opciones de pantalla",false,()->startActivity(new Intent(this,ShareActivity.class).putExtra("direct",true)));
+            if(sharing.control)action("Retirar control",false,()->{
+                if(sharing!=null){
+                    sharing.revokeControl();
+                    if(available() && !selecting)showCurrentState(sharing!=null?sharing.message:"");
+                }
+            });
+            action("Detener pantalla",false,()->stopHostShare(sharing,"Pantalla compartida detenida.",true));
+        }
+    }
+    private void acceptInboundOffer(DirectTransfer expected,DirectFile item){
+        if(!available() || transfer==null || transfer!=expected || transfer.isSending() || transfer.isAccepted()
+                || transfer.isSaving() || selecting || otherShareSession() || (!parallel() && sharing!=null))return;
+        if(viewer!=null)viewer.release();
+        selected=transfer;
+        preparePicker(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,item.name),SAVE);
     }
     @Override public void progress(String message){
         notice.setText(message);
-        if(panel!=null && panel.getVisibility()==View.VISIBLE)panel.status(message);
+        if(panel!=null){
+            if(transfer!=null)panel.updateFileProgress(message);
+            else if(panel.getVisibility()==View.VISIBLE)panel.status(message);
+        }
     }
     @Override public void requestPin(DirectTransfer request,String id,String description){
         String destination=quick==null?"Mac vinculada por QR":quick.macDestination();
-        if(request!=transfer || !active || !available() || !link.macFileGate() || destination==null
-                || pinDialog!=null || isFinishing() || isDestroyed() || (viewer!=null && !fileMode())){
+        if(!DirectParallelPolicy.canRequestPin(request==transfer,active,available(),link.macFileGate(),
+                destination,pinDialog!=null,isFinishing() || isDestroyed(),parallel(),viewer!=null,fileMode())){
             request.cancel("No se pudo confirmar el destino del archivo.");return;
         }
+        if(viewer!=null)viewer.release();
+        if(panel!=null)panel.setInputBlocked(true);
         EditText pin=new EditText(this);
         pin.setSingleLine(true);
         pin.setInputType(InputType.TYPE_CLASS_NUMBER|InputType.TYPE_NUMBER_VARIATION_PASSWORD);
@@ -385,8 +583,16 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             .setNegativeButton("Cancelar",(d,i)->request.cancel("Envío cancelado."))
             .setOnCancelListener(d->request.cancel("Envío cancelado.")).create();
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        dialog.setOnDismissListener(d->{pin.getText().clear();if(pinDialog==dialog)pinDialog=null;});
+        dialog.setOnDismissListener(d->{
+            pin.getText().clear();
+            if(pinDialog==dialog){
+                pinDialog=null;
+                if(panel!=null)panel.setInputBlocked(false);
+                syncHostGestureBlock();
+            }
+        });
         pinDialog=dialog;dialog.show();
+        syncHostGestureBlock();
         Button confirm=dialog.getButton(DialogInterface.BUTTON_POSITIVE);
         confirm.setFilterTouchesWhenObscured(true);
         confirm.setOnClickListener(v->{
@@ -405,7 +611,11 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override public void finished(String message){
         releaseFile();transfer=null;
-        if(!finishing)ready(message);
+        if(!finishing){
+            notice.setText("");
+            if(panel!=null)panel.clearFile();
+            showCurrentState(message);
+        }
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
@@ -414,9 +624,13 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             return;
         }
         if((request!=OPEN && request!=SAVE) || !selecting || !pickerOpen || pickerRequest!=request)return;
-        pickerOpen=selecting=false;pickerRequest=0;
         DirectTransfer target=selected;selected=null;
-        if(!available() || (viewer!=null && (request!=OPEN || !fileMode())) || sharing!=null || ShareSession.current!=null){
+        boolean allowed=DirectParallelPolicy.canAcceptPickerResult(request,OPEN,SAVE,available(),parallel(),
+            selecting,pickerOpen,pickerRequest,transfer!=null,target!=null && target==transfer,
+            fileMode(),sharing!=null,viewer!=null,otherShareSession());
+        pickerOpen=selecting=false;pickerRequest=0;
+        syncHostGestureBlock();
+        if(!allowed){
             stopFile("La selección se canceló.");return;
         }
         if(result==RESULT_OK && data!=null && request==OPEN && transfer==null){
@@ -433,15 +647,27 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
                 }
                 files.add(uri);
             }
+            transfer=new DirectTransfer(this,link,this,true);
+            if(viewer!=null && panel!=null && parallel())showVideo(true);
             transferPage("Preparando envío");
-            transfer=new DirectTransfer(this,link,this,true);transfer.send(files);return;
+            syncHostGestureBlock();
+            transfer.send(files);return;
         }
         Uri uri=result==RESULT_OK && data!=null?data.getData():null;
         if(uri==null || !"content".equals(uri.getScheme())){
             stopFile(request==SAVE?"Recepción cancelada.":"Selección cancelada.");return;
         }
         if(request==SAVE && target!=null && target==transfer){
-            transferPage("Recibiendo archivo");target.save(uri);
+            if(viewer!=null && panel!=null){
+                showVideo(true);
+                final DirectTransfer expected=target;
+                panel.showFilePreparing("Comprobando el destino elegido…",
+                    ()->{if(transfer==expected)stopFile("Transferencia cancelada.");});
+            }else{
+                preparingReceivePage();
+            }
+            target.save(uri);
+            syncHostGestureBlock();
         }else stopFile("La solicitud ya no está activa.");
     }
     @Override public void incoming(JSONObject msg){
@@ -473,65 +699,195 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             return;
         }
         if(type.equals("offer")){
-            if(link.host || busy() || !(msg.opt("control") instanceof Boolean) || !DirectCode.video(msg.optString("sdp"))){
+            boolean validSdp=DirectCode.video(msg.optString("sdp"));
+            Object offerId=msg.opt("id");
+            DirectParallelPolicy.ScreenOfferAction action=DirectParallelPolicy.evaluateScreenOffer(
+                available(),link.host,parallel(),offerId,msg.opt("control"),validSdp,
+                sharing!=null,viewer!=null,mediaRequested,otherShareSession(),
+                selecting,pickerOpen,pinDialog!=null,transfer!=null,
+                transfer!=null && transfer.isSending(),transfer!=null && transfer.isAccepted());
+            if(action==DirectParallelPolicy.ScreenOfferAction.IGNORE)return;
+            if(action==DirectParallelPolicy.ScreenOfferAction.END_SESSION){
                 end("No se puede aceptar esta pantalla. Termina la transferencia antes de compartir.");return;
             }
+            if(action==DirectParallelPolicy.ScreenOfferAction.SEND_SCREEN_END){
+                link.send(json("t","screenEnd","id",offerId));return;
+            }
             videoPolicy.onHostLimit(link.videoPolicy().peerLimit(msg.opt("maxFPS")));
+            String offerIdStr=parallel()?msg.optString("id"):null;
+            String offerSdp=msg.optString("sdp");
+            boolean offerControl=msg.optBoolean("control");
             mediaRequested=true;peerPlatform=msg.optString("platform");
+            pendingOfferId=offerIdStr;
+            pendingOfferSdp=offerSdp;
+            pendingOfferControl=offerControl;
+            viewerRemoteEnded=false;
             boolean visible=active && hasWindowFocus() && !isFinishing() && !isDestroyed() && !QuickLobby.locked(this);
             if(PairingPolicy.autoView(quick!=null && quick.macDestination()!=null,visible,link.host,
                     peerPlatform,msg.opt("control"),msg.opt("autoView"))){
                 quick.rememberDestination();
-                view(msg.optString("sdp"),true);return;
+                if(!view(offerIdStr,offerSdp,true))rejectPendingScreenOffer(offerIdStr,"No se pudo iniciar la pantalla.");
+                return;
             }
-            page("Invitación a ver pantalla");
-            boolean control=msg.optBoolean("control");
-            paragraph(control?"Ofrecen permiso de control para esta sesión. Puedes elegir solo ver.":"Te ofrecen una vista de la pantalla sin control.");
-            if(!peerPlatform.matches("macos|windows|android"))paragraph("El otro equipo no indicó qué sistema usa. Algunos atajos pueden variar.");
-            action("Solo ver",true,()->view(msg.optString("sdp"),false));
-            if(control)action("Ver y controlar",false,()->view(msg.optString("sdp"),true));
-            action("Rechazar y salir",false,()->end("Pantalla rechazada."));return;
+            renderScreenOfferPage(offerIdStr,offerSdp,offerControl);return;
         }
         if(type.equals("answer")){
-            if(link.host && sharing!=null && DirectCode.video(msg.optString("sdp")))sharing.directAnswer(msg.optString("sdp"));
-            else end("Respuesta de video inesperada.");return;
+            boolean validSdp=DirectCode.video(msg.optString("sdp"));
+            DirectParallelPolicy.ScreenAnswerAction action=DirectParallelPolicy.evaluateScreenAnswer(
+                available(),link.host,parallel(),sharing!=null,hostOfferSent,
+                sharing!=null && sharing.isDirectAnswered(),hostScreenId,msg.opt("id"),validSdp);
+            if(action==DirectParallelPolicy.ScreenAnswerAction.IGNORE)return;
+            if(action==DirectParallelPolicy.ScreenAnswerAction.END_SESSION){
+                end("Respuesta de video inesperada.");return;
+            }
+            if(action==DirectParallelPolicy.ScreenAnswerAction.STOP_SCREEN){
+                stopHostShare(sharing,"Respuesta de video inesperada.",true);return;
+            }
+            sharing.directAnswer(msg.optString("sdp"));return;
+        }
+        if(type.equals("screenEnd")){
+            String currentId=sharing!=null?hostScreenId:viewerScreenId!=null?viewerScreenId:pendingOfferId;
+            if(DirectParallelPolicy.evaluateScreenEnd(available(),parallel(),currentId,msg.opt("id"))
+                    ==DirectParallelPolicy.ScreenEndAction.STOP_SCREEN_NO_ECHO){
+                if(sharing!=null){
+                    hostRemoteEnded=true;
+                    stopHostShare(sharing,"El otro equipo cerró la pantalla compartida.",false);
+                }else if(viewer!=null){
+                    viewerRemoteEnded=true;
+                    stopViewer(viewer,"El otro equipo cerró la pantalla compartida.",false);
+                }else if(mediaRequested){
+                    mediaRequested=false;pendingOfferId=null;pendingOfferSdp=null;pendingOfferControl=false;
+                    viewerRemoteEnded=false;peerPlatform=null;videoPolicy.reset();
+                    if(DirectParallelPolicy.shouldRestoreActivityViewsOnStopViewer(finishing,isFinishing(),isDestroyed()))
+                        showCurrentState("El otro equipo cerró la invitación de pantalla.");
+                }
+            }
+            return;
         }
         if(type.equals("file")){
             String id=msg.optString("id");
             if(!id.matches("[0-9a-f]{32}")){end("Identificador no válido.");return;}
-            if(busy() || !active){link.send(json("t","cancel","id",id));return;}
+            boolean canAccept=DirectParallelPolicy.canAcceptIncomingFile(
+                available(),active,!QuickLobby.locked(this),parallel(),selecting,transfer!=null,
+                sharing!=null,viewer!=null,mediaRequested && viewer==null,otherShareSession());
+            if(!canAccept){link.send(json("t","cancel","id",id));return;}
             try{
                 Object length=msg.opt("size");
                 if(!(length instanceof Integer || length instanceof Long) || !(msg.opt("name") instanceof String) ||
                     (link.streaming()?!Integer.valueOf(2).equals(msg.opt("v")):msg.has("v") && !Integer.valueOf(1).equals(msg.opt("v"))))throw new IllegalArgumentException();
                 DirectFile item=link.streaming()?DirectFile.stream(id,msg.optString("name"),msg.optLong("size")):
                     new DirectFile(id,msg.optString("name"),msg.optLong("size"),msg.optString("sha"));
-                transfer=new DirectTransfer(this,link,this,false);transfer.receive(item);
+                transfer=new DirectTransfer(this,link,this,false);
+                syncHostGestureBlock();
+                transfer.receive(item);
             }catch(IllegalArgumentException e){link.send(json("t","cancel","id",id));notice.setText("Se rechazó un archivo no válido o demasiado grande.");}
         }else if(transfer!=null)transfer.message(msg);
     }
+    private boolean matchesPendingOffer(String offerId){
+        return DirectParallelPolicy.matchesPendingScreenOffer(
+            available(),parallel(),mediaRequested,viewer!=null,pendingOfferId,offerId);
+    }
+    private void renderScreenOfferPage(String offerId,String sdp,boolean control){
+        pendingOfferId=offerId;pendingOfferSdp=sdp;pendingOfferControl=control;
+        page("Invitación a ver pantalla");
+        paragraph(control?"Ofrecen permiso de control para esta sesión. Puedes elegir solo ver.":"Te ofrecen una vista de la pantalla sin control.");
+        if(peerPlatform==null || !peerPlatform.matches("macos|windows|android"))
+            paragraph("El otro equipo no indicó qué sistema usa. Algunos atajos pueden variar.");
+        action("Solo ver",true,()->acceptPendingScreenOffer(offerId,sdp,false));
+        if(control)action("Ver y controlar",false,()->acceptPendingScreenOffer(offerId,sdp,true));
+        if(parallel()){
+            action("Rechazar solo pantalla",false,()->rejectPendingScreenOffer(offerId,"Pantalla rechazada."));
+            if(transfer!=null){
+                final DirectTransfer current=transfer;
+                action("Cancelar transferencia",false,()->{if(transfer==current)stopFile("Transferencia cancelada.");});
+            }
+        }else action("Rechazar y salir",false,()->{if(matchesPendingOffer(offerId))end("Pantalla rechazada.");});
+    }
+    private void acceptPendingScreenOffer(String offerId,String sdp,boolean control){
+        if(!matchesPendingOffer(offerId))return;
+        view(offerId,sdp,control);
+    }
+    private void rejectPendingScreenOffer(String offerId,String reason){
+        if(!matchesPendingOffer(offerId))return;
+        mediaRequested=false;pendingOfferId=null;pendingOfferSdp=null;pendingOfferControl=false;
+        viewerRemoteEnded=false;peerPlatform=null;videoPolicy.reset();
+        if(parallel() && DirectParallelPolicy.validScreenId(offerId) && available())
+            link.send(json("t","screenEnd","id",offerId));
+        if(DirectParallelPolicy.shouldRestoreActivityViewsOnStopViewer(finishing,isFinishing(),isDestroyed()))
+            showCurrentState(reason);
+    }
     private void share(){
-        if(!available() || busy())return;
-        sharing=new ShareSession(null);
-        sharing.startDirect("Equipo verificado",link.ice(),true,sdp->{
-            if(!available()){end("No se pudo compartir la pantalla.");return;}
+        if(!canStartShare())return;
+        final ShareSession session=new ShareSession(null);
+        final String screenId=parallel()?DirectCode.id():null;
+        sharing=session;hostScreenId=screenId;hostOfferSent=false;hostRemoteEnded=false;
+        session.startDirect("Equipo verificado",link.ice(),true,parallel(),sdp->{
+            if(sharing!=session)return;
+            if(!available()){stopHostShare(session,"No se pudo compartir la pantalla.",false);return;}
             watchDisplay();int limit=displayLimit();videoPolicy.onHostLimit(limit);
-            if(!link.send(json("t","offer","platform","android","sdp",sdp,"control",sharing.control,
-                               "maxFPS",link.extendedFPS()?limit:null)))end("No se pudo compartir la pantalla.");
-        },reason->{sharing=null;if(!finishing)end(reason);});
-        page("Asistencia en curso");paragraph("El envío de archivos está bloqueado mientras compartes pantalla.");
+            hostOfferSent=true;
+            JSONObject offer=json("t","offer","platform","android","sdp",sdp,"control",session.control,
+                "maxFPS",link.extendedFPS()?limit:null);
+            if(screenId!=null)try{offer.put("id",screenId);}catch(org.json.JSONException ignored){}
+            if(!link.send(offer)){
+                if(parallel())stopHostShare(session,"No se pudo compartir la pantalla.",true);
+                else end("No se pudo compartir la pantalla.");
+            }
+        },reason->{
+            if(sharing!=session)return;
+            if(parallel())stopHostShare(session,reason,true);
+            else{sharing=null;if(!finishing)end(reason);}
+        });
+        if(!parallel()){
+            page("Asistencia en curso");paragraph("El envío de archivos está bloqueado mientras compartes pantalla.");
+        }else showCurrentState("Asistencia en curso");
         startActivity(new Intent(this,ShareActivity.class).putExtra("direct",true));
     }
-    private void view(String sdp,boolean control){
-        if(!available() || viewer!=null || ShareSession.current!=null)return;
-        viewer=new PairingViewer(this,this::progress,()->end(notice.getText().toString()),
-            enabled->{if(panel!=null)panel.controls(enabled);},control,"android".equals(peerPlatform));
-        panel=new ViewerPanel(this,viewer,peerPlatform,()->end("Conexión cerrada."),
+    private void stopHostShare(ShareSession session,String reason,boolean sendEnd){
+        if(finishing || session==null || sharing!=session)return;
+        String id=hostScreenId;
+        boolean notifyPeer=sendEnd && DirectParallelPolicy.shouldSendScreenEndOnStop(
+            available(),parallel(),hostOfferSent,hostRemoteEnded,id);
+        sharing=null;hostScreenId=null;hostOfferSent=false;hostRemoteEnded=false;
+        stopDisplaysIfIdle();
+        videoPolicy.reset();
+        session.stop(reason);
+        if(notifyPeer)link.send(json("t","screenEnd","id",id));
+        if(DirectParallelPolicy.shouldRestoreActivityViewsOnStopViewer(finishing,isFinishing(),isDestroyed()))
+            showCurrentState(reason);
+    }
+    private boolean view(String screenId,String sdp,boolean control){
+        if(!available() || viewer!=null || otherShareSession() || sharing!=null)return false;
+        if(parallel() && !DirectParallelPolicy.validScreenId(screenId))return false;
+        viewerScreenId=screenId;pendingOfferId=null;pendingOfferSdp=null;pendingOfferControl=false;
+        viewerRemoteEnded=false;viewerStatusMessage="";
+        final PairingViewer[] ref=new PairingViewer[1];
+        PairingViewer current=new PairingViewer(this,msg->{
+            if(viewer!=ref[0])return;
+            viewerStatusMessage=msg;
+            if(panel!=null)panel.status(msg);
+        },()->{
+            if(viewer!=ref[0])return;
+            String reason=viewerStatusMessage.isEmpty()?"Se cerró la pantalla.":viewerStatusMessage;
+            if(parallel())stopViewer(ref[0],reason,true);
+            else end(reason);
+        },enabled->{if(viewer==ref[0] && panel!=null)panel.controls(enabled);},control,"android".equals(peerPlatform));
+        ref[0]=current;viewer=current;
+        panel=new ViewerPanel(this,current,peerPlatform,()->end("Conexión cerrada."),
             quick!=null && !quick.temporary?this::saveThumbnail:null,quick!=null && quick.saved(),this::sendFromViewer);
-        root.addView(panel,new LinearLayout.LayoutParams(-1,0,1));showVideo(true);
-        viewer.receiveDirect(sdp,link.ice(),answer->{
-            if(!available() || !link.send(json("t","answer","sdp",answer))){
-                end("No se pudo responder a la invitación.");return;
+        if(parallel())panel.enableParallel(()->stopViewer(current,"Pantalla cerrada.",true));
+        root.addView(panel,new LinearLayout.LayoutParams(-1,0,1));showVideo(true);syncPanelFileUi();
+        current.receiveDirect(sdp,link.ice(),answer->{
+            if(viewer!=current || !available())return;
+            if(parallel() && !DirectParallelPolicy.validScreenId(screenId)){
+                stopViewer(current,"No se pudo responder a la invitación.",true);return;
+            }
+            JSONObject reply=json("t","answer","sdp",answer);
+            if(parallel())try{reply.put("id",screenId);}catch(org.json.JSONException ignored){}
+            if(!link.send(reply)){
+                if(parallel())stopViewer(current,"No se pudo responder a la invitación.",true);
+                else end("No se pudo responder a la invitación.");
+                return;
             }
             if(!link.canRequestVideo())return;
             watchDisplay();
@@ -539,6 +895,31 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             VideoProfile saved=quick==null?null:quick.videoProfile();
             videoPolicy.start(saved,displayLimit());
         });
+        return true;
+    }
+    private void stopViewer(PairingViewer source,String reason,boolean sendEnd){
+        if(finishing || source==null || viewer!=source)return;
+        String id=viewerScreenId;
+        boolean notifyPeer=sendEnd && DirectParallelPolicy.shouldSendScreenEndOnStop(
+            available(),parallel(),true,viewerRemoteEnded,id);
+        mediaRequested=false;viewerScreenId=null;pendingOfferId=null;pendingOfferSdp=null;pendingOfferControl=false;
+        viewerRemoteEnded=false;peerPlatform=null;viewerStatusMessage="";
+        if(panel!=null)panel.removeCallbacks(videoTimeout);
+        root.removeCallbacks(videoTimeout);
+        PairingViewer oldViewer=viewer;
+        ViewerPanel oldPanel=panel;
+        viewer=null;panel=null;
+        oldViewer.close();
+        if(oldPanel!=null)root.removeView(oldPanel);
+        scroll.setVisibility(View.VISIBLE);
+        notice.setVisibility(View.VISIBLE);
+        exit.setVisibility(View.VISIBLE);
+        ViewerPanel.immersive(root,false);
+        stopDisplaysIfIdle();
+        videoPolicy.reset();
+        if(notifyPeer)link.send(json("t","screenEnd","id",id));
+        if(DirectParallelPolicy.shouldRestoreActivityViewsOnStopViewer(finishing,isFinishing(),isDestroyed()))
+            showCurrentState(reason);
     }
     private void showVideo(boolean show){
         panel.setVisibility(show?View.VISIBLE:View.GONE);
@@ -555,7 +936,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         return panel!=null && panel.getVisibility()==View.GONE && canSendFromViewer();
     }
     private void sendFromViewer(){
-        if(viewer==null || !available() || !active || transfer!=null || selecting || ShareSession.current!=null)return;
+        if(viewer==null || !available() || !active || transfer!=null || selecting || otherShareSession())return;
         if(!"macos".equals(peerPlatform)){
             new AlertDialog.Builder(this).setTitle("Enviar archivo")
                 .setMessage("Este equipo pausa los archivos al compartir pantalla. Para enviar uno, cierra la conexión, vuelve a conectar y elige Enviar archivo antes de compartir pantalla.")
@@ -574,6 +955,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override public void onBackPressed(){
         if(panel!=null && panel.expanded())panel.collapse();
+        else if(viewer!=null && parallel())stopViewer(viewer,"Pantalla cerrada.",true);
         else if(transfer!=null || selecting)stopFile("Transferencia cancelada.");
         else if(viewer!=null || quick!=null)end("Conexión cerrada.");
         else super.onBackPressed();
@@ -583,10 +965,12 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(finishing)return;finishing=true;
         if(displays!=null){displays.unregisterDisplayListener(displayListener);displays=null;}
         root.removeCallbacks(refreshLimit);
+        root.removeCallbacks(videoTimeout);
+        if(panel!=null)panel.removeCallbacks(videoTimeout);
         videoPolicy.reset();
         if(transfer!=null)transfer.cancel("Conexión cerrada.");
         releaseFile();
-        if(sharing!=null)sharing.stop(reason);
+        if(sharing!=null){ShareSession oldShare=sharing;sharing=null;oldShare.stop(reason);}
         if(viewer!=null){
             viewer.close();root.removeView(panel);viewer=null;panel=null;
             ViewerPanel.immersive(root,false);
@@ -595,6 +979,8 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(link!=null)link.close();link=null;
         scroll.setVisibility(View.VISIBLE);exit.setVisibility(View.VISIBLE);notice.setVisibility(View.VISIBLE);
         mediaRequested=selecting=false;selected=null;peerPlatform=null;
+        hostScreenId=viewerScreenId=pendingOfferId=pendingOfferSdp=null;viewerStatusMessage="";
+        hostOfferSent=hostRemoteEnded=viewerRemoteEnded=pendingOfferControl=false;
         if(!isFinishing() && !isDestroyed()){
             if(quick!=null){
                 setResult(RESULT_OK,new Intent().putExtra("message",reason));finish();
@@ -608,6 +994,8 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
             startWhenReady();
         }else if(quick!=null)quick.resume();
         if(link!=null)link.checkExpiry();
+        if(available() && viewer==null && !selecting && !(mediaRequested && pendingOfferSdp!=null))
+            showCurrentState(notice.getText().toString());
     }
     private void startWhenReady(){
         if(!startQuick || !active || isFinishing())return;
@@ -620,7 +1008,8 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override protected void onPause(){
         active=false;
-        if(pinDialog!=null && transfer!=null)transfer.cancel("Envío cancelado al salir de Kiwy.");
+        if(DirectParallelPolicy.shouldPauseOnPinLoss(pinDialog!=null,transfer!=null,transfer!=null && transfer.isSending()))
+            transfer.cancel("Envío cancelado al salir de Kiwy.");
         if(quick!=null)quick.pause();
         super.onPause();
     }
@@ -637,8 +1026,14 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     @Override protected void onStop(){
         if(quick!=null && quick.listening() && (userLeaving || !quick.keepOnLock()))
             end("Se detuvo la recepción de llamadas al salir de esta pantalla.");
-        if(viewer!=null && !(pickerOpen && pickerRequest==OPEN && fileMode()))
-            end("Se cerró la asistencia al salir del visor.");
+        if(viewer!=null){
+            boolean keep=DirectParallelPolicy.shouldKeepViewerOnStop(true,parallel(),pickerOpen,selecting,
+                pickerRequest,OPEN,SAVE,fileMode(),transfer!=null,selected!=null && selected==transfer);
+            if(!keep){
+                if(parallel())stopViewer(viewer,"Se cerró la asistencia al salir del visor.",true);
+                else end("Se cerró la asistencia al salir del visor.");
+            }
+        }
         super.onStop();
     }
     @Override protected void onDestroy(){end("Sesión finalizada.");super.onDestroy();}

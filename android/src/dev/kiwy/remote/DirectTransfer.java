@@ -23,6 +23,7 @@ final class DirectTransfer {
         void progress(String message);
         void fileProgress(boolean sending,int percent);
         void offered(DirectFile file);
+        void accepted(DirectTransfer transfer);
         void requestPin(DirectTransfer request,String id,String description);
         void finished(String message);
     }
@@ -44,10 +45,14 @@ final class DirectTransfer {
     private volatile DataInputStream input;
     private volatile StreamDestination destination;
     private boolean digestSent,digestPending;
-    private boolean accepted;
+    private boolean accepted,saving,pumpScheduled;
     private final PairingPolicy.FileGate gate=new PairingPolicy.FileGate();
     private int queued,completed,acknowledged,lastPercent=-1;
     private final Runnable timeout=()->cancel("Se agotó el tiempo de transferencia.");
+    private final Runnable pumpMore=()->{pumpScheduled=false;pump();};
+    boolean isSending(){return sending;}
+    boolean isAccepted(){return accepted;}
+    boolean isSaving(){return saving;}
     DirectTransfer(android.content.Context app,DirectLink session,Listener listener,boolean sending){
         this.sending=sending;this.listener=listener;link=session;
         this.app=app.getApplicationContext();cache=app.getCacheDir();resolver=app.getContentResolver();
@@ -117,6 +122,7 @@ final class DirectTransfer {
         });
     }
     private void offer(DirectFile item,Uri uri){
+        main.removeCallbacks(pumpMore);pumpScheduled=false;
         file=item;source=uri;sender=null;
         accepted=digestSent=false;queued=completed=acknowledged=0;lastPercent=-1;restart();
         JSONObject meta=item.streaming?json("t","file","v",2,"name",file.name,"size",file.size,"id",file.id):
@@ -158,7 +164,8 @@ final class DirectTransfer {
         file=item;receiver=new DirectFile.Receiver(file);listener.offered(item);
     }
     void save(Uri uri){
-        if(closed || accepted || sending)return;
+        if(closed || accepted || saving || sending)return;
+        saving=true;
         target=uri;
         async(()->{
             requireNewDestination(uri);
@@ -167,19 +174,28 @@ final class DirectTransfer {
                 destination=new StreamDestination(app,target);destination.open(file.size);
             }else create();
             ui(()->{
-                accepted=true;restart();
-                if(!link.send(json("t","accept","id",file.id)))cancel("La conexión se cerró.");
-                else listener.progress("Recibiendo "+file.name+"…");
+                if(accepted)return;
+                saving=false;accepted=true;restart();
+                if(!link.send(json("t","accept","id",file.id))){cancel("La conexión se cerró.");return;}
+                listener.accepted(this);
+                listener.progress("Recibiendo "+file.name+"…");
             });
         });
     }
     private void pump(){
-        while(!closed && queued<file.total && queued-acknowledged<DirectFile.WINDOW){
-            int n=queued++;
+        while(DirectParallelPolicy.canPump(closed,sending,accepted,file!=null) &&
+              queued<file.total && queued-acknowledged<DirectFile.WINDOW){
+            if(!link.canQueueTransferChunk(queued-completed)){
+                if(!pumpScheduled){pumpScheduled=true;main.postDelayed(pumpMore,40);}
+                return;
+            }
+            final DirectFile current=file;
+            final int n=queued++;
             async(()->{
-                String bytes=file.streaming?stream(n):file.read(temp,n);
+                String bytes=current.streaming?stream(n):current.read(temp,n);
                 ui(()->{
-                    if(n!=completed || !link.send(json("t","chunk","id",file.id,"n",n,"data",bytes))){
+                    if(current!=file || !accepted)return;
+                    if(n!=completed || !link.send(json("t","chunk","id",current.id,"n",n,"data",bytes))){
                         cancel("Se interrumpió el envío.");return;
                     }
                     completed++;
@@ -291,7 +307,12 @@ final class DirectTransfer {
             return;
         }
         if(sending){
-            if(t.equals("accept") && !accepted){accepted=true;pump();return;}
+            if(t.equals("accept") && !accepted){
+                accepted=true;
+                listener.accepted(this);
+                if(!closed)pump();
+                return;
+            }
             if(t.equals("ack") && accepted && n==acknowledged && n<completed){
                 acknowledged++;show(acknowledged);
                 if(file.streaming && acknowledged==file.total){
@@ -319,7 +340,7 @@ final class DirectTransfer {
         finish(reason);
     }
     private void finish(String text){
-        if(closed)return;closed=true;main.removeCallbacksAndMessages(null);io.shutdownNow();
+        if(closed)return;closed=true;saving=false;pumpScheduled=false;main.removeCallbacksAndMessages(null);io.shutdownNow();
         File path=temp;if(path!=null)path.delete();
         if(file!=null && file.streaming && !wrote){
             new Thread(()->{

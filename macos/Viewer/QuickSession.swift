@@ -338,7 +338,8 @@ private struct QuickMessage:Decodable {
     func allowControl(for expected:QuickPeer){
         guard !temporary,callee,stage == .ring || stage == .live,let rid,peer==expected,let localTag,
               let binding=QuickBinding(origin:activeOrigin,localTag:localTag,peer:expected),
-              binding.localNumber==number,direct.screen == .idle,!direct.files.busy else{return}
+              binding.localNumber==number,direct.screen == .idle,
+              stage == .live ? direct.screenAvailable : !direct.files.busy else{return}
         guard let display=PairControlSafety.readyMainDisplay() else{notice=permissionNotice;return}
         pendingControl=(rid,binding,display.uuid)
         if stage == .ring {accept()} else {startAuthorizedControl()}
@@ -346,7 +347,7 @@ private struct QuickMessage:Decodable {
     private func startAuthorizedControl(){
         let grant=pendingControl
         pendingControl=nil
-        guard callee,stage == .live,direct.verifies,direct.screen == .idle,!direct.files.busy,
+        guard callee,stage == .live,direct.screenAvailable,direct.screen == .idle,
               let peer,let rid,let recordID,let localTag,
               let binding=QuickBinding(origin:activeOrigin,localTag:localTag,peer:peer),
               binding.localNumber==number else{return}

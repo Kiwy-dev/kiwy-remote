@@ -16,7 +16,7 @@ final class ShareSession {
     private final Runnable expiry=()->stop("La sesión venció.");
     private final Runnable timeout=()->stop(isDirect()?"No llegó imagen. Prueba otra red.":"No llegó imagen. Prueba otra red o revisa TURN.");
     String peer,check,pin,invite,token,message;
-    boolean approved,ready,canControl,control,sharing,connected,starting;
+    boolean approved,ready,canControl,control,sharing,connected,starting,directParallel;
     private boolean confirming,received;
     private long deadline;
     private JSONArray servers;
@@ -27,8 +27,11 @@ final class ShareSession {
 
     /** Only a mutually verified direct link may supply the media signaling path. */
     void startDirect(String name,JSONArray ice,boolean allowInput,Consumer<String> offer,Consumer<String> end){
+        startDirect(name,ice,allowInput,false,offer,end);
+    }
+    void startDirect(String name,JSONArray ice,boolean allowInput,boolean parallel,Consumer<String> offer,Consumer<String> end){
         if(current!=null || origin!=null)throw new IllegalStateException();
-        current=this;peer=name;servers=ice;canControl=allowInput;ready=true;
+        current=this;peer=name;servers=ice;canControl=allowInput;directParallel=parallel;ready=true;
         directOffer=offer;directEnd=end;
         change("Conexión directa verificada. Elige qué quieres compartir.");
     }
@@ -41,6 +44,7 @@ final class ShareSession {
     }
     ShareSession(String host){origin=host;}
     boolean isDirect(){return origin==null;}
+    boolean isDirectAnswered(){return received;}
     void start(String name){
         if(current!=null)return;
         current=this;

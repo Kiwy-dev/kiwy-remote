@@ -99,6 +99,13 @@ struct DirectVideoNegotiation {
         preferred=active;active = .automatic
         self.viewerLimit=viewerLimit
     }
+    /// Leaves the preference ready for the next screen. The serial keeps growing,
+    /// so a late reply about an earlier screen can never match a new request.
+    mutating func endScreen(started:Bool) {
+        if started {active=preferred}
+        pending=nil;last=nil;limitsChanged=false
+        hostLimit=60;viewerLimit=60
+    }
     func choose(_ value:PairVideo) -> Request? {
         make(value,preference:value,remember:true)
     }

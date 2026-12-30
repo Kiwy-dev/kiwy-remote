@@ -209,7 +209,7 @@ private struct QuickReady:View {
                     Button("Quitar acceso y desconectar",role:.destructive){model.setTrust(item,enabled:false)}
                 }
             } else {
-                if model.receiver,let peer=model.peer,direct.screen == .idle,!files.busy {
+                if model.receiver,let peer=model.peer,direct.screen == .idle,direct.screenAvailable {
                     RememberControl(model:model,peer:peer).card()
                 }
                 if item.saved {QuickTrustSwitch(model:model,entry:item)}

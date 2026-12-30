@@ -19,11 +19,13 @@ final class ViewerPanel extends FrameLayout {
     private final SharedPreferences prefs;
     private final String platform;
     private final Runnable exit,save,file;
+    private Runnable stopScreen,cancelFileAction;
     private final FrameLayout handle;
-    private final LinearLayout panel,items;
-    private final ScrollView scroll;
-    private final TextView badge,metrics;
-    private Button resolution,rate;
+    private final LinearLayout panel,items,fileBanner;
+    private final ScrollView scroll,fileOffer;
+    private final TextView badge,metrics,fileStatus,offerHeading,offerName,offerInfo;
+    private Button resolution,rate,stopScreenButton;
+    private final Button cancelFileButton,offerRejectButton,offerAcceptButton;
     private java.util.function.BiConsumer<VideoProfile,Boolean> requestVideo;
     private VideoProfile profile=VideoProfile.AUTO;
     private boolean applying;
@@ -31,12 +33,12 @@ final class ViewerPanel extends FrameLayout {
     void setFPSLimit(int value){fpsLimit=value;}
     private int sample;
     private final Runnable nextSample=this::sampleVideo;
-    private final View shade;
+    private final View shade,fileShade;
     private final Button close;
     private GestureGuide.Panel guide;
     private final Runnable hide=this::collapse;
     private final Runnable dismissBadge;
-    private boolean granted,saved,more;
+    private boolean granted,saved,more,offerBlocked,externalBlocked,transferActive;
     private float downX;
 
     ViewerPanel(Activity app,PairingViewer viewer,String platform,Runnable exit,Runnable save,boolean saved,Runnable file){
@@ -59,6 +61,23 @@ final class ViewerPanel extends FrameLayout {
         LayoutParams status=new LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
         status.setMargins(dp(16),0,dp(16),dp(14));addView(badge,status);
         dismissBadge=()->badge.setVisibility(GONE);
+
+        fileBanner=row();
+        fileBanner.setBackground(round(theme.card,14));
+        fileBanner.setElevation(dp(4));
+        fileBanner.setPadding(dp(12),dp(6),dp(8),dp(6));
+        fileBanner.setVisibility(GONE);
+        fileStatus=label("",14,theme.ink,false);
+        fileStatus.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        fileStatus.setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
+        weight(fileBanner,fileStatus);
+        cancelFileButton=plainButton("Cancelar",false,()->{if(cancelFileAction!=null)cancelFileAction.run();});
+        cancelFileButton.setMinHeight(dp(40));cancelFileButton.setPadding(dp(12),dp(4),dp(12),dp(4));
+        LinearLayout.LayoutParams cancelP=new LinearLayout.LayoutParams(-2,-2);cancelP.leftMargin=dp(8);
+        fileBanner.addView(cancelFileButton,cancelP);
+        LayoutParams bannerPlace=new LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+        bannerPlace.setMargins(dp(54),dp(8),dp(54),0);
+        addView(fileBanner,bannerPlace);
 
         handle=new FrameLayout(app);
         handle.setContentDescription("Abrir panel de controles");handle.setFocusable(true);
@@ -101,10 +120,47 @@ final class ViewerPanel extends FrameLayout {
         items=new LinearLayout(app);items.setOrientation(LinearLayout.VERTICAL);
         items.setPadding(0,0,0,dp(6));scroll.addView(items);
         panel.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        stopScreenButton=button("Detener pantalla","close",()->{if(stopScreen!=null)stopScreen.run();});
+        stopScreenButton.setVisibility(GONE);
+        LinearLayout.LayoutParams stopP=new LinearLayout.LayoutParams(-1,-2);stopP.bottomMargin=dp(6);
+        panel.addView(stopScreenButton,stopP);
         Button disconnect=button("Cerrar conexión","exit",exit);
         disconnect.setTextColor(theme.onAccent);disconnect.setBackground(ripple(theme.accent));
         disconnect.setCompoundDrawables(new Glyph("exit",theme.onAccent,dp(20)),null,null,null);
         panel.addView(disconnect,-1,-2);
+
+        fileShade=new View(app);fileShade.setBackgroundColor(0x88000000);
+        fileShade.setClickable(true);fileShade.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        fileShade.setVisibility(GONE);addView(fileShade,-1,-1);
+
+        fileOffer=new ScrollView(app);
+        fileOffer.setOverScrollMode(OVER_SCROLL_IF_CONTENT_SCROLLS);
+        fileOffer.setBackground(round(theme.card,16));fileOffer.setElevation(dp(8));
+        fileOffer.setVisibility(GONE);fileOffer.setAccessibilityPaneTitle("Archivo entrante");
+        LinearLayout offerBox=new LinearLayout(app);offerBox.setOrientation(LinearLayout.VERTICAL);
+        offerBox.setClickable(true);offerBox.setPadding(dp(18),dp(16),dp(18),dp(16));
+        offerHeading=label("Archivo entrante",19,theme.ink,true);
+        offerHeading.setAccessibilityHeading(true);
+        offerHeading.setFocusable(true);offerHeading.setFocusableInTouchMode(true);
+        offerName=label("",17,theme.ink,true);
+        offerInfo=label("",14,theme.muted,false);
+        offerRejectButton=plainButton("Rechazar archivo",false,null);
+        offerRejectButton.setFilterTouchesWhenObscured(true);
+        offerAcceptButton=plainButton("Aceptar y elegir destino",true,null);
+        offerAcceptButton.setFilterTouchesWhenObscured(true);
+        offerBox.addView(offerHeading);
+        LinearLayout.LayoutParams nameP=new LinearLayout.LayoutParams(-1,-2);nameP.topMargin=dp(8);
+        offerBox.addView(offerName,nameP);
+        LinearLayout.LayoutParams infoP=new LinearLayout.LayoutParams(-1,-2);infoP.topMargin=dp(6);
+        offerBox.addView(offerInfo,infoP);
+        LinearLayout.LayoutParams btnP=new LinearLayout.LayoutParams(-1,-2);btnP.topMargin=dp(12);
+        offerBox.addView(offerAcceptButton,btnP);
+        LinearLayout.LayoutParams rejP=new LinearLayout.LayoutParams(-1,-2);rejP.topMargin=dp(8);
+        offerBox.addView(offerRejectButton,rejP);
+        fileOffer.addView(offerBox,new FrameLayout.LayoutParams(-1,-2));
+        LayoutParams offerPlace=new LayoutParams(dp(332),-2,Gravity.CENTER);
+        offerPlace.setMargins(dp(16),dp(16),dp(16),dp(16));
+        addView(fileOffer,offerPlace);
         viewer.stage.changed=open->{if(expanded())render();};
     }
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -127,6 +183,14 @@ final class ViewerPanel extends FrameLayout {
     }
     private void add(View v){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.topMargin=dp(6);items.addView(v,p);
+    }
+    private Button plainButton(String title,boolean primary,Runnable action){
+        Button b=new Button(app);b.setAllCaps(false);b.setText(title);b.setTextSize(15);
+        b.setTextColor(primary?theme.onAccent:theme.ink);b.setMinHeight(dp(48));b.setMinWidth(0);
+        b.setGravity(Gravity.CENTER);b.setPadding(dp(12),dp(6),dp(12),dp(6));
+        b.setBackground(ripple(primary?theme.accent:theme.secondary));
+        if(action!=null)b.setOnClickListener(v->{if(isAttachedToWindow())action.run();});
+        return b;
     }
     private Button button(String title,String glyph,Runnable action){
         Button b=new Button(app);b.setAllCaps(false);b.setText(title);b.setTextSize(15);
@@ -228,32 +292,92 @@ final class ViewerPanel extends FrameLayout {
             }
         }else add(label("Solo video · Los controles se habilitan cuando el otro equipo da permiso.",14,theme.muted,false));
         if(save!=null)add(button(saved?"Guardar miniatura":"Guardar equipo",saved?"screen":"star",()->{collapse();save.run();}));
-        if(file!=null)add(button("Enviar archivos","send",()->{collapse();file.run();}));
+        if(transferActive && cancelFileAction!=null)
+            add(button("Cancelar archivo","close",()->{collapse();if(cancelFileAction!=null)cancelFileAction.run();}));
+        else if(file!=null)add(button("Enviar archivos","send",()->{collapse();file.run();}));
     }
     @Override protected void onMeasure(int width,int height){
+        int w=MeasureSpec.getSize(width),h=MeasureSpec.getSize(height);
         LayoutParams p=(LayoutParams)panel.getLayoutParams();
-        p.width=Math.min(dp(316),Math.max(1,MeasureSpec.getSize(width)-dp(12)));
+        p.width=Math.min(dp(316),Math.max(1,w-dp(12)));
+        LayoutParams op=(LayoutParams)fileOffer.getLayoutParams();
+        op.width=Math.min(dp(w>h?460:332),Math.max(1,w-dp(32)));
         super.onMeasure(width,height);
+    }
+    void enableParallel(Runnable action){
+        stopScreen=action;
+        stopScreenButton.setVisibility(action!=null?VISIBLE:GONE);
+    }
+    void showFileOffer(DirectFile item,String info,Runnable onReject,Runnable onAccept){
+        collapse();
+        transferActive=true;cancelFileAction=onReject;
+        fileBanner.setVisibility(GONE);
+        offerName.setText(item.name);offerInfo.setText(info);
+        offerAcceptButton.setVisibility(VISIBLE);offerAcceptButton.setEnabled(true);
+        offerRejectButton.setText("Rechazar archivo");
+        offerRejectButton.setOnClickListener(v->{if(isAttachedToWindow())onReject.run();});
+        offerAcceptButton.setOnClickListener(v->{if(isAttachedToWindow())onAccept.run();});
+        offerBlocked=true;syncInputBlock();
+        fileShade.setVisibility(VISIBLE);fileOffer.setVisibility(VISIBLE);
+        fileOffer.scrollTo(0,0);
+        offerHeading.requestFocus();
+    }
+    void showFilePreparing(String info,Runnable onCancel){
+        collapse();
+        transferActive=true;cancelFileAction=onCancel;
+        fileBanner.setVisibility(GONE);
+        offerInfo.setText(info);
+        offerAcceptButton.setVisibility(GONE);offerAcceptButton.setOnClickListener(null);
+        offerRejectButton.setText("Cancelar");
+        offerRejectButton.setOnClickListener(v->{if(isAttachedToWindow())onCancel.run();});
+        offerBlocked=true;syncInputBlock();
+        fileShade.setVisibility(VISIBLE);fileOffer.setVisibility(VISIBLE);
+        fileOffer.scrollTo(0,0);
+        if(expanded())render();
+    }
+    void showFileProgress(String message,Runnable onCancel){
+        transferActive=true;cancelFileAction=onCancel;
+        offerBlocked=false;fileOffer.setVisibility(GONE);fileShade.setVisibility(GONE);
+        syncInputBlock();
+        fileStatus.setText(message);
+        fileBanner.setVisibility(VISIBLE);
+        if(expanded())render();
+    }
+    void updateFileProgress(String message){
+        fileStatus.setText(message);
+    }
+    void clearFile(){
+        transferActive=false;cancelFileAction=null;
+        offerBlocked=false;fileOffer.setVisibility(GONE);fileShade.setVisibility(GONE);
+        fileBanner.setVisibility(GONE);
+        offerName.setText("");offerInfo.setText("");fileStatus.setText("");
+        offerRejectButton.setOnClickListener(null);offerAcceptButton.setOnClickListener(null);
+        syncInputBlock();
+        if(expanded())render();
+    }
+    void setInputBlocked(boolean blocked){
+        externalBlocked=blocked;
+        syncInputBlock();
     }
     void saved(){saved=true;if(expanded())render();}
     void controls(boolean enabled){
         granted=enabled;
-        if(expanded()){blockStage();render();}
+        if(expanded()){syncInputBlock();render();}
     }
     void status(String message){
         badge.removeCallbacks(dismissBadge);badge.setText(message);
         badge.setVisibility(message.isEmpty()?GONE:VISIBLE);
         badge.postDelayed(dismissBadge,3200);
     }
-    private void blockStage(){
-        viewer.stage.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        viewer.stage.setFocusable(false);
+    private void syncInputBlock(){
+        viewer.stage.blockInput(offerBlocked || externalBlocked || expanded());
     }
     boolean expanded(){return panel.getVisibility()==VISIBLE;}
     private void expand(){
-        viewer.release();blockStage();more=false;render();
+        viewer.release();more=false;
         handle.setVisibility(GONE);shade.setVisibility(VISIBLE);
-        panel.setVisibility(VISIBLE);panel.setTranslationX(-dp(90));panel.setAlpha(.3f);
+        panel.setVisibility(VISIBLE);syncInputBlock();render();
+        panel.setTranslationX(-dp(90));panel.setAlpha(.3f);
         panel.animate().alpha(1f).translationX(0).setDuration(155).start();
         scroll.scrollTo(0,0);close.requestFocus();schedule();sampleVideo();
     }
@@ -262,9 +386,8 @@ final class ViewerPanel extends FrameLayout {
         sample++;removeCallbacks(nextSample);metrics.setVisibility(GONE);
         removeCallbacks(hide);panel.animate().cancel();
         panel.setVisibility(GONE);shade.setVisibility(GONE);handle.setVisibility(VISIBLE);
-        viewer.stage.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
-        viewer.stage.setFocusableInTouchMode(granted);viewer.stage.setFocusable(granted);
-        if(granted)viewer.stage.requestFocus();else handle.requestFocus();
+        syncInputBlock();
+        if(!granted && !offerBlocked && !externalBlocked)handle.requestFocus();
     }
     private void schedule(){
         removeCallbacks(hide);

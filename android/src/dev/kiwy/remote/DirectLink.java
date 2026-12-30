@@ -36,6 +36,7 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     private int retries;
     private boolean v2,fileGate,macPeer,batch;
     private Object videoV,fpsV;
+    private final DirectParallelPolicy.Capabilities parallelPolicy=new DirectParallelPolicy.Capabilities();
     DirectVideoPolicy.Capabilities videoPolicy(){
         return DirectVideoPolicy.capabilities(ready(),host,videoV,fpsV);
     }
@@ -43,6 +44,11 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     boolean videoSettings(){return videoPolicy().videoSettings();}
     boolean canRequestVideo(){return videoPolicy().canRequest;}
     boolean streaming(){return v2;}
+    boolean parallel(){return ready() && parallelPolicy.parallel();}
+    boolean canQueueTransferChunk(int inFlight){
+        return ready() && channel!=null && channel.state()==DataChannel.State.OPEN &&
+            channel.bufferedAmount()+(long)Math.max(0,inFlight)*65536L<=512L*1024L;
+    }
     boolean macFileGate(){return ready() && !host && fileGate && macPeer;}
     boolean macBatch(){return macFileGate() && v2 && batch;}
     private final Runnable gatherTimeout=()->fail("No se obtuvieron rutas de red. Prueba sin STUN o cambia de red.");
@@ -146,13 +152,13 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
         if(closed || !opened || mine)return;
         if(DirectCode.now()>=expires){expiry.run();return;}
         mine=true;
-        if(write(json("t","ok","v",2,"fileGate",1,"batch",1,"videoV",1,"fpsV",1,"platform","android")))checkVerified();
+        if(write(json("t","ok","v",2,"fileGate",1,"batch",1,"videoV",1,"fpsV",1,"parallelV",1,"platform","android")))checkVerified();
     }
     private void checkVerified(){
         if(verified || !opened || !mine || !theirs || closed)return;
         if(DirectCode.now()>=expires){expiry.run();return;}
         verified=true;main.removeCallbacks(expiry);
-        expires=0;
+        expires=0;parallelPolicy.onVerified();
         listener.verified();
     }
     void checkExpiry(){if(!verified && expires>0 && DirectCode.now()>=expires)expiry.run();}
@@ -183,6 +189,7 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
                     batch=Integer.valueOf(1).equals(object.opt("batch"));
                     videoV=object.opt("videoV");
                     fpsV=object.opt("fpsV");
+                    parallelPolicy.onPeerOk(v2,object.opt("parallelV"));
                     macPeer="macos".equals(object.opt("platform"));
                     theirs=true;checkVerified();
                 }
@@ -194,7 +201,7 @@ final class DirectLink implements PeerConnection.Observer,DataChannel.Observer {
     }
     private void fail(String reason){if(!closed){close();listener.failure(reason);}}
     void close(){
-        if(closed)return;closed=true;invite=reply=null;main.removeCallbacksAndMessages(null);
+        if(closed)return;closed=true;invite=reply=null;parallelPolicy.reset();main.removeCallbacksAndMessages(null);
         if(channel!=null){channel.unregisterObserver();channel.close();channel.dispose();channel=null;}
         if(pc!=null){pc.dispose();pc=null;}
         if(factory!=null){factory.dispose();factory=null;}

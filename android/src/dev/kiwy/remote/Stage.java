@@ -27,7 +27,8 @@ final class Stage extends FrameLayout {
     boolean keyboard,touchOnly;
     private boolean passwordMode;
     Consumer<Boolean> changed;
-    private boolean enabled=true;
+    private boolean enabled=true,inputBlocked;
+    private boolean activeInput(){return enabled && !inputBlocked;}
     Stage(MainActivity context,Endpoint owner,View display){this(context,owner,display,context.cursorStyle());}
     Stage(android.app.Activity context,Endpoint owner,View display,int style){
         super(context);viewer=owner;screen=display;
@@ -53,13 +54,23 @@ final class Stage extends FrameLayout {
         addView(cursor,new FrameLayout.LayoutParams(-1,-1));
     }
     void cancelGesture(){removeCallbacks(hold);pad.cancel();multiple=true;locate();}
+    void blockInput(boolean block){
+        if(inputBlocked==block)return;
+        inputBlocked=block;
+        boolean allow=activeInput();
+        if(!allow){cancelGesture();if(isAttachedToWindow())hideKeyboard();}
+        setImportantForAccessibility(block?IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS:IMPORTANT_FOR_ACCESSIBILITY_YES);
+        setFocusableInTouchMode(allow);setFocusable(allow);
+        if(allow)requestFocus();
+    }
     void control(boolean active){
         enabled=active;
-        if(!active){cancelGesture();if(isAttachedToWindow())hideKeyboard();}
+        boolean allow=activeInput();
+        if(!allow){cancelGesture();if(isAttachedToWindow())hideKeyboard();}
         cursor.setVisibility(active?VISIBLE:INVISIBLE);
-        setFocusableInTouchMode(active);setFocusable(active);
+        setFocusableInTouchMode(allow);setFocusable(allow);
         setContentDescription(active?summary():"Asistencia remota · Solo video");
-        if(active)requestFocus();
+        if(allow)requestFocus();
     }
     private void locate(){
         if(vw>0 && vh>0)cursor.locate(screen.getTranslationX()+pad.x*vw*fitScale*zoom,
@@ -104,7 +115,7 @@ final class Stage extends FrameLayout {
     private void beginDrag(){pad.hold();if(pad.dragging()){performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);locate();}}
     @Override public boolean onInterceptTouchEvent(MotionEvent e){return true;}
     @Override public boolean onTouchEvent(MotionEvent e){
-        if(!enabled || vw<=0)return true;
+        if(!activeInput() || vw<=0)return true;
         int count=e.getPointerCount(),a=e.getActionMasked();
         float x=e.getX(),y=e.getY();
         float span=0;
@@ -167,7 +178,7 @@ final class Stage extends FrameLayout {
     void tapHere(){if(touchOnly)command(0);}
     void resetZoom(){command(touchOnly?12:13);}
     void showControls(){
-        if(!enabled)return;
+        if(!activeInput())return;
         String[] labels=controls();
         android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(getContext())
             .setTitle("Puntero y zoom").setItems(labels,null).setPositiveButton("Cerrar",null).create();
@@ -189,7 +200,7 @@ final class Stage extends FrameLayout {
             (pad.dragging()?"Arrastrando. ":"")+(precise?"Paso pequeño. ":"");
     }
     private void command(int i){
-        if(!enabled)return;
+        if(!activeInput())return;
         if(vw<=0 || vh<=0){announceForAccessibility("Espera a que aparezca el escritorio.");return;}
         float dx=precise?1f/vw:.025f,dy=precise?1f/vh:.025f;
         if(touchOnly && i>0)i++;
@@ -215,19 +226,19 @@ final class Stage extends FrameLayout {
     }
     @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo node){
         super.onInitializeAccessibilityNodeInfo(node);
-        if(!enabled)return;
+        if(!activeInput())return;
         String[] labels=controls();
         for(int i=0;i<labels.length;i++)
             node.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(ACTION_BASE+i,labels[i]));
     }
     @Override public boolean performAccessibilityAction(int action,android.os.Bundle arguments){
         int index=action-ACTION_BASE;
-        if(enabled && index>=0 && index<controls().length){command(index);announceForAccessibility(summary());return true;}
+        if(activeInput() && index>=0 && index<controls().length){command(index);announceForAccessibility(summary());return true;}
         return super.performAccessibilityAction(action,arguments);
     }
     // Keep Tab and Back available to Android. Remote Tab is also in the command menu.
     @Override public boolean onKeyDown(int code,KeyEvent event){
-        if(!enabled || code==KeyEvent.KEYCODE_TAB || code==KeyEvent.KEYCODE_BACK)return super.onKeyDown(code,event);
+        if(!activeInput() || code==KeyEvent.KEYCODE_TAB || code==KeyEvent.KEYCODE_BACK)return super.onKeyDown(code,event);
         if(code==KeyEvent.KEYCODE_ESCAPE && event.isCtrlPressed() && event.isAltPressed()){
             if(event.getRepeatCount()==0)showControls();
             return true;
@@ -295,7 +306,7 @@ final class Stage extends FrameLayout {
         getContext().getSystemService(InputMethodManager.class).restartInput(this);
         post(()->getContext().getSystemService(InputMethodManager.class).showSoftInput(this,InputMethodManager.SHOW_IMPLICIT));
     }
-    @Override public boolean onCheckIsTextEditor(){return enabled && !touchOnly;}
+    @Override public boolean onCheckIsTextEditor(){return activeInput() && !touchOnly;}
     @Override public InputConnection onCreateInputConnection(EditorInfo info){
         if(!onCheckIsTextEditor())return null;
         final boolean secure=passwordMode;

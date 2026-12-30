@@ -14,6 +14,7 @@ internal sealed class DirectFiles(Action<object> send) : IDisposable
     public sealed record Offer(string Id,string Name,long Size,string Sha);
     public Offer? Current {get;private set;}
     public bool Pending=>Current!=null && !outgoing && !accepted;
+    public bool IsPending(Offer offer)=>Pending && ReferenceEquals(Current,offer);
     public bool Busy=>reading || Current!=null;
     public bool Version2 {get;set;}
     public long Limit=>Version2?MaxStreamBytes:MaxBytes;
@@ -92,7 +93,7 @@ internal sealed class DirectFiles(Action<object> send) : IDisposable
         if(!closed && old!=null)send(new{t="cancel",id=old.Id});
     }
     public void Accept(Offer offer,string path){
-        if(closed || !Pending || !ReferenceEquals(Current,offer))return;
+        if(closed || !IsPending(offer))return;
         if(!LocalPath(path) || File.Exists(path) || Directory.Exists(path))
             throw new IOException("Elige un nombre nuevo en una carpeta local.");
         if(OperatingSystem.IsWindows()){

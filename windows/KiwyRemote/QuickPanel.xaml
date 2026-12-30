@@ -56,13 +56,16 @@
             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Name="DialWidth" Width="0"/></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <StackPanel>
-              <TextBlock Text="Tu número" Style="{StaticResource Intro}"/>
+              <TextBlock Name="NumberHeading" Text="Tu ID fijo" Style="{StaticResource Intro}"/>
               <TextBlock Name="Number" FontSize="29" FontFamily="Consolas" FontWeight="Bold" Foreground="{DynamicResource Accent}"
                          AutomationProperties.LiveSetting="Polite" Margin="0,6,0,2"/>
               <WrapPanel>
                 <Button Name="Start" Click="StartClick" Content="Activar mi número" Style="{StaticResource Quiet}"/>
                 <Button Name="CopyNumber" Click="CopyClick" Content="Copiar" Style="{StaticResource Quiet}" AutomationProperties.Name="Copiar mi número" Visibility="Collapsed"/>
                 <Button Name="Disconnect" Click="StopClick" Content="Desconectar" Style="{StaticResource Quiet}" Visibility="Collapsed"/>
+                <Button Name="TemporaryCode" Click="TemporaryClick" Content="Código temporal" Style="{StaticResource Quiet}"
+                        ToolTip="Recibe asistencia sin mostrar tu ID fijo. Dura 10 minutos o una conexión."/>
+                <Button Name="ReturnToFixed" Click="FixedClick" Content="Volver al ID fijo" Style="{StaticResource Quiet}" Visibility="Collapsed"/>
               </WrapPanel>
               <TextBlock Name="Service" Foreground="{DynamicResource PanelInk}" Margin="0,4,0,0" TextWrapping="Wrap"/>
             </StackPanel>
@@ -133,7 +136,34 @@
           <TextBlock Text="Pide su número, escríbelo en esta pantalla y pulsa Conectar. La otra persona elige si comparte pantalla y permite el control." Margin="0,4,0,0"/>
         </StackPanel>
       </Border>
-      <Border Padding="19,15" CornerRadius="16" Background="{DynamicResource Light}">
+      <Border Name="TailnetCard" Visibility="Collapsed" Padding="19,10" Margin="0,0,0,12" CornerRadius="16" Background="{DynamicResource Light}">
+        <StackPanel>
+          <DockPanel>
+            <Button DockPanel.Dock="Right" Content="Autorizar en esta PC…" Click="TailnetPermissions"
+                    Style="{StaticResource Quiet}" Margin="6,0,0,0" AutomationProperties.HelpText="Abrir los permisos de Tailscale"/>
+            <TextBlock Text="En tu red Tailscale" Style="{StaticResource Heading}" VerticalAlignment="Center"/>
+          </DockPanel>
+          <TextBlock Name="TailnetHint" Foreground="{DynamicResource Hint}" Margin="0,4,0,2"
+                     Text="Para ver otro equipo aquí, abre Kiwy en él y autoriza esta PC."/>
+          <ScrollViewer MaxHeight="152" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl Name="TailnetHosts" AutomationProperties.Name="Equipos con Kiwy disponible en Tailscale">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <DockPanel Margin="0,6,0,0">
+                    <Button DockPanel.Dock="Right" Content="Conectar" Style="{StaticResource Quiet}" Click="TailnetConnect"
+                            Margin="8,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="{Binding Name,StringFormat='Conectar por Tailscale a {0}'}"/>
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding DNS}"/>
+                      <TextBlock Foreground="{DynamicResource Hint}" FontSize="13" Text="{Binding Platform,StringFormat='Kiwy disponible · {0}'}"/>
+                    </StackPanel>
+                  </DockPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </StackPanel>
+      </Border>
+      <Border Name="RecentCard" Padding="19,15" CornerRadius="16" Background="{DynamicResource Light}">
         <StackPanel>
           <DockPanel>
             <Button Name="All" Content="Ver todos" DockPanel.Dock="Right" Style="{StaticResource Quiet}" Click="AllClick" Margin="6,0,0,0"/>

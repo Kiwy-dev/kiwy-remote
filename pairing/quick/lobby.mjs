@@ -27,11 +27,13 @@ export class Lobby {
     this.live=new Map();
     this.directory=new Map();
     this.starts=new Map();
+    this.checks=new Map();
     for(const ws of sockets) {
       const s=ws.deserializeAttachment();
-      if (!s) continue;
+      if (!s || ws.readyState>=2) continue;
       this.live.set(ws,s);
       if (s.peer) this.directory.set(s.peer.id,ws);
+      if (s.waiting) this.checks.set(s.waiting.id,ws);
     }
   }
   open(ws,address) {
@@ -52,7 +54,12 @@ export class Lobby {
     const s=this.live.get(ws);
     if (!s) return;
     this.live.delete(ws);
-    if (s.peer && this.directory.get(s.peer.id)===ws) this.directory.delete(s.peer.id);
+    if (s.waiting && this.checks.get(s.waiting.id)===ws) this.checks.delete(s.waiting.id);
+    if (s.peer && this.directory.get(s.peer.id)===ws) {
+      this.directory.delete(s.peer.id);
+      const pending=this.checks.get(s.peer.id);
+      if (pending) this.register(pending,this.live.get(pending).waiting);
+    }
     if (s.call) {
       // A peer can leave signaling before the other peer has seen DTLS open.
       // Once answered, the remaining peer can finish without signaling.
@@ -77,10 +84,44 @@ export class Lobby {
     this.close(ws);
     try { ws.close(1008,reason); } catch {}
   }
+  register(ws,peer) {
+    const s=this.live.get(ws);
+    if (s.waiting) this.checks.delete(peer.id);
+    delete s.waiting;
+    delete s.until;
+    s.peer=peer;
+    this.directory.set(peer.id,ws);
+    save(ws,s);
+    send(ws,{t:'hello',id:peer.id,tag:peer.tag});
+  }
+  // A new socket must prove the full identity, never just its numeric address.
+  // Only probe idle clients that understand ping. A live client always wins.
+  recover(ws,peer,old,now) {
+    const s=this.live.get(ws), original=this.live.get(old);
+    if (!s.canProbe || !(original.canProbe || original.peer.platform==='macos') ||
+        original.peer.tag!==peer.tag || original.peer.platform!==peer.platform ||
+        original.call || this.checks.has(peer.id)) return this.drop(ws,'duplicate');
+    s.waiting=peer;
+    s.until=now+5000;
+    this.checks.set(peer.id,ws);
+    save(ws,s);
+    send(old,{t:'ping'});
+  }
   sweep(now=this.clock()) {
     for (const [key,count] of this.starts) if (count.opens.until<=now) this.starts.delete(key);
     for (const [ws,s] of this.live) {
-      if (!s.peer && s.until<=now) this.drop(ws,'expired');
+      if (s.waiting && s.until<=now) {
+        const old=this.directory.get(s.waiting.id);
+        const prior=this.live.get(old);
+        if (!prior) this.register(ws,s.waiting);
+        else if (prior.call || prior.peer.tag!==s.waiting.tag ||
+                 prior.peer.platform!==s.waiting.platform) this.drop(ws,'duplicate');
+        else {
+          // Removing an unresponsive listener releases its pending registration.
+          this.close(old);
+          try { old.close(1000,'offline'); } catch {}
+        }
+      } else if (!s.peer && s.until<=now) this.drop(ws,'expired');
       else if (s.call?.until<=now) this.finish(s.call,'timeout');
     }
   }
@@ -103,13 +144,16 @@ export class Lobby {
     if (!s.peer) {
       if (m.t!=='hello'||!validPeer(m)) return this.drop(ws,'invalid');
       const {id,tag}=identity(m.key);
-      if (this.directory.has(id)) return this.drop(ws,'duplicate');
-      s.peer={id,tag,name:m.name.trim(),platform:m.platform};
-      delete s.until;
-      this.directory.set(id,ws);
-      save(ws,s);
-      return send(ws,{t:'hello',id,tag});
+      if (s.waiting) return this.drop(ws,'invalid');
+      s.canProbe=m.recover==='1';
+      const peer={id,tag,name:m.name.trim(),platform:m.platform};
+      const old=this.directory.get(id);
+      if (old) return this.recover(ws,peer,old,now);
+      return this.register(ws,peer);
     }
+    const pending=this.checks.get(s.peer.id);
+    if (pending) this.drop(pending,'duplicate');
+    if (m.t==='pong') return;
     if (m.t==='ping') return send(ws,{t:'pong'});
     if (m.t==='call') {
       if (s.call) return error(ws,'busy');
@@ -119,7 +163,7 @@ export class Lobby {
       if (typeof m.id!=='string'||!/^\d{12}$/.test(m.id)||s.peer.id===m.id) return error(ws);
       const other=this.directory.get(m.id), p=this.live.get(other);
       if (!p) return error(ws,'offline');
-      if (p.call) return error(ws,'busy');
+      if (p.call || this.checks.has(m.id)) return error(ws,'busy');
       const blocked=limited(p,'rings',now,12);
       save(other,p);
       if (blocked) return error(ws,'busy');

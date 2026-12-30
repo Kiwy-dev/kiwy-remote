@@ -142,3 +142,64 @@ test('exchange followed by WSS loss leaves the other side free to finish DTLS',(
   assert.equal(again.queue.length,0);
   assert.equal(s.lobby.nextDeadline(),Infinity);
 });
+
+const resume=(key='a'.repeat(64))=>({...hello(key),recover:'1'});
+test('resuming a stale registration keeps the same identity after hibernation and a late close',()=>{
+  const s=scenario(), next=s.connect();
+  s.send(next,resume());
+  s.a.get('ping');
+  assert.equal(s.lobby.nextDeadline(),1800000005000);
+  s.wake();
+  s.tick(4999);
+  assert.equal(next.queue.length,0);
+  s.send(s.b,{t:'call',id:s.a.id});
+  s.b.get('error','busy');
+  s.tick(1);
+  assert.equal(next.get('hello').id,s.a.id);
+  assert(s.a.closed);
+  s.lobby.close(s.a);
+  s.send(s.b,{t:'call',id:s.a.id});
+  next.get('ring');
+  s.b.get('calling');
+});
+test('a responsive listener, a second contender and an active call all prevent takeover',()=>{
+  const s=scenario(), next=s.connect(), extra=s.connect();
+  s.send(next,resume());
+  s.a.get('ping');
+  s.send(extra,resume());
+  extra.get('error','duplicate');
+  s.wake();
+  s.send(s.a,{t:'pong'});
+  next.get('error','duplicate');
+  s.tick(6000);
+  const rid=s.ring();
+  const later=s.connect();
+  s.send(later,resume());
+  later.get('error','duplicate');
+  s.accept(rid);
+  assert(!s.a.closed);
+});
+test('stopping a probe preserves the old registration, closing a stale listener releases it immediately',()=>{
+  const s=scenario(), first=s.connect(), second=s.connect();
+  s.send(first,resume());
+  s.a.get('ping');
+  s.lobby.close(first);
+  s.tick(6000);
+  assert.equal(s.lobby.directory.get(s.a.id),s.a);
+  s.send(second,resume());
+  s.a.get('ping');
+  s.lobby.close(s.a);
+  assert.equal(second.get('hello').id,s.a.id);
+  assert.equal(s.lobby.nextDeadline(),Infinity);
+});
+test('same number with mismatched full tag, platform or legacy mobile cannot replace a listener',()=>{
+  for(const field of ['tag','platform','legacy']){
+    const s=scenario(), next=s.connect(), peer=s.lobby.live.get(s.a).peer;
+    if(field==='tag')peer.tag='f'.repeat(64);
+    else peer.platform='android';
+    s.send(next,{...resume(),platform:field==='legacy'?'android':'macos'});
+    next.get('error','duplicate');
+    assert.equal(s.a.queue.length,0);
+    assert.equal(s.lobby.directory.get(s.a.id),s.a);
+  }
+});

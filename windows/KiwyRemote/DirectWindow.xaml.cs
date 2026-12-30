@@ -18,6 +18,8 @@ internal partial class DirectWindow : Window
     readonly CancellationTokenSource lifetime=new();
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromMilliseconds(500)};
     readonly DirectFiles files;
+    DirectFiles.Offer? announced;
+    FileOfferNotice? fileNotice;
     readonly QuickCall? quick;
     RecentDevice? history;
     string FileLimit=>files.Version2?"300 GB":"25 MiB";
@@ -45,7 +47,8 @@ internal partial class DirectWindow : Window
         if(quick!=null){
             if(quick.Host!=host || quick.Closed)throw new InvalidOperationException();
             quick.Changed+=QuickChanged;
-            Title="Kiwy Remote · Por código";ModeHeading.Text="Por código";
+            ModeHeading.Text=quick.Temporary?"Asistencia temporal":"Por código";
+            Title="Kiwy Remote · "+ModeHeading.Text;
             if(quick.PermissionId!=null){
                 if(!quick.StillAuthorized(DeviceStore.Load()))throw new InvalidOperationException();
                 Title="Kiwy Remote · Conexión automática";
@@ -102,6 +105,7 @@ internal partial class DirectWindow : Window
         }catch(Exception){Feedback.Text="No se pudo guardar. Revisa el límite de 30 equipos.";}
     }
     void RegisterDevice(){
+        if(quick?.Temporary==true)return;
         try{
             history=DeviceStore.Add(host,quick);
             if(quick!=null && !history.Favorite)Remember.Visibility=Visibility.Visible;
@@ -118,6 +122,7 @@ internal partial class DirectWindow : Window
     void Finish(string result){
         if(ended)return;
         ended=true;ready=false;timer.Stop();lifetime.Cancel();files.Dispose();
+        CloseFileNotice();
         if(quick!=null){quick.Changed-=QuickChanged;quick.Cancel();}
         var window=screen;screen=null;
         if(window?.IsVisible==true)window.Close();
@@ -333,8 +338,39 @@ internal partial class DirectWindow : Window
         }catch(Exception){Finish("No fue posible validar la conexión. Cierra esta sesión y vuelve a intentarlo.");}
     }
 
+    void CloseFileNotice(){
+        if(fileNotice?.IsVisible==true)fileNotice.Close();
+        fileNotice=null;
+    }
+    void UpdateFileNotice(){
+        var offer=files.Pending?files.Current:null;
+        // An expired or dismissed notice must not return on the next UI refresh.
+        if(ReferenceEquals(announced,offer))return;
+        CloseFileNotice();
+        announced=offer;
+        if(offer==null || Locked || screen!=null || Expired)return;
+        bool StillPending()=>!Locked && screen==null && !Expired && files.IsPending(offer);
+        void Review(){
+            if(!StillPending())return;
+            if(WindowState==WindowState.Minimized)WindowState=WindowState.Normal;
+            Activate();
+            Transfer.Focus();
+            Transfer.BringIntoView();
+        }
+        void RejectOffer(){
+            if(StillPending())CancelTransfer();
+        }
+        try{
+            fileNotice=new FileOfferNotice(offer.Size,Review,RejectOffer);
+            fileNotice.Show();
+        }catch(Exception){
+            // An unavailable notice must not interrupt consent in the session.
+            CloseFileNotice();
+        }
+    }
     void RenderFile(){
         if(ended)return;
+        UpdateFileNotice();
         if(files.ActiveId!=null && files.Progress<100 && lastNotice==files.Notice && Environment.TickCount64-lastRender<125)return;
         lastNotice=files.Notice;lastRender=Environment.TickCount64;
         Remember.IsEnabled=!Locked;
@@ -345,7 +381,9 @@ internal partial class DirectWindow : Window
         Save.IsEnabled=!Locked;
         Reject.Content=files.Pending?"Rechazar":"Cancelar envío o recepción";
         Transfer.Visibility=files.Busy?Visibility.Visible:Visibility.Collapsed;
-        Filename.Text=files.Current is {} f?$"{f.Name} · {files.Completed:N0} de {f.Size:N0} bytes · {files.Progress}%":"Preparando…";
+        Filename.Text=files.Current is not {} f?"Preparando…":files.Pending?$"{f.Name} · {f.Size:N0} bytes":
+            $"{f.Name} · {files.Completed:N0} de {f.Size:N0} bytes · {files.Progress}%";
+        Progress.Visibility=files.Pending?Visibility.Collapsed:Visibility.Visible;
         Progress.Value=files.Progress;
         FileState.Text=screen!=null?"Para proteger tus archivos, el envío y la recepción están bloqueados durante la asistencia de pantalla.":files.Notice;
     }
@@ -365,6 +403,7 @@ internal partial class DirectWindow : Window
     void AcceptClick(object sender,RoutedEventArgs e){
         if(Locked || !files.Pending || files.Current is not {} offer || Expired)return;
         selecting=true;
+        CloseFileNotice();
         try{
             var picker=new SaveFileDialog{Title="Guardar como archivo nuevo",FileName=offer.Name,OverwritePrompt=false,
                 AddExtension=false,CheckPathExists=true,ValidateNames=true,DereferenceLinks=false};
@@ -379,11 +418,12 @@ internal partial class DirectWindow : Window
             if(ended || Expired || !ReferenceEquals(files.Current,offer))return;
             if(chosen)files.Accept(offer,picker.FileName);else files.Cancel("Se rechazó el archivo.");
         }catch(Exception){
-            if(!ended && ReferenceEquals(files.Current,offer))CancelFile(sender,e);
+            if(!ended && ReferenceEquals(files.Current,offer))CancelTransfer();
             if(!ended)Feedback.Text="Comprueba el espacio disponible y elige un nombre nuevo en una unidad local.";
         }finally{selecting=false;RenderFile();}
     }
-    void CancelFile(object sender,RoutedEventArgs e){
+    void CancelFile(object sender,RoutedEventArgs e)=>CancelTransfer();
+    void CancelTransfer(){
         try{files.Cancel();RenderFile();}catch(Exception){Finish("Enlace interrumpido durante la transferencia.");}
     }
     static bool ValidMedia(string sdp)=>PairingClient.ValidVideo(sdp) &&

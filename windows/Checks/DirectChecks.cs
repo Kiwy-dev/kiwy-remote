@@ -51,12 +51,14 @@ internal static class DirectChecks
         using var a=new DirectFiles(packet=>sent.Enqueue(Json(packet)));
         using var b=new DirectFiles(packet=>replies.Enqueue(Json(packet)));
         await a.SendAsync(source);
-        Check(a.Busy && sent.Count==1);
+        Check(a.Busy && sent.Count==1 && !a.IsPending(a.Current!));
         var meta=sent.Dequeue();
         Check(Type(meta)=="file" && meta.GetProperty("sha").GetString()==Hash(data));
         await b.ReceiveAsync(meta);
-        Check(b.Pending && replies.Count==0 && !File.Exists(target));
-        b.Accept(b.Current!,target);
+        var offered=b.Current!;
+        Check(b.IsPending(offered) && replies.Count==0 && !File.Exists(target));
+        b.Accept(offered,target);
+        Check(!b.IsPending(offered));
         await a.ReceiveAsync(replies.Dequeue());
         Check(sent.Count==Math.Min(DirectFiles.Window,(size+DirectFiles.ChunkSize-1)/DirectFiles.ChunkSize));
         for(int n=0;sent.Count>0;n++){
@@ -91,7 +93,11 @@ internal static class DirectChecks
         await files.ReceiveAsync(Meta(),true);Canceled(); // blocked by local screen sharing
         await files.ReceiveAsync(Meta());await files.ReceiveAsync(Chunk());Canceled(); // no consent
         await files.ReceiveAsync(Meta());var old=files.Current!;files.Cancel();Canceled();
-        await files.ReceiveAsync(Meta());files.Accept(old,target);Check(files.Pending);files.Cancel();Canceled();
+        Check(!files.IsPending(old));
+        await files.ReceiveAsync(Meta());
+        // A notice for an earlier offer must not act on a new one with identical metadata.
+        Check(!files.IsPending(old) && files.IsPending(files.Current!));
+        files.Accept(old,target);Check(files.Pending);files.Cancel();Canceled();
         foreach(var invalid in new[]{Chunk(1),Chunk(0,"IQID"),Chunk(0,"AQ=="),Chunk(0,"????")}){
             await files.ReceiveAsync(Meta());files.Accept(files.Current!,target);
             await files.ReceiveAsync(invalid);Canceled();Check(!File.Exists(target));

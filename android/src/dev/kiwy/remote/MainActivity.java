@@ -29,6 +29,8 @@ public final class MainActivity extends Activity {
     private TextView discoveryState;
     private LinearLayout discovered;
     private Set<String> listed=java.util.Collections.emptySet();
+    private SettingsSheet discoveryPrompt;
+    private final Set<String> availableOrigins=new HashSet<>();
     private CheckBox remember;
     private boolean stopped,manualVisible;
     private int retries;
@@ -40,6 +42,7 @@ public final class MainActivity extends Activity {
     private Viewer viewer;
     private NativeDesktop windows;
     private boolean configuring;
+    private SettingsPanel settingsPanel;
     private EditText addressField;
     private LinearLayout heading;
     private ShortcutSheet sheet;
@@ -99,12 +102,15 @@ public final class MainActivity extends Activity {
     }
     // Reflow without recreating the activity or disconnecting when rotating the phone.
     private LinearLayout adaptive(View left,View right,int gap){
+        return adaptive(left,right,gap,false);
+    }
+    LinearLayout adaptive(View left,View right,int gap,boolean top){
         LinearLayout group=new LinearLayout(this){
             private int mode=-1;
             @Override protected void onMeasure(int width,int height){
                 int next=MeasureSpec.getSize(width)>=dp(606)?HORIZONTAL:VERTICAL;
                 if(mode!=next){
-                    mode=next;setOrientation(mode);setGravity(Gravity.CENTER_VERTICAL);
+                    mode=next;setOrientation(mode);setGravity(top?Gravity.TOP:Gravity.CENTER_VERTICAL);
                     for(int i=0;i<2;i++){
                         boolean wide=mode==HORIZONTAL;
                         LayoutParams params=new LayoutParams(wide?0:-1,-2,wide?1:0);
@@ -260,7 +266,9 @@ public final class MainActivity extends Activity {
         discoveryState.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         add(panel,discoveryState,5);
         discovered=stack(false);add(panel,discovered,0);
-        add(panel,button("¿Dónde encuentro mi MagicDNS?",false,this::magicGuide),8);
+        if(section==Section.DEVICES)
+            add(panel,button("Usar QR o enlace de Tailscale",false,()->login("")),8);
+        else add(panel,button("¿Dónde encuentro mi MagicDNS?",false,this::magicGuide),8);
         if(foreground)startDiscovery();
     }
     private void startDiscovery(){
@@ -279,23 +287,75 @@ public final class MainActivity extends Activity {
     private void showDiscovery(String label,java.util.List<String> origins){
         if(discovered==null || !foreground)return;
         discoveryState.setText(label);
-        if(label.startsWith("Buscando Kiwy"))return;
+        if(section==Section.DEVICES){
+            availableOrigins.clear();
+            availableOrigins.addAll(origins);
+        }else if(label.startsWith("Buscando Kiwy"))return;
         discovered.removeAllViews();
         for(String origin:origins){
             if(listed.contains(origin))continue;
             String name=Address.windowsName(origin).split("[.]")[0];
-            add(discovered,button(name+"  ·  Abrir",true,()->access(origin,account==null?remember.isChecked():prefs.getBoolean("resume/"+origin,true),true)),7);
+            if(section==Section.DEVICES)
+                add(discovered,button(name+"  ·  Abrir",true,()->chooseDiscovered(origin)),7);
+            else add(discovered,button(name+"  ·  Abrir",true,()->access(origin,account==null?remember.isChecked():prefs.getBoolean("resume/"+origin,true),true)),7);
+        }
+    }
+    private void chooseDiscovered(String origin){
+        if(section!=Section.DEVICES || !foreground || discoveryPrompt!=null || !availableOrigins.contains(origin))return;
+        String key="resume/"+origin;
+        if(prefs.contains(key) || prefs.contains(origin)){
+            openDiscovered(origin,prefs.getBoolean(key,prefs.contains(origin)));
+            return;
+        }
+        SettingsSheet prompt=new SettingsSheet(this,"Conectar por Tailscale");
+        discoveryPrompt=prompt;
+        prompt.setOnDismissListener(d->{if(discoveryPrompt==prompt)discoveryPrompt=null;});
+        add(prompt.content,text(Address.windowsName(origin),17,ink,true),4);
+        add(prompt.content,text("Kiwy verificará el permiso de este teléfono y agregará la computadora si tienes acceso.",15,muted,false),8);
+        CheckBox keep=new CheckBox(this);
+        keep.setText("Recordar mi sesión si el equipo lo permite");keep.setTextColor(ink);
+        keep.setChecked(false);keep.setMinimumHeight(dp(48));add(prompt.content,keep,8);
+        add(prompt.actions,button("Verificar acceso",true,()->{
+            if(discoveryPrompt!=prompt || !prompt.isShowing())return;
+            prompt.dismiss();
+            openDiscovered(origin,keep.isChecked());
+        }),12);
+        prompt.show();
+    }
+    private void openDiscovered(String origin,boolean keep){
+        if(section!=Section.DEVICES || !foreground || busy || stopped || isFinishing() || isDestroyed())return;
+        if(!availableOrigins.contains(origin)){
+            status("Revisa si la computadora sigue disponible en Tailscale y vuelve a intentarlo.");
+            return;
+        }
+        login(origin);
+        remember.setChecked(keep);
+        access(origin,keep,true);
+    }
+    private void stopDiscovery(){
+        discovery.stop();
+        availableOrigins.clear();
+        if(discoveryPrompt!=null){discoveryPrompt.dismiss();discoveryPrompt=null;}
+        if(discovered!=null && section==Section.DEVICES){
+            discovered.removeAllViews();
+            discoveryState.setText("Buscando Kiwy Remote…");
         }
     }
     @Override protected void onResume(){
         super.onResume();foreground=true;startDiscovery();
+        if(QuickReceiver.enabled() && !QuickReceiver.canNotify(this))QuickReceiver.disable(this);
+        QuickReceiver.observe(receiverListener);
+        refreshReceiver();
+        if(startReceiverOrigin!=null)startReceiver();
     }
     @Override protected void onPause(){
-        foreground=false;discovery.stop();super.onPause();
+        QuickReceiver.forget(receiverListener);
+        foreground=false;stopDiscovery();super.onPause();
     }
     private void layout(String title){
+        settingsPanel=null;localCode=null;
         root.removeCallbacks(reconnect);
-        discovery.stop();discovered=null;
+        stopDiscovery();discovered=null;
         root.removeAllViews();root.setBackgroundColor(theme.page);
         LinearLayout bar=stack(true);bar.setPadding(dp(14),dp(5),dp(10),dp(5));
         if(section!=null)bar.addView(icon("menu","Abrir menú",ink,this::drawer));
@@ -309,7 +369,8 @@ public final class MainActivity extends Activity {
             logo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             bar.addView(logo,dp(40),dp(40));
         }
-        TextView brand=text("Kiwy Remote",19,ink,true);brand.setPadding(dp(10),0,dp(6),0);
+        TextView brand=text(configuring?title:"Kiwy Remote",configuring?24:19,ink,true);
+        brand.setAccessibilityHeading(configuring);brand.setPadding(dp(10),0,dp(6),0);
         brand.setMaxLines(2);brand.setEllipsize(android.text.TextUtils.TruncateAt.END);
         brand.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));fill(bar,brand);
         if(section==Section.HOME){
@@ -333,7 +394,7 @@ public final class MainActivity extends Activity {
         heading=stack(true);
         TextView page=text(title,24,ink,true);page.setAccessibilityHeading(true);
         page.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));
-        fill(heading,page);if(section!=Section.HOME)add(body,heading,0);
+        fill(heading,page);if(!configuring && section!=Section.HOME)add(body,heading,0);
     }
     void status(String message){ notice.setText(message);notice.setVisibility(message.isEmpty()?View.GONE:View.VISIBLE); }
     private LinearLayout linkBox,manualChoice;
@@ -382,7 +443,24 @@ public final class MainActivity extends Activity {
         final String label,glyph;
         Section(String label,String glyph){this.label=label;this.glyph=glyph;}
     }
-    private static final int QUICK=16;
+    private static final int QUICK=16,RECEIVE_PERMISSION=57;
+    private String startReceiverOrigin;
+    private LinearLayout localCode;
+    private final Runnable receiverListener=this::refreshReceiver;
+    private void refreshReceiver(){
+        if(!foreground)return;
+        if(settingsPanel!=null)settingsPanel.refresh();
+        if(section==Section.HOME && localCode!=null){
+            boolean hidden=quickPrefs().getBoolean("hideFixed",false);
+            QuickHome cards=new QuickHome(this,hidden?null:new QuickStore(this,quickOrigin()).knownNumber());
+            localCode.removeAllViews();
+            localCode.addView(cards.local(QuickReceiver.ready(),QuickReceiver.enabled(),()->{
+                if(QuickReceiver.enabled())QuickReceiver.disable(this);else quick(null);
+            },()->quick(null,true),hidden?()->{
+                quickPrefs().edit().remove("hideFixed").apply();refreshReceiver();
+            }:null),-1,-2);
+        }
+    }
     private Section section;
     private boolean openingQuick;
     private SharedPreferences quickPrefs(){return getSharedPreferences("quick",MODE_PRIVATE);}
@@ -408,10 +486,13 @@ public final class MainActivity extends Activity {
         QuickStore store=new QuickStore(this,quickOrigin());
         if(next==Section.HOME){
             QuickHome cards=new QuickHome(this,store.knownNumber());
-            add(body,adaptive(cards.local(false,()->quick(null)),cards.remote(this::quick),14),6);
+            localCode=stack(false);
+            add(body,adaptive(localCode,cards.remote(this::quick),14),6);
+            refreshReceiver();
         }
         QuickDirectory.render(this,body,store,next==Section.DEVICES,this::quick,
             ()->show(Section.DEVICES),()->show(next));
+        if(next==Section.DEVICES)discoveryCard(java.util.Collections.emptySet());
     }
     private void drawer(){
         getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(root.getWindowToken(),0);
@@ -446,76 +527,86 @@ public final class MainActivity extends Activity {
         window.setLayout(Math.min(dp(320),Math.round(root.getWidth()*0.85f)),-1);
         menu.show();
     }
-    private void quick(String dial){
+    private void quick(String dial){quick(dial,false);}
+    private void quick(String dial,boolean temporary){
         if(!foreground || openingQuick || busy)return;
+        if(temporary && QuickReceiver.enabled()){
+            status("Pulsa Detener recepción antes de crear un ID temporal.");return;
+        }
+        if(QuickReceiver.enabled() && !QuickReceiver.ready()){
+            status("Espera a que tu código esté disponible.");return;
+        }
         if(ShareSession.current!=null){status("Cierra la asistencia activa antes de continuar.");return;}
         SharedPreferences settings=quickPrefs();
-        String origin=quickOrigin(),name=settings.getString("name","Android");
+        String origin=quickOrigin(),name=temporary?"Asistencia temporal":settings.getString("name","Android");
         try{QuickProfile.origin(origin);QuickProfile.clean(name);}
         catch(IllegalArgumentException e){status("Revisa el nombre y el servidor en Ajustes.");return;}
         Runnable launch=()->{
             if(!foreground || openingQuick || isFinishing() || !origin.equals(quickOrigin()))return;
+            if(temporary && QuickReceiver.enabled()){status("Detén la recepción en segundo plano.");return;}
+            if(temporary){settings.edit().putBoolean("hideFixed",true).apply();refreshReceiver();}
             settings.edit().putString("origin",origin).putString("approvedOrigin",origin).apply();
             openingQuick=true;
             startActivityForResult(new Intent(this,DirectActivity.class).putExtra("quick",true)
-                .putExtra("dial",dial).putExtra("origin",origin),QUICK);
+                .putExtra("dial",dial).putExtra("origin",origin).putExtra("temporary",temporary),QUICK);
         };
         // Older versions stored 'origin' only after the user approved the service.
-        if(origin.equals(settings.getString("approvedOrigin",settings.getString("origin",null))))launch.run();
+        if(temporary)new AlertDialog.Builder(this).setTitle("¿Crear un ID temporal?")
+            .setMessage("Sirve para una sola solicitud durante 10 minutos. Tu ID fijo quedará oculto. Tú decides si aceptas y qué compartes.\n\n"+origin+" recibirá una credencial temporal y el nombre Asistencia temporal. Cloudflare recibe tu IP para buscar una ruta directa.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Crear ID temporal",(d,i)->launch.run()).show();
+        else if(origin.equals(settings.getString("approvedOrigin",settings.getString("origin",null))))launch.run();
         else new AlertDialog.Builder(this).setTitle("¿Usar este servidor de Kiwy?")
             .setMessage(origin+"\n\nEl servidor asigna tu código y recibe tu nombre ("+name+"), una credencial exclusiva y datos de conexión. Cloudflare recibe tu IP para buscar una ruta directa.\n\nCompartir pantalla y dar control requieren tu permiso.")
             .setNegativeButton("Cancelar",null).setPositiveButton(dial==null?"Confiar y activar":"Confiar y conectar",(d,i)->launch.run()).show();
     }
-    private void quickSettings(){
-        SharedPreferences settings=quickPrefs();
-        LinearLayout form=stack(false);form.setPadding(dp(22),dp(8),dp(22),dp(8));
-        TextView nameLabel=text("Nombre visible",15,ink,true);add(form,nameLabel,0);
-        EditText name=new EditText(this);name.setSingleLine();name.setText(settings.getString("name","Android"));
-        name.setId(View.generateViewId());nameLabel.setLabelFor(name.getId());add(form,name,0);
-        TextView serverLabel=text("Servidor HTTPS",15,ink,true);add(form,serverLabel,12);
-        EditText server=new EditText(this);server.setSingleLine();server.setInputType(17);server.setText(quickOrigin());
-        server.setId(View.generateViewId());serverLabel.setLabelFor(server.getId());add(form,server,0);
-        add(form,text("Cada servidor tiene su propio código y sus propios equipos guardados.",14,muted,false),6);
-        add(form,button("Usar servidor de Kiwy",false,()->server.setText(QuickLobby.DEFAULT_ORIGIN)),8);
-        ScrollView pane=new ScrollView(this);pane.addView(form);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Nombre y servidor").setView(pane)
-            .setNegativeButton("Cancelar",null).setPositiveButton("Guardar",null).show();
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String next,alias;
-            try{alias=QuickProfile.clean(name.getText().toString());}
-            catch(IllegalArgumentException invalid){name.setError("Usa entre 1 y 48 caracteres.");return;}
-            try{next=QuickProfile.origin(server.getText().toString());}
-            catch(IllegalArgumentException invalid){server.setError("Usa una dirección HTTPS sin ruta.");return;}
-            SharedPreferences.Editor edit=settings.edit().putString("name",alias);
-            if(!next.equals(quickOrigin()))edit.putString("origin",next).putString("approvedOrigin","");
-            edit.apply();dialog.dismiss();status("Datos de conexión guardados.");
+    void toggleReceiver(){
+        if(QuickReceiver.enabled()){QuickReceiver.disable(this);return;}
+        String origin=quickOrigin(),name=quickPrefs().getString("name","Android");
+        try{QuickProfile.origin(origin);QuickProfile.clean(name);}
+        catch(IllegalArgumentException invalid){status("Revisa el nombre y el servidor en Ajustes.");return;}
+        SettingsSheet sheet=new SettingsSheet(this,"Recibir en segundo plano");
+        add(sheet.content,text("Kiwy mantendrá tu código activo mientras usas otras apps. Toca la notificación de una solicitud para revisarla. Puedes detener la recepción desde el aviso permanente.",16,ink,false),4);
+        add(sheet.content,text("La pantalla y los gestos requieren tu permiso. La conexión usa datos y batería. Al reiniciar el teléfono tendrás que activarla otra vez.",14,muted,false),12);
+        String privacy=origin.equals(quickPrefs().getString("approvedOrigin",null))?"Servidor · "+origin:
+            "El servidor "+origin+" recibe tu nombre ("+name+"), una credencial exclusiva y datos de conexión. Cloudflare recibe tu IP para buscar una ruta directa.";
+        add(sheet.content,text(privacy,14,muted,false),12);
+        Button activate=button("Activar y recibir avisos",true,()->{
+            if(!foreground || !origin.equals(quickOrigin()) || !sheet.isShowing())return;
+            sheet.dismiss();
+            startReceiverOrigin=origin;
+            if(android.os.Build.VERSION.SDK_INT>=33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    !=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},RECEIVE_PERMISSION);
+            }else startReceiver();
         });
+        activate.setFilterTouchesWhenObscured(true);
+        add(sheet.actions,activate,14);sheet.show();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] grants){
+        super.onRequestPermissionsResult(code,permissions,grants);
+        if(code==RECEIVE_PERMISSION && foreground)startReceiver();
+    }
+    private void startReceiver(){
+        String origin=startReceiverOrigin;startReceiverOrigin=null;
+        if(!foreground || isFinishing() || !quickOrigin().equals(origin))return;
+        if(!QuickReceiver.canNotify(this)){
+            new AlertDialog.Builder(this).setTitle("Permite las notificaciones")
+                .setMessage("Activa los avisos de Kiwy Remote para recibir y rechazar solicitudes. Después vuelve a activar la recepción en segundo plano.")
+                .setNegativeButton("Cerrar",null).setPositiveButton("Ver notificaciones",(d,i)->{
+                    try{startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,getPackageName()));}
+                    catch(ActivityNotFoundException missing){status("Abre Ajustes → Apps → Kiwy Remote → Notificaciones.");}
+                }).show();
+            return;
+        }
+        quickPrefs().edit().putString("approvedOrigin",origin).putString("origin",origin).apply();
+        if(openingQuick || !QuickReceiver.enable(this,origin))
+            status("No se pudo iniciar la recepción. Cierra la sesión activa y vuelve a intentarlo con Kiwy abierto.");
     }
     private void openTailnet(){
         login("");
         String last=prefs.getString("last",null);
         if(last!=null && prefs.getBoolean("resume/"+last,prefs.contains(last)))access(last,true,false);
-    }
-    private void connectionOptions(){
-        LinearLayout options=card();
-        add(options,section("Conexiones",ink),0);
-        Button profile=button("Nombre y servidor",false,this::quickSettings);
-        mark(profile,"settings",ink);add(options,profile,12);
-        Button extra=button("Más formas de conectar",false,()->{});
-        LinearLayout advanced=stack(false);
-        advanced.setVisibility(View.GONE);
-        extra.setOnClickListener(v->{
-            boolean expanded=advanced.getVisibility()==View.VISIBLE;
-            advanced.setVisibility(expanded?View.GONE:View.VISIBLE);
-            extra.setText(expanded?"Más formas de conectar":"Ocultar opciones");
-            mark(extra,expanded?"plus":"close",ink);
-        });
-        mark(extra,"plus",ink);add(options,extra,8);add(options,advanced,0);
-        add(advanced,button("Usar QR",false,()->startActivity(new Intent(this,DirectActivity.class))),10);
-        add(advanced,button("Red privada de Tailscale",false,this::openTailnet),8);
-        add(advanced,text("Asistencia con servidor propio",16,ink,true),18);
-        add(advanced,button("Unirme a una invitación",false,()->startActivity(new Intent(this,PairingActivity.class))),10);
-        add(advanced,button("Compartir este Android",false,()->startActivity(new Intent(this,ShareActivity.class))),8);
     }
     private void login(String address){
         section=null;
@@ -1106,134 +1197,25 @@ public final class MainActivity extends Activity {
     java.util.List<Shortcut> selected(boolean mac){
         return Shortcut.selected(mac,prefs.getStringSet(Shortcut.preference(mac),null));
     }
-    private String summary(boolean mac){
-        java.util.List<String> labels=new java.util.ArrayList<>();
-        for(Shortcut item:selected(mac))labels.add(item.title);
-        return String.join(" · ",labels);
-    }
-    private void shortcuts(boolean mac,TextView sample){
-        java.util.List<Shortcut> items=Shortcut.choices(mac);
-        String key=Shortcut.preference(mac);
-        Set<String> ids=new HashSet<>();
-        for(Shortcut item:selected(mac))ids.add(item.id());
-        String[] labels=new String[items.size()];boolean[] checked=new boolean[labels.length];
-        for(int i=0;i<labels.length;i++){
-            Shortcut item=items.get(i);checked[i]=ids.contains(item.id());
-            labels[i]=item.title+(item.combo.isEmpty()?"":"   "+item.combo);
-        }
-        String title=mac?"macOS":"Windows";
-        AlertDialog chooser=new AlertDialog.Builder(this).setTitle(title+" · "+ids.size()+" de "+Shortcut.LIMIT)
-            .setMultiChoiceItems(labels,checked,(dialog,index,enabled)->{
-                String id=items.get(index).id();
-                AlertDialog picker=(AlertDialog)dialog;
-                if((enabled && ids.size()==Shortcut.LIMIT) || (!enabled && ids.size()==1)){
-                    picker.getListView().setItemChecked(index,!enabled);checked[index]=!enabled;
-                    Toast.makeText(this,"Elige entre 1 y 6 atajos",Toast.LENGTH_SHORT).show();return;
-                }
-                if(enabled)ids.add(id);else ids.remove(id);
-                picker.setTitle(title+" · "+ids.size()+" de "+Shortcut.LIMIT);
-            })
-            .setNeutralButton("Restablecer",(d,i)->{prefs.edit().remove(key).apply();sample.setText(summary(mac));})
-            .setNegativeButton("Cancelar",null)
-            .setPositiveButton("Guardar",(d,i)->{prefs.edit().putStringSet(key,ids).apply();sample.setText(summary(mac));}).create();
-        chooser.show();
-    }
     int cursorStyle(){
         int style=prefs.getInt("pointer.style",0);
         return style>=0 && style<PointerDesign.LABELS.length?style:0;
     }
-    private void cursorSettings(){
-        LinearLayout panel=card();
-        add(panel,text("Cursor",18,ink,true),0);
-        add(panel,text("Toca para elegir y probar. Al arrastrar, el cursor se marca en naranja.",14,muted,false),3);
-        LinearLayout options=stack(true);
-        add(panel,options,12);
-        LinearLayout[] tiles=new LinearLayout[PointerDesign.LABELS.length];
-        for(int i=0;i<tiles.length;i++){
-            final int style=i;
-            LinearLayout tile=tiles[i]=stack(false);
-            if(i>0)options.addView(new Space(this),dp(7),1);
-            fill(options,tile);
-            tile.setPadding(0,dp(4),0,dp(10));
-            PointerLayer demo=new PointerLayer(this,style,true);
-            tile.addView(demo,-1,dp(52));
-            TextView label=text(PointerDesign.LABELS[i],14,accent,true);
-            label.setGravity(Gravity.CENTER);add(tile,label,0);
-            tile.setContentDescription(PointerDesign.LABELS[i]+(style==2?", clic en el centro":", clic en la punta"));
-            tile.setOnClickListener(v->{
-                prefs.edit().putInt("pointer.style",style).apply();
-                showCursorSelection(tiles);demo.click(false);
-            });
-        }
-        showCursorSelection(tiles);
-    }
-    private void showCursorSelection(LinearLayout[] tiles){
-        int selected=cursorStyle();
-        for(int i=0;i<tiles.length;i++){
-            GradientDrawable bg=shape(i==selected?secondary:theme.card,15);
-            if(i==selected)bg.setStroke(dp(2),accent);
-            tiles[i].setBackground(bg);tiles[i].setSelected(i==selected);
-        }
-    }
     private void settings(){
-        configuring=true;layout("Ajustes");
-        try{
-            String installed=getPackageManager().getPackageInfo(getPackageName(),0).versionName;
-            add(body,text(getApplicationInfo().loadLabel(getPackageManager())+" · Android "+installed,15,muted,true),8);
-        }catch(android.content.pm.PackageManager.NameNotFoundException ignored){}
-        add(body,button("Buscar actualizaciones",false,()->updates.check(this,true)),8);
-        if(section==Section.SETTINGS)connectionOptions();
-        LinearLayout qualityCard=card();
-        add(qualityCard,section("Calidad de imagen",ink),0);
-        add(qualityCard,text(account==null?"Preferencia inicial para equipos nuevos.":"Se aplica a este equipo en la próxima conexión.",14,muted,false),3);
-        RadioGroup group=new RadioGroup(this);add(qualityCard,group,6);
-        String[] detail={"Máximo detalle","Uso diario","Redes lentas"};
-        for(Quality q:Quality.values()){
-            RadioButton radio=new RadioButton(this);
-            radio.setId(q.ordinal()+1);radio.setText(q.label+"  ·  "+detail[q.ordinal()]);
-            radio.setTextColor(ink);radio.setTextSize(15);radio.setMinHeight(dp(48));
-            radio.setBackground(ripple(0,12));group.addView(radio,-1,-2);
-        }
-        group.check(quality().ordinal()+1);
-        group.setOnCheckedChangeListener((g,id)->{
-            if(id>0)prefs.edit().putString(account==null?"quality":"quality/"+host.origin,Quality.values()[id-1].name()).apply();
-        });
-        CheckBox keep=new CheckBox(this);keep.setText("Mantener abiertos los atajos hasta cerrarlos");
-        keep.setTextColor(ink);keep.setChecked(keepPanelOpen());
-        keep.setOnCheckedChangeListener((v,checked)->prefs.edit().putBoolean("panel.keep",checked).apply());
-        add(qualityCard,keep,8);
-        if(section==null){
-            LinearLayout help=card();add(help,section("Permisos y conexión",ink),0);
-            add(help,text("Prepara la red privada y autoriza este teléfono en la computadora.",14,muted,false),5);
-            add(help,button("Cómo dar acceso",false,this::tailscaleHelp),10);
-        }
-        cursorSettings();
-        LinearLayout commands=card();
-        add(commands,text("Atajos de la pestaña",18,ink,true),0);
-        add(commands,text("Elige de 1 a 6 por sistema. Puedes mantener la pestaña abierta en los ajustes superiores.",14,muted,false),4);
-        for(boolean mac:new boolean[]{true,false}){
-            LinearLayout row=stack(true);row.setPadding(dp(10),dp(12),dp(10),dp(12));row.setBackground(ripple(secondary,15));
-            LinearLayout content=stack(false);fill(row,content);
-            add(content,text(mac?"macOS":"Windows",16,accent,true),0);
-            TextView sample=text(summary(mac),13,muted,false);add(content,sample,3);
-            ImageView arrow=new ImageView(this);arrow.setImageDrawable(new Glyph("next",accent,dp(22)));row.addView(arrow);
-            row.setContentDescription(mac?"Editar atajos de macOS":"Editar atajos de Windows");
-            row.setOnClickListener(v->shortcuts(mac,sample));add(commands,row,10);
-        }
+        configuring=true;
+        layout("Ajustes");
+        settingsPanel=new SettingsPanel(this,prefs,quickPrefs(),()->updates.check(this,true));
+        if(section==Section.SETTINGS)settingsPanel.connection(this::openTailnet);
+        else settingsPanel.help(this::tailscaleHelp);
         if(account!=null){
-            LinearLayout downloads=card();
-            TextView heading=text("Archivos recibidos",18,ink,true);mark(heading,"folder",accent);add(downloads,heading,0);
-            add(downloads,text("Desde "+computerName(),14,muted,false),6);
-            add(downloads,text(inbox().location(),16,accent,true),3);
-            add(downloads,button("Carpeta de recepción",false,this::folderOptions),12);
-            LinearLayout profile=card();add(profile,text("Cuenta de Tailscale",17,ink,true),0);
-            add(profile,text(account.optString("login")+"  ·  "+account.optString("tailnet"),14,muted,false),5);
-            add(profile,button("Cerrar sesión",false,()->run("Cerrando…",()->host.post("/kiwy/logout",new JSONObject()),
-                ignored->{
+            settingsPanel.account(computerName(),inbox().location(),account.optString("login"),account.optString("tailnet"),
+                this::folderOptions,()->run("Cerrando…",()->host.post("/kiwy/logout",new JSONObject()),ignored->{
                     prefs.edit().putBoolean("resume/"+host.origin,false).apply();
                     configuring=false;previous=null;account=null;login("");status("Sesión cerrada.");
-                })),10);
+                }));
         }
+        String key=account==null?"quality":"quality/"+host.origin;
+        settingsPanel.attach(body,quality(),q->prefs.edit().putString(key,q.name()).apply());
     }
     boolean keepPanelOpen(){return prefs.getBoolean("panel.keep",false);}
     void updateSound(){if(sheet!=null)sheet.updateInfo();}

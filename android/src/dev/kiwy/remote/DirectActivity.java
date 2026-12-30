@@ -37,7 +37,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     boolean active;
     private boolean answerMode,selecting,finishing,mediaRequested;
     private QuickLobby quick;
-    private boolean startQuick;
+    private boolean startQuick,userLeaving;
     LinearLayout body(){return content;}
     void receiving(){exit.setVisibility(View.GONE);}
     private ViewerPanel panel;
@@ -189,7 +189,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         action("No coinciden · Cancelar",false,()->end("Verificación cancelada."));
     }
     @Override public void verified(){
-        if(quick!=null)quick.verified();
+        if(quick!=null){if(!quick.verified())return;}
         else getSharedPreferences("quick",0).edit().putLong("manual",System.currentTimeMillis()).apply();
         ready(quick==null?"Identidad confirmada por ambos equipos.":"Llamada aceptada. Conexión cifrada.");
     }
@@ -214,7 +214,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         if(panel!=null){showVideo(true);progress(message);return;}
         page("Conexión verificada");
         paragraph("Cada persona elige qué acepta y dónde lo guarda. "+(link.streaming()?"Hasta 300 GB por archivo.":"Este equipo admite hasta 25 MiB por archivo."));
-        if(quick!=null)action(quick.saved()?"Editar alias":"Guardar equipo",false,quick::save);
+        if(quick!=null && !quick.temporary)action(quick.saved()?"Editar alias":"Guardar equipo",false,quick::save);
         if(quick!=null)quick.sessionOption();
         action(canSendBatch()?"Enviar archivos":"Enviar archivo",true,this::choose);
         if(link.host){
@@ -444,7 +444,7 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         viewer=new PairingViewer(this,this::progress,()->end(notice.getText().toString()),
             enabled->{if(panel!=null)panel.controls(enabled);},control,"android".equals(peerPlatform));
         panel=new ViewerPanel(this,viewer,peerPlatform,()->end("Conexión cerrada."),
-            quick!=null?this::saveThumbnail:null,quick!=null && quick.saved(),this::sendFromViewer);
+            quick!=null && !quick.temporary?this::saveThumbnail:null,quick!=null && quick.saved(),this::sendFromViewer);
         root.addView(panel,new LinearLayout.LayoutParams(-1,0,1));showVideo(true);
         viewer.receiveDirect(sdp,link.ice(),answer->{
             if(!available() || !link.send(json("t","answer","sdp",answer)))end("No se pudo responder a la invitación.");
@@ -510,12 +510,20 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
         finishing=false;
     }
     @Override protected void onResume(){
-        super.onResume();active=true;
+        super.onResume();active=true;userLeaving=false;
         if(startQuick){
-            startQuick=false;
-            quick.start(getIntent().getStringExtra("origin"),getIntent().getStringExtra("dial"));
+            startWhenReady();
         }else if(quick!=null)quick.resume();
         if(link!=null)link.checkExpiry();
+    }
+    private void startWhenReady(){
+        if(!startQuick || !active || isFinishing())return;
+        if(getIntent().hasExtra("request")){
+            if(!hasWindowFocus())return;
+            if(QuickLobby.locked(this)){root.postDelayed(this::startWhenReady,250);return;}
+        }
+        startQuick=false;
+        quick.start(getIntent().getStringExtra("origin"),getIntent().getStringExtra("dial"));
     }
     @Override protected void onPause(){
         active=false;
@@ -525,10 +533,17 @@ public final class DirectActivity extends Activity implements DirectLink.Listene
     }
     @Override public void onWindowFocusChanged(boolean focus){
         super.onWindowFocusChanged(focus);
+        if(focus && startQuick)startWhenReady();
+        else if(focus && quick!=null)quick.focused();
         if(!focus && viewer!=null)viewer.release();
     }
+    @Override protected void onUserLeaveHint(){
+        userLeaving=true;
+        super.onUserLeaveHint();
+    }
     @Override protected void onStop(){
-        if(quick!=null && quick.listening())end("Se detuvo la recepción de llamadas al salir de esta pantalla.");
+        if(quick!=null && quick.listening() && (userLeaving || !quick.keepOnLock()))
+            end("Se detuvo la recepción de llamadas al salir de esta pantalla.");
         if(viewer!=null && !(pickerOpen && pickerRequest==OPEN && fileMode()))
             end("Se cerró la asistencia al salir del visor.");
         super.onStop();

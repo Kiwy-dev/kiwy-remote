@@ -51,13 +51,14 @@ final class QuickHome {
             surface(bg,14),surface(Color.WHITE,14)));
         b.setOnClickListener(v->click.run());return b;
     }
-    LinearLayout local(boolean active,Runnable toggle){
+    LinearLayout local(boolean active,Runnable toggle){return local(active,false,toggle,null,null);}
+    LinearLayout local(boolean active,boolean background,Runnable toggle,Runnable temporary,Runnable reveal){
         LinearLayout box=card(true);
         LinearLayout row=new LinearLayout(app);row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title=text("Tu código",Color.WHITE,18,true);title.setAccessibilityHeading(true);
+        TextView title=text("Tu ID fijo",Color.WHITE,18,true);title.setAccessibilityHeading(true);
         title.setCompoundDrawables(new Glyph("phone",MINT,dp(21)),null,null,null);
         title.setCompoundDrawablePadding(dp(7));row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        TextView status=text(active?"Disponible":"Inactivo",active?MINT:0xffcdd3d0,13,true);
+        TextView status=text(active?"Disponible":background?"Conectando…":"Inactivo",active?MINT:0xffcdd3d0,13,true);
         status.setBackground(surface(active?0xff254027:0x19ffffff,16));
         status.setPadding(dp(11),dp(4),dp(11),dp(4));row.addView(status);add(box,row,0);
         if(number!=null){
@@ -68,11 +69,13 @@ final class QuickHome {
             code.setContentDescription(number.replace(""," ").trim());code.setTextIsSelectable(true);
             add(box,code,10);
         }
-        String help=active?"Deja esta pantalla abierta para recibir llamadas.":
+        String help=reveal!=null?"Tu ID fijo está oculto.":background?"Recibirás las solicitudes por notificación.":active?"Deja esta pantalla abierta para recibir llamadas.":
             number==null?"Actívalo para recibir solicitudes en este Android.":"Actívalo para recibir llamadas.";
         add(box,text(help,0xffced6d2,14,false),number==null?10:4);
-        add(box,action(active?"Desactivar código":"Activar código",active?0x20ffffff:MINT,
-            active?Color.WHITE:Color.BLACK,toggle),14);
+        if(reveal!=null)add(box,action("Mostrar ID fijo",0x20ffffff,Color.WHITE,reveal),12);
+        if(reveal==null || background)add(box,action(background?"Detener recepción":active?"Desactivar ID fijo":"Activar ID fijo",
+            active || background?0x20ffffff:MINT,active || background?Color.WHITE:Color.BLACK,toggle),14);
+        if(temporary!=null)add(box,action("Crear ID temporal",0x20ffffff,Color.WHITE,temporary),8);
         return box;
     }
     LinearLayout remote(Consumer<String> connect){

@@ -1,6 +1,10 @@
 package dev.kiwy.remote;
 
 import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
 import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
@@ -10,14 +14,25 @@ import org.json.JSONObject;
 import static dev.kiwy.remote.PairAPI.json;
 
 /** Only an accepted, matching request id can initiate a Direct offer or answer. */
-final class QuickLobby {
+final class QuickLobby implements QuickSocket.Listener {
     static final String DEFAULT_ORIGIN="https://kiwy-remote-quick.kiwystudio.workers.dev";
-    private enum State {OFF,CONNECTING,IDLE,DIALING,RING,CALLING,ACCEPTING,WAIT_OFFER,NEGOTIATING,OPEN}
+    private enum State {OFF,CONNECTING,IDLE,DIALING,RING,WAIT_UNLOCK,CALLING,ACCEPTING,WAIT_OFFER,NEGOTIATING,OPEN}
     private final DirectActivity app;
+    final boolean temporary;
+    private long temporaryUntil;
+    private final Runnable expireTemporary=()->abort("El ID temporal venció. Crea otro para recibir ayuda.");
     private final Handler main=new Handler(Looper.getMainLooper());
     private final Runnable timedOut=()->abort("Se agotó el tiempo de conexión. Inténtalo de nuevo.");
     private final QuickPause paused=new QuickPause();
     private final Runnable pauseExpired=()->abort("Se interrumpió la conexión. Mantén Kiwy en pantalla y vuelve a intentarlo.");
+    private final Runnable unlockExpired=()->dismissPending(true);
+    private final Runnable checkFocus=this::focused;
+    // Only one activity can own or borrow the registered number at a time.
+    private static boolean occupied;
+    static boolean inUse(){return occupied;}
+    private boolean ownsNumber,crossedDial;
+    private QuickLockWait pending;
+    private boolean optedIn,shown,retained,fromLock;
     private State state=State.OFF;
     private String origin,name,number,rid,target;
     private QuickProfile peer;
@@ -27,13 +42,15 @@ final class QuickLobby {
     private String localTag;
     QuickLobby(DirectActivity context){
         app=context;
+        temporary=app.getIntent().getBooleanExtra("temporary",false);
         android.content.SharedPreferences prefs=app.getSharedPreferences("quick",0);
-        origin=prefs.getString("origin",DEFAULT_ORIGIN);name=prefs.getString("name","Android");
+        origin=prefs.getString("origin",DEFAULT_ORIGIN);name=temporary?"Asistencia temporal":prefs.getString("name","Android");
     }
-    void ui(Runnable work){main.post(work);}
+    private QuickReceiver receiver;
     private void waitFor(long ms){main.removeCallbacks(timedOut);main.postDelayed(timedOut,ms);}
     void pause(){
         if(!listening())return;
+        if(keepOnLock())return;
         paused.begin(SystemClock.elapsedRealtime());
         main.postDelayed(pauseExpired,QuickPause.GRACE_MS);
     }
@@ -44,36 +61,83 @@ final class QuickLobby {
         main.removeCallbacks(pauseExpired);
         if(!listening() || !app.active || app.isFinishing()){paused.clear();return;}
         if(!stillAuthorized())return;
-        if(!paused.resume(SystemClock.elapsedRealtime()))pauseExpired.run();
+        if(!paused.resume(SystemClock.elapsedRealtime())){pauseExpired.run();return;}
+        focused();
     }
-    // Launched only from the internal, explicit Activate / Connect actions in MainActivity.
+    // Only the internal connect actions and an immutable notification can start a session.
+    void take(QuickReceiver owner,QuickSocket live,String id,String dial,QuickReceiver.Request request){
+        receiver=owner;socket=live;number=id;localTag=live.expectedTag;state=State.IDLE;
+        if(request==null){dial(dial);return;}
+        fromLock=request.locked && request.automatic;
+        receive(live,request.event,request.automatic);
+        if(state==State.RING)waitFor(Math.max(1,QuickLockWait.LIMIT_MS-(SystemClock.elapsedRealtime()-request.time)));
+    }
     void start(String requestedOrigin,String dial){
+        if(inUse()){abort("Ya hay una conexión de Kiwy abierta.");return;}
+        occupied=ownsNumber=true;
         try{
             if(!QuickProfile.origin(origin).equals(requestedOrigin) ||
                !origin.equals(app.getSharedPreferences("quick",0).getString("approvedOrigin",null)))
                 throw new IllegalArgumentException();
+            String token=app.getIntent().getStringExtra("request");
+            if(temporary){
+                if(token!=null || dial!=null || QuickReceiver.enabled()){
+                    abort("Detén la recepción en segundo plano para crear un ID temporal.");return;
+                }
+                // Receive only, with no permanent vault or address book.
+                listen(null);return;
+            }
             name=QuickProfile.clean(name);store=new QuickStore(app,origin);
-            listen(dial==null?null:QuickProfile.destination(dial,store.knownNumber()));
+            if(dial!=null)dial=QuickProfile.destination(dial,store.knownNumber());
+            if(token!=null || QuickReceiver.enabled()){
+                if(ShareSession.current!=null || (token!=null && !visible()) ||
+                   !QuickReceiver.claim(this,origin,token,dial)){
+                    String problem=token==null?"Espera a que el código esté disponible o revisa la solicitud pendiente.":"Esta solicitud ya no está disponible.";
+                    if(token!=null)android.widget.Toast.makeText(app,problem,android.widget.Toast.LENGTH_SHORT).show();
+                    abort(problem);
+                }
+                return;
+            }
+            listen(dial);
         }catch(IllegalArgumentException e){abort("Revisa los datos de conexión en Ajustes.");}
     }
     private void listen(String dial){
         if(!app.active || socket!=null || ShareSession.current!=null){abort("Cierra la asistencia activa antes de continuar.");return;}
         target=dial;state=State.CONNECTING;
-        app.page(dial==null?"Activando tu código…":"Conectando…");
+        app.page(temporary?"Creando ID temporal…":dial==null?"Activando tu ID fijo…":"Conectando…");
         waitFor(16000);
         try{socket=new QuickSocket(this,store,origin,name);socket.connect();}
         catch(Exception|LinkageError error){abort("No se pudo abrir la conexión segura.");}
     }
     private void lobby(){
+        if(temporary){
+            temporaryUntil=SystemClock.elapsedRealtime()+600000L;
+            main.postDelayed(expireTemporary,600000L);
+            app.page("ID temporal");
+            android.widget.TextView code=app.label(QuickProfile.group(number),30,true);
+            code.setTextDirection(android.view.View.TEXT_DIRECTION_LTR);
+            code.setTextIsSelectable(true);code.setSaveEnabled(false);
+            code.setContentDescription(number.replace(""," ").trim());
+            app.add(code,16);
+            app.paragraph("Una sola solicitud · Válido durante 10 minutos");
+            app.paragraph("Comparte este ID con quien te dará soporte. Mantén esta pantalla abierta. Tú decides si aceptas y qué compartes.");
+            app.action("Desactivar ID temporal",false,()->abort("ID temporal desactivado."));
+            app.receiving();return;
+        }
         app.page("Recibir conexiones");
         QuickHome cards=new QuickHome(app,number);
         app.add(cards.local(true,()->abort("Código desactivado.")),12);
         int trusted=0;
-        for(QuickProfile p:store.list())if(store.enabled(p))trusted++;
+        for(QuickProfile p:store.list())if(store.enabled(p)){
+            trusted++;
+            if(store.waitOnLock(p) && store.decision(p,number,localTag,true,true)==QuickTrust.Decision.ACCEPT)
+                optedIn=true;
+        }
         if(trusted>0)app.paragraph("Aceptación automática activa para "+trusted+(trusted==1?" equipo.":" equipos."));
+        if(optedIn)app.paragraph("Deja esta pantalla abierta. Al bloquear el teléfono, las llamadas autorizadas pueden esperar hasta 55 segundos a que lo desbloquees.");
         app.add(cards.remote(this::dial),14);
         QuickDirectory.render(app,app.body(),store,false,this::dial,null,null);
-        app.receiving();
+        app.receiving();focused();
     }
     void sessionOption(){if(saved())trustOption(peer);}
     private void trustOption(QuickProfile p){
@@ -96,7 +160,7 @@ final class QuickLobby {
             QuickStore authorized=store;State before=state;
             new AlertDialog.Builder(app).setTitle("¿Aceptar llamadas sin confirmar?")
                 .setMessage("Solo de "+p.title()+" · "+QuickProfile.group(p.id)+" en "+origin+
-                    ".\n\nEste Android ("+QuickProfile.group(own)+") aceptará las próximas llamadas mientras esté desbloqueado y tengas el código activo en primer plano. La pantalla, el control y cada archivo seguirán pidiendo permiso. Puedes desmarcar esta opción en cualquier momento.")
+                    ".\n\nEste Android"+(store.prefs.getBoolean("hideFixed",false)?"":" ("+QuickProfile.group(own)+")")+" aceptará las próximas llamadas mientras esté desbloqueado y tengas el código activo en primer plano. La pantalla, el control y cada archivo seguirán pidiendo permiso. Puedes desmarcar esta opción en cualquier momento.")
                 .setNegativeButton("Cancelar",null)
                 .setPositiveButton("Activar",(d,i)->{
                     if(!app.active || store!=authorized || state!=before || !choice.isAttachedToWindow())return;
@@ -106,15 +170,84 @@ final class QuickLobby {
                 }).show();
         });
     }
+    private boolean locked(){return locked(app);}
+    static boolean locked(android.content.Context app){
+        KeyguardManager guard=app.getSystemService(KeyguardManager.class);
+        return guard.isDeviceLocked() || guard.isKeyguardLocked() ||
+            !app.getSystemService(android.os.PowerManager.class).isInteractive();
+    }
     private boolean visible(){
-        return app.active && app.hasWindowFocus() && !app.isFinishing() &&
-            !app.getSystemService(android.app.KeyguardManager.class).isDeviceLocked() &&
-            app.getSystemService(android.os.PowerManager.class).isInteractive();
+        return app.active && app.hasWindowFocus() && !app.isFinishing() && !locked();
+    }
+    // Only retain a socket that was already listening on the visible receive page.
+    boolean keepOnLock(){
+        if(!shown || !optedIn || app.isFinishing() || !locked() ||
+           (state!=State.IDLE && state!=State.WAIT_UNLOCK))return false;
+        retained=true;
+        main.removeCallbacks(pauseExpired);
+        // A ring may have arrived between onPause and the keyguard becoming visible.
+        if(!paused.resume(SystemClock.elapsedRealtime()))return false;
+        return state==State.IDLE || state==State.WAIT_UNLOCK;
+    }
+    private boolean authorizedOnLock(){
+        return automaticHost && store.waitOnLock(peer) && origin.equals(store.prefs.getString("approvedOrigin",null)) &&
+            store.decision(peer,number,localTag,true,true)==QuickTrust.Decision.ACCEPT;
+    }
+    void focused(){
+        main.removeCallbacks(checkFocus);
+        if(state==State.IDLE && visible()){shown=true;retained=false;return;}
+        if(state!=State.WAIT_UNLOCK)return;
+        try{
+            boolean allowed=socket!=null && socket.isOpen() && !socket.ended && authorizedOnLock();
+            QuickLockWait.Result result=pending.check(SystemClock.elapsedRealtime(),rid,store.proofFor(peer),allowed,visible());
+            if(result==QuickLockWait.Result.REJECT){dismissPending(true);return;}
+            if(result==QuickLockWait.Result.WAIT){
+                // Some devices deliver focus just before the keyguard disappears.
+                if(app.active && app.hasWindowFocus())main.postDelayed(checkFocus,250);
+                return;
+            }
+            clearPending();retained=false;fromLock=true;
+            acceptTrusted();
+        }catch(IllegalStateException changed){abort("Se canceló la llamada al cambiar la autorización.");}
+    }
+    private void notifyPending(){
+        try{
+            NotificationManager manager=app.getSystemService(NotificationManager.class);
+            if(!manager.areNotificationsEnabled() || (android.os.Build.VERSION.SDK_INT>=33 &&
+               app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED))return;
+            String channel="kiwy.waiting";
+            manager.createNotificationChannel(new NotificationChannel(channel,"Llamadas en espera",NotificationManager.IMPORTANCE_LOW));
+            manager.notify(738,new Notification.Builder(app,channel).setSmallIcon(android.R.drawable.ic_menu_call)
+                .setContentTitle("Kiwy Remote").setContentText("Llamada en espera. Desbloquea para conectar.")
+                .setVisibility(Notification.VISIBILITY_PRIVATE).setTimeoutAfter(QuickLockWait.LIMIT_MS).build());
+        }catch(SecurityException ignored){/* The notification is optional. */}
+    }
+    private void clearPending(){
+        if(pending==null)return;
+        pending=null;
+        main.removeCallbacks(unlockExpired);main.removeCallbacks(checkFocus);
+        try{app.getSystemService(NotificationManager.class).cancel(738);}catch(SecurityException ignored){}
+    }
+    private void dismissPending(boolean reject){
+        if(state!=State.WAIT_UNLOCK)return;
+        clearPending();
+        String request=rid;
+        rid=null;peer=null;automaticHost=false;state=State.IDLE;
+        if(reject)send(json("t","reject","rid",request));
+    }
+    private void acceptTrusted(){
+        autoAccepted=true;state=State.ACCEPTING;
+        if(!stillAuthorized())return;
+        app.autoIndicator("Llamada automática · "+peer.title()+" · "+QuickProfile.group(peer.id));
+        app.page("Aceptando equipo de confianza");
+        app.paragraph("Puedes cancelar la conexión. Compartir pantalla o archivos sigue requiriendo permiso.");
+        waitFor(60000);send(json("t","accept","rid",rid));
     }
     private boolean stillAuthorized(){
         if(!autoAccepted)return true;
         try{
-            if(visible() && store.decision(peer,number,localTag,true,true)==QuickTrust.Decision.ACCEPT)return true;
+            if(visible() && (fromLock?authorizedOnLock():
+               store.decision(peer,number,localTag,true,true)==QuickTrust.Decision.ACCEPT))return true;
         }catch(IllegalStateException unreadable){
             abort("No se pudo verificar la identidad guardada.");return false;
         }
@@ -152,7 +285,7 @@ final class QuickLobby {
         }catch(RuntimeException closed){abort("Se perdió la conexión con el servidor.");}
     }
     private boolean answerExchanged(){return state==State.NEGOTIATING && (automaticHost?applied:offered);}
-    void failed(QuickSocket source,String reason){
+    @Override public void failed(QuickSocket source,String reason){
         if(source!=socket || state==State.OPEN)return;
         if(answerExchanged()){socket=null;return;}
         abort(reason);
@@ -169,9 +302,20 @@ final class QuickLobby {
             default:return "La llamada terminó. Revisa el número y el servidor.";
         }
     }
-    void message(QuickSocket source,JSONObject event){
+    @Override public void message(QuickSocket source,JSONObject event){
         if(source!=socket || !listening())return;
         String t=event.optString("t");
+        // The server can route a ring just before it reads our outgoing call.
+        // Consume only that call's busy reply, even if the ring is deferred by onPause.
+        if(state==State.DIALING && "ring".equals(t) && event.optString("rid").matches("[a-f0-9]{32}"))
+            crossedDial=true;
+        if(crossedDial && "error".equals(t) && "busy".equals(event.optString("reason"))){
+            crossedDial=false;return;
+        }
+        // While locked, handle just the lobby protocol. No SDP, link or data is opened.
+        if(state==State.WAIT_UNLOCK || (state==State.IDLE && (retained || locked()))){
+            receive(source,event,false);return;
+        }
         // A cancellation must win over a deferred answer or channel opening.
         if(!app.active && !"error".equals(t) && !("end".equals(t) && event.optString("rid").equals(rid))){
             defer(()->receive(source,event,false));return;
@@ -182,43 +326,68 @@ final class QuickLobby {
         if(source!=socket || !listening() || app.isFinishing())return;
         String t=event.optString("t"),request=event.optString("rid");
         try{
-            if("error".equals(t)){abort(error(event.optString("reason")));return;}
+            if("error".equals(t)){
+                if(state==State.IDLE && "expired".equals(event.optString("reason")))return;
+                abort(error(event.optString("reason")));return;
+            }
             if("hello".equals(t) && state==State.CONNECTING){
                 String tag=event.getString("tag");number=event.getString("id");
                 if(!tag.equals(source.expectedTag) || !number.equals(QuickProfile.number(tag)))throw new IllegalArgumentException();
-                localTag=tag;store.receivedNumber(number);
+                localTag=tag;if(!temporary)store.receivedNumber(number);
                 state=State.IDLE;main.removeCallbacks(timedOut);
                 if(number.equals(target)){abort("Es tu propio código. Usa el del otro equipo.");return;}
                 if(target!=null)dial(target);else lobby();
                 return;
             }
             if(!request.matches("[a-f0-9]{32}"))return;
+            if(state==State.WAIT_UNLOCK){
+                if("end".equals(t) && request.equals(rid))dismissPending(false);
+                return;
+            }
+            if(state==State.DIALING && "ring".equals(t)){
+                // Choosing a destination never grants consent to a simultaneous incoming call.
+                if(locked()){rid=request;abort("Se canceló la llamada al bloquear el teléfono.");return;}
+                target=null;state=State.IDLE;live=false;
+            }
             if(("ring".equals(t) && state==State.IDLE) || ("calling".equals(t) && state==State.DIALING)){
                 JSONObject o=event.getJSONObject("peer");
                 peer=new QuickProfile(o.getString("id"),o.getString("tag"),o.getString("name"),o.getString("platform"));
                 automaticHost="ring".equals(t);
                 if(peer.id.equals(number) || !automaticHost && !peer.id.equals(target))throw new IllegalArgumentException();
                 rid=request;
-                try{store.check(peer);}catch(IllegalStateException changed){rejectIdentity();return;}
-                QuickTrust.Decision choice=store.decision(peer,number,localTag,automaticHost,state==State.IDLE);
+                QuickTrust.Decision choice=QuickTrust.Decision.ASK;
+                if(temporary){
+                    if(!automaticHost || locked()){abort("Se canceló la solicitud temporal.");return;}
+                    if(SystemClock.elapsedRealtime()>=temporaryUntil){expireTemporary.run();return;}
+                }else{
+                    try{store.check(peer);}catch(IllegalStateException changed){rejectIdentity();return;}
+                    choice=store.decision(peer,number,localTag,automaticHost,state==State.IDLE);
+                }
                 if(choice==QuickTrust.Decision.REJECT){rejectIdentity();return;}
-                // A call received during a pause always needs explicit confirmation.
+                if(!temporary && automaticHost && (retained || locked())){
+                    state=State.WAIT_UNLOCK;
+                    if(!shown || !optedIn || choice!=QuickTrust.Decision.ACCEPT || !authorizedOnLock()){
+                        dismissPending(true);return;
+                    }
+                    pending=new QuickLockWait(SystemClock.elapsedRealtime(),rid,store.proofFor(peer));
+                    main.postDelayed(unlockExpired,QuickLockWait.LIMIT_MS);
+                    notifyPending();focused();return;
+                }
+                // Ordinary pauses still require explicit confirmation.
                 if(live && choice==QuickTrust.Decision.ACCEPT && visible()){
-                    autoAccepted=true;state=State.ACCEPTING;
-                    app.autoIndicator("Llamada automática · "+peer.title()+" · "+QuickProfile.group(peer.id));
-                    app.page("Aceptando equipo de confianza");
-                    app.paragraph("Puedes cancelar la conexión. Compartir pantalla o archivos sigue requiriendo permiso.");
-                    waitFor(60000);send(json("t","accept","rid",rid));return;
+                    acceptTrusted();return;
                 }
                 state=automaticHost?State.RING:State.CALLING;
-                app.page(automaticHost?"Llamada entrante":"Esperando respuesta");
+                app.page(temporary?"Solicitud de soporte":automaticHost?"Llamada entrante":"Esperando respuesta");
                 app.add(app.label(QuickProfile.group(peer.id),24,true),12);
                 app.paragraph("Nombre indicado por el equipo · "+peer.name+" · "+peer.platform);
                 if(peer.saved)app.paragraph("Guardado como "+peer.title());
                 app.paragraph("Aceptar conecta los equipos. El envío de archivos, la pantalla y el control requieren permisos separados.");
                 if(automaticHost){
                     app.action("Aceptar",true,()->{
-                        if(state!=State.RING)return;
+                        if(state!=State.RING || !visible())return;
+                        if(temporary && SystemClock.elapsedRealtime()>=temporaryUntil){expireTemporary.run();return;}
+                        main.removeCallbacks(expireTemporary);
                         state=State.ACCEPTING;app.page("Aceptando llamada…");
                         send(json("t","accept","rid",rid));
                     });
@@ -244,6 +413,7 @@ final class QuickLobby {
                 state=State.NEGOTIATING;app.begin(false,event.getString("code"));return;
             }
             if("answer".equals(t) && automaticHost && state==State.NEGOTIATING && offered && !applied){
+                if(!stillAuthorized())return;
                 applied=true;app.link.accept(event.getString("code"));return;
             }
         }catch(IllegalStateException changed){abort("Cambió la identidad del número. Confirma con su dueño antes de olvidar el registro.");}
@@ -251,11 +421,13 @@ final class QuickLobby {
     }
     void signal(String code,boolean invitation){
         if(!app.active){defer(()->signal(code,invitation));return;}
+        if(!stillAuthorized())return;
         if(state!=State.NEGOTIATING || offered || invitation!=automaticHost){abort("Solicitud no válida.");return;}
         offered=true;send(json("t",invitation?"offer":"answer","rid",rid,"code",code));
     }
     void open(){
         if(!app.active){defer(this::open);return;}
+        if(!stillAuthorized())return;
         if(state!=State.NEGOTIATING || !offered || (automaticHost && !applied)){abort("Solicitud no autorizada.");return;}
         state=State.OPEN;main.removeCallbacks(timedOut);
         QuickSocket old=socket;socket=null;
@@ -265,13 +437,16 @@ final class QuickLobby {
         }
         app.link.confirm();
     }
-    void verified(){
+    boolean verified(){
+        if(!stillAuthorized())return false;
+        if(temporary)return true;
         peer.time=System.currentTimeMillis();
         if(autoAccepted)store.remember(peer);
         else store.verified(peer,number,localTag);
+        return true;
     }
-    void save(){if(state==State.OPEN && peer!=null)edit(peer);}
-    boolean saved(){return state==State.OPEN && peer!=null && peer.saved;}
+    void save(){if(!temporary && state==State.OPEN && peer!=null)edit(peer);}
+    boolean saved(){return !temporary && state==State.OPEN && peer!=null && peer.saved;}
     String macDestination(){
         if(state!=State.OPEN || automaticHost || peer==null || !"macos".equals(peer.platform) || !peer.id.equals(target))return null;
         return peer.title()+" · "+QuickProfile.group(peer.id);
@@ -291,6 +466,10 @@ final class QuickLobby {
     boolean listening(){return state!=State.OFF && state!=State.OPEN;}
     void abort(String reason){app.end(reason);}
     void close(){
+        if(ownsNumber)occupied=ownsNumber=false;
+        crossedDial=false;
+        clearPending();
+        optedIn=shown=retained=fromLock=false;
         paused.clear();
         main.removeCallbacksAndMessages(null);
         if(socket!=null){
@@ -298,6 +477,7 @@ final class QuickLobby {
             if(rid!=null && old.isOpen())try{old.send(json("t","cancel","rid",rid).toString());}catch(RuntimeException ignored){}
             old.retire();
         }
+        if(receiver!=null){receiver.released();receiver=null;}
         peer=null;target=rid=number=localTag=null;autoAccepted=false;app.autoIndicator(null);
         offered=applied=automaticHost=false;state=State.OFF;
     }

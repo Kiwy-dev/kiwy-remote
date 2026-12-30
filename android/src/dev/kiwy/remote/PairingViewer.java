@@ -202,7 +202,7 @@ final class PairingViewer implements Stage.Endpoint, PeerConnection.Observer, Re
             input.send(new DataChannel.Buffer(ByteBuffer.wrap("{\"type\":\"release\"}".getBytes(StandardCharsets.UTF_8)),false));
         stage.cancelGesture();
     }
-    void disableControl(){
+    private void disableControl(){
         gate.declined=true;release();gate.granted=false;gate.advertised=false;
         updateAccess();
         if(input!=null)input.close();

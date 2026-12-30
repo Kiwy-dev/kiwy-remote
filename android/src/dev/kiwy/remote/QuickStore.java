@@ -18,16 +18,18 @@ import static dev.kiwy.remote.PairAPI.json;
 final class QuickStore {
     private final Context app;
     final SharedPreferences prefs;
-    private final String prefix,proof,grant;
+    private final String prefix,proof,grant,lockWait;
     private final String scope;
     QuickStore(Context context,String origin){
         app=context.getApplicationContext();
         prefs=app.getSharedPreferences("quick",Context.MODE_PRIVATE);
         scope=DirectCode.hash(origin);prefix="peer/"+scope+"/";
-        proof="verified/"+scope+"/";grant="accept/"+scope+"/";
+        proof="verified/"+scope+"/";grant="accept/"+scope+"/";lockWait="wait/"+scope+"/";
     }
     // Called on the socket thread only. A lost keystore key must never silently change the device number.
-    synchronized String secret()throws GeneralSecurityException,IOException{
+    String secret()throws GeneralSecurityException,IOException{return secret(prefs,scope);}
+    // Service and activity have different QuickStore instances, even for the same identity.
+    private static synchronized String secret(SharedPreferences prefs,String scope)throws GeneralSecurityException,IOException{
         String alias="kiwy.quick."+scope;
         KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
         String value=prefs.getString("device/"+scope,null);
@@ -89,7 +91,7 @@ final class QuickStore {
     void verified(QuickProfile peer,String localId,String localTag){
         String bound=QuickTrust.binding(scope,localId,localTag,peer);
         SharedPreferences.Editor change=prefs.edit().putString(proof+peer.id,bound);
-        if(!bound.equals(prefs.getString(grant+peer.id,null)))change.remove(grant+peer.id);
+        if(!bound.equals(prefs.getString(grant+peer.id,null)))change.remove(grant+peer.id).remove(lockWait+peer.id);
         change.apply();remember(peer);
     }
     String proofFor(QuickProfile peer){return prefs.getString(proof+peer.id,null);}
@@ -99,18 +101,33 @@ final class QuickStore {
         return QuickTrust.boundLocal(scope,peer,bound)!=null && bound.equals(prefs.getString(grant+peer.id,null));
     }
     boolean allow(QuickProfile peer,String checkedProof){
+        return allow(peer,checkedProof,false);
+    }
+    boolean allow(QuickProfile peer,String checkedProof,boolean wait){
         QuickProfile stored=find(peer.id);
         if(stored==null || !stored.tag.equals(peer.tag) || QuickTrust.boundLocal(scope,stored,checkedProof)==null ||
            !checkedProof.equals(proofFor(stored)))return false;
-        return prefs.edit().putString(grant+peer.id,checkedProof).commit();
+        String known=knownNumber();
+        if(known!=null && !known.equals(localFor(stored)))return false;
+        SharedPreferences.Editor edit=prefs.edit().putString(grant+peer.id,checkedProof);
+        if(wait)edit.putString(lockWait+peer.id,checkedProof);
+        else edit.remove(lockWait+peer.id);
+        return edit.commit();
     }
-    void revoke(QuickProfile peer){prefs.edit().remove(grant+peer.id).commit();}
+    boolean waitOnLock(QuickProfile peer){
+        if(peer==null)return false;
+        QuickProfile stored=find(peer.id);
+        return stored!=null && stored.tag.equals(peer.tag) && enabled(stored) &&
+            proofFor(stored).equals(prefs.getString(lockWait+peer.id,null)) &&
+            localFor(stored).equals(knownNumber());
+    }
+    void revoke(QuickProfile peer){prefs.edit().remove(grant+peer.id).remove(lockWait+peer.id).commit();}
     QuickTrust.Decision decision(QuickProfile caller,String localId,String localTag,boolean incoming,boolean listening){
         return QuickTrust.decide(scope,localId,localTag,find(caller.id),caller,proofFor(caller),
             prefs.getString(grant+caller.id,null),incoming,listening);
     }
     void invalidate(QuickProfile peer){
-        prefs.edit().remove(grant+peer.id).remove(proof+peer.id).commit();
+        prefs.edit().remove(grant+peer.id).remove(lockWait+peer.id).remove(proof+peer.id).commit();
     }
     void remember(QuickProfile peer){
         prefs.edit().putString(prefix+peer.id,json("tag",peer.tag,"platform",peer.platform,"name",peer.name,
@@ -124,10 +141,10 @@ final class QuickStore {
         result.sort((a,b)->a.saved!=b.saved?(a.saved?-1:1):Long.compare(b.time,a.time));return result;
     }
     File image(QuickProfile p){return new File(app.getNoBackupFilesDir(),"peer-"+scope+"-"+p.tag+".jpg");}
-    void forget(QuickProfile p){prefs.edit().remove(prefix+p.id).remove(proof+p.id).remove(grant+p.id).commit();new AtomicFile(image(p)).delete();}
+    void forget(QuickProfile p){prefs.edit().remove(prefix+p.id).remove(proof+p.id).remove(grant+p.id).remove(lockWait+p.id).commit();new AtomicFile(image(p)).delete();}
     void clear(){
         SharedPreferences.Editor editor=prefs.edit();
-        for(String key:prefs.getAll().keySet())if(key.startsWith(prefix) || key.startsWith(proof) || key.startsWith(grant))editor.remove(key);
+        for(String key:prefs.getAll().keySet())if(key.startsWith(prefix) || key.startsWith(proof) || key.startsWith(grant) || key.startsWith(lockWait))editor.remove(key);
         editor.commit();
         File[] files=app.getNoBackupFilesDir().listFiles((d,n)->n.startsWith("peer-"+scope+"-"));
         if(files!=null)for(File f:files)f.delete();

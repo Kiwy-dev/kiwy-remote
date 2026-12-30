@@ -25,6 +25,7 @@ final class ViewerPanel extends FrameLayout {
     private final TextView badge;
     private final View shade;
     private final Button close;
+    private GestureGuide.Panel guide;
     private final Runnable hide=this::collapse;
     private final Runnable dismissBadge;
     private boolean granted,saved,more;
@@ -132,7 +133,7 @@ final class ViewerPanel extends FrameLayout {
         b.setTextSize(14);b.setTextColor(theme.accent);b.setContentDescription(title.replace('\n',' '));return b;
     }
     private void render(){
-        items.removeAllViews();
+        items.removeAllViews();guide=null;
         boolean phone="android".equals(platform);
         if(granted){
             LinearLayout first=row();
@@ -140,10 +141,10 @@ final class ViewerPanel extends FrameLayout {
                 ()->command(viewer.stage::toggleKeyboard)));
             weight(first,button("Puntero y zoom","settings",()->command(viewer.stage::showControls)));add(first);
             if(phone){
-                add(label("Un toque pulsa donde está el cursor. Mantén y arrastra para deslizar. Usa dos dedos para desplazarte.",14,theme.muted,false));
                 LinearLayout gestures=row();
                 weight(gestures,button("Tocar",null,()->command(viewer.stage::tapHere)));
                 weight(gestures,button("Ajustar zoom",null,()->command(viewer.stage::resetZoom)));add(gestures);
+                guide=new GestureGuide.Panel(app,theme,false);add(guide);
             }else{
                 boolean mac="macos".equals(platform);
                 List<Shortcut> keys=more?Shortcut.compatible(platform):Shortcut.remote(platform,
@@ -159,7 +160,6 @@ final class ViewerPanel extends FrameLayout {
         }else add(label("Solo video · Los controles se habilitan cuando el otro equipo da permiso.",14,theme.muted,false));
         if(save!=null)add(button(saved?"Guardar miniatura":"Guardar equipo",saved?"screen":"star",()->{collapse();save.run();}));
         if(file!=null)add(button("Enviar archivos","send",()->{collapse();file.run();}));
-        if(granted)add(button("Volver a solo video","screen",()->command(viewer::disableControl)));
     }
     @Override protected void onMeasure(int width,int height){
         LayoutParams p=(LayoutParams)panel.getLayoutParams();
@@ -198,7 +198,7 @@ final class ViewerPanel extends FrameLayout {
     }
     private void schedule(){
         removeCallbacks(hide);
-        if(!isInTouchMode() || app.getSystemService(android.view.accessibility.AccessibilityManager.class).isEnabled()
+        if((guide!=null && guide.expanded()) || !isInTouchMode() || app.getSystemService(android.view.accessibility.AccessibilityManager.class).isEnabled()
             || prefs.getBoolean("panel.keep",false))return;
         postDelayed(hide,7000);
     }

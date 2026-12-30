@@ -6,7 +6,6 @@ import android.content.pm.PackageManager;
 import android.graphics.*;
 import android.media.projection.*;
 import android.os.*;
-import android.provider.Settings;
 import android.view.*;
 import android.widget.*;
 import com.google.zxing.BarcodeFormat;
@@ -83,6 +82,7 @@ public final class ShareActivity extends Activity {
         }else if(room.sharing){
             if(room.control)add(content,button("Retirar control",true,room::revokeControl),8);
             add(content,text("La pantalla de Kiwy está protegida y puede verse negra. Abre la aplicación que quieras mostrar. Para salir, toca Detener en la notificación de Kiwy.",16,false),10);
+            if(room.control)add(content,new GestureGuide.Panel(this,theme,true),10);
         }else if(room.pin!=null){
             add(content,text(room.origin,16,true),4);
             add(content,text(room.pin,26,true),6);
@@ -104,7 +104,9 @@ public final class ShareActivity extends Activity {
             if(room.canControl){
                 add(content,text("Control opcional",18,true),14);
                 add(content,text("Admite toques y deslizamientos en pantalla completa. El teclado remoto no está disponible. Cierra contenido privado antes de compartir.",15,false),6);
-                add(content,button(AttendedGestures.available()?"Ver y controlar…":"Configurar gestos…",false,this::permission),8);
+                boolean enabled=AttendedGestures.available();
+                add(content,text(enabled?"Gestos activos · Falta autorizar esta sesión.":"En Accesibilidad, activa «"+GestureGuide.label(this)+"».",15,true),10);
+                add(content,button(enabled?"Ver y controlar…":"Configurar gestos…",false,this::permission),8);
             }
         }else if(room.check!=null && !room.approved){
             add(content,text(room.peer,18,true),4);
@@ -128,16 +130,10 @@ public final class ShareActivity extends Activity {
             }).show();
     }
     private void permission(){
-        boolean enabled=AttendedGestures.available();
-        String help=enabled?"Al confirmar, el equipo podrá tocar y deslizar hasta que retires el control o termine esta sesión.":
-            "Para habilitarlos, abre Accesibilidad → Apps descargadas o instaladas → "+getApplicationInfo().loadLabel(getPackageManager())+" · Gestos de asistencia. Activa el servicio y regresa aquí. Si Android restringe el ajuste, usa Solo ver.";
-        new AlertDialog.Builder(this).setTitle(enabled?"¿Autorizar gestos en esta sesión?":"Accesibilidad para control remoto")
-            .setMessage("La otra persona verá la pantalla completa y podrá interactuar con tus apps usando tus permisos. El servicio de accesibilidad procesa el nombre de la app activa en el teléfono para excluir ventanas del sistema. No lee el texto de tus ventanas.\n\n"+help+"\n\nPara cortar el acceso, toca Retirar control en Kiwy. Puedes apagar el servicio en Accesibilidad.")
-            .setNegativeButton("Cancelar",null).setPositiveButton(enabled?"Permitir esta vez":"Abrir Accesibilidad",(d,i)->{
-                if(enabled)prepare(true);
-                else try{startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}
-                catch(ActivityNotFoundException missing){state.setText("Abre Ajustes → Accesibilidad para activar Kiwy.");}
-            }).show();
+        if(!AttendedGestures.available()){GestureGuide.show(this);return;}
+        new AlertDialog.Builder(this).setTitle("¿Autorizar gestos en esta sesión?")
+            .setMessage("El otro equipo verá la pantalla completa y podrá tocar y deslizar en tus apps usando tus permisos. Kiwy usa el nombre de la app activa para evitar los controles del sistema. No lee el texto de tus ventanas.\n\nPara cortar el acceso, toca Retirar control en Kiwy o Detener en la notificación.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Permitir esta vez",(d,i)->prepare(true)).show();
     }
     private void prepare(boolean control){
         if(room==null || room!=ShareSession.current || !room.ready || room.starting)return;

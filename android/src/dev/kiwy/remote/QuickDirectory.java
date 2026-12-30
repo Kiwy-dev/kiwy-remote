@@ -231,8 +231,9 @@ final class QuickDirectory {
                 .setPositiveButton("Entendido",null).show();return;
         }
         String origin=store.prefs.getString("origin",QuickLobby.DEFAULT_ORIGIN);
-        confirm("¿Aceptar llamadas automáticamente?",peer+"\n"+origin+"\n\nEste Android ("+QuickProfile.group(own)+
-            ") aceptará las llamadas de ese equipo mientras esté desbloqueado y tu código esté activo en primer plano. Compartir pantalla, dar control y recibir archivos seguirán pidiendo permiso.",
+        confirm("¿Aceptar llamadas automáticamente?",peer+"\n"+origin+"\n\nEste Android"+
+            (store.prefs.getBoolean("hideFixed",false)?"":" ("+QuickProfile.group(own)+")")+
+            " aceptará las llamadas de ese equipo mientras esté desbloqueado y tu código esté activo en primer plano. Compartir pantalla, dar control y recibir archivos seguirán pidiendo permiso.",
             "Activar",()->{
                 if(!store.allow(p,proof))Toast.makeText(app,"La identidad cambió. Vuelve a verificar el equipo.",Toast.LENGTH_LONG).show();
             });

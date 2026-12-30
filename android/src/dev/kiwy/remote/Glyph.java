@@ -29,6 +29,43 @@ final class Glyph extends Drawable {
             }
             case "phone":c.drawRoundRect(5,2,19,22,3,3,p);lines(c,10,18,14,18);break;
             case "search":c.drawCircle(10,10,7,p);lines(c,15,15,21,21);break;
+            case "bell":{
+                Path bell=new Path();bell.moveTo(3,17);bell.quadTo(6,14,6,9);
+                bell.cubicTo(6,1,18,1,18,9);bell.quadTo(18,14,21,17);
+                bell.close();c.drawPath(bell,p);c.drawArc(10,18,14,22,0,180,false,p);break;
+            }
+            case "gestures":{
+                c.drawArc(4,1,16,13,145,250,false,p);
+                Path hand=new Path();hand.moveTo(8,16);hand.lineTo(8,7);hand.cubicTo(8,4,12,4,12,7);
+                hand.lineTo(12,11);hand.lineTo(19,13);hand.quadTo(21,14,20,17);hand.lineTo(19,22);
+                hand.lineTo(9,22);hand.lineTo(3,16);hand.quadTo(3,13,6,14);hand.close();c.drawPath(hand,p);break;
+            }
+            case "pencil":{
+                Path path=new Path();path.moveTo(3,21);path.lineTo(4,16);path.lineTo(16.5f,3.5f);
+                path.quadTo(18,2,19.5f,3.5f);path.lineTo(20.5f,4.5f);path.quadTo(22,6,20.5f,7.5f);
+                path.lineTo(8,20);path.close();c.drawPath(path,p);lines(c,14,6,18,10);break;
+            }
+            case "check":lines(c,4,12,10,18,10,18,20,6);break;
+            case "server":
+                c.drawRoundRect(2,3,22,10,2,2,p);c.drawRoundRect(2,14,22,21,2,2,p);
+                c.drawPoint(6,6.5f,p);c.drawPoint(6,17.5f,p);break;
+            case "nodes":
+                lines(c,10,7,6,15,14,7,18,15,8,18,16,18);
+                c.drawCircle(12,5,3,p);c.drawCircle(5,18,3,p);c.drawCircle(19,18,3,p);break;
+            case "cursor":{
+                Path path=new Path();path.moveTo(4,3);path.lineTo(21,12);path.lineTo(13,14);
+                path.lineTo(10,22);path.close();c.drawPath(path,p);break;
+            }
+            case "command":
+                c.drawRoundRect(8,8,16,16,0,0,p);
+                c.drawArc(2,2,8,8,90,270,false,p);c.drawArc(16,2,22,8,180,270,false,p);
+                c.drawArc(2,16,8,22,0,270,false,p);c.drawArc(16,16,22,22,270,270,false,p);
+                lines(c,8,5,8,8,5,8,8,8,16,5,16,8,19,8,16,8,5,16,8,16,8,16,8,19,19,16,16,16,16,16,16,19);break;
+            case "windows":
+                for(int x:new int[]{3,13})for(int y:new int[]{3,13})c.drawRoundRect(x,y,x+7,y+7,.8f,.8f,p);
+                break;
+            case "panel":
+                c.drawRoundRect(2,4,22,20,2.5f,2.5f,p);lines(c,9,4,9,20,5,9,6,9,5,12,6,12);break;
             case "folder":
                 Path folder=new Path();folder.moveTo(2,19);folder.lineTo(2,5);folder.lineTo(9,5);
                 folder.lineTo(12,8);folder.lineTo(22,8);folder.lineTo(22,19);folder.close();c.drawPath(folder,p);
